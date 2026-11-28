@@ -1,9 +1,11 @@
 """Tests for YAML recognizer configuration models."""
+# ruff: noqa: D103,E501,F841,I001
 
 import pytest
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
     BaseRecognizerConfig,
     CustomRecognizerConfig,
+    LangExtractRecognizerConfig,
     LanguageContextConfig,
     PredefinedRecognizerConfig,
     RecognizerRegistryConfig,
@@ -254,6 +256,121 @@ def test_recognizer_registry_config_preserves_custom_country_code_on_dump():
     assert config.model_dump()["recognizers"][0]["country_code"] == "am"
 
 
+def test_configuration_validator_uses_recognizer_specific_dump_rules():
+    """Validated YAML should preserve recognizer-specific model_dump behavior."""
+    from presidio_analyzer.input_validation.schemas import ConfigurationValidator
+
+    raw_config = {
+        "supported_languages": ["en"],
+        "recognizers": [
+            {
+                "name": "HuggingFaceNerRecognizer",
+                "type": "predefined",
+                "supported_language": "en",
+                "supported_entities": ["PERSON"],
+                "model_name": "custom/ner-model",
+                "aggregation_strategy": "simple",
+                "device": "cpu",
+            },
+            {
+                "name": "GLiNERRecognizer",
+                "type": "predefined",
+                "supported_language": "en",
+                "model_name": "custom/gliner-model",
+            },
+            {
+                "name": "CreditCardRecognizer",
+                "type": "predefined",
+            },
+        ],
+    }
+
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        raw_config
+    )
+    hf_recognizer = validated["recognizers"][0]
+    gliner_recognizer = validated["recognizers"][1]
+    predefined_recognizer = validated["recognizers"][2]
+
+    assert validated["global_regex_flags"] == 26
+    assert hf_recognizer["enabled"] is True
+    assert hf_recognizer["model_name"] == "custom/ner-model"
+    assert "threshold" not in hf_recognizer
+    assert "chunk_size" not in hf_recognizer
+    assert "chunk_overlap" not in hf_recognizer
+    assert "tokenizer_name" not in hf_recognizer
+    assert gliner_recognizer["enabled"] is True
+    assert gliner_recognizer["model_name"] == "custom/gliner-model"
+    assert "threshold" not in gliner_recognizer
+    assert "flat_ner" not in gliner_recognizer
+    assert "entity_mapping" not in gliner_recognizer
+    assert predefined_recognizer["name"] == "CreditCardRecognizer"
+    assert predefined_recognizer["supported_language"] is None
+
+
+def test_langextract_config_preserves_config_path():
+    """A BasicLangExtractRecognizer YAML entry must keep ``config_path``.
+
+    Regression: without a dedicated config model (extra="allow"), the strict
+    ``PredefinedRecognizerConfig`` schema drops ``config_path``, so the recognizer
+    silently falls back to its bundled default model config.
+    """
+    config = LangExtractRecognizerConfig(
+        name="SmLlama32_3b",
+        class_name="BasicLangExtractRecognizer",
+        supported_languages=["en"],
+        config_path="/path/to/langextract_config.yml",
+    )
+    assert config.config_path == "/path/to/langextract_config.yml"
+    assert config.model_dump()["config_path"] == "/path/to/langextract_config.yml"
+
+
+def test_langextract_config_selected_via_class_name():
+    """``class_name: BasicLangExtractRecognizer`` selects the LangExtract model
+    and preserves ``config_path`` (plus arbitrary extra kwargs) through the full
+    registry validation used by AnalyzerEngineProvider."""
+    from presidio_analyzer.input_validation.schemas import ConfigurationValidator
+
+    raw_config = {
+        "supported_languages": ["en"],
+        "recognizers": [
+            {
+                "name": "SmLlama32_3b",
+                "type": "predefined",
+                "class_name": "BasicLangExtractRecognizer",
+                "enabled": True,
+                "supported_languages": ["en"],
+                "config_path": "/path/to/langextract_config.yml",
+            }
+        ],
+    }
+
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        raw_config
+    )
+    lm_recognizer = validated["recognizers"][0]
+    assert lm_recognizer["class_name"] == "BasicLangExtractRecognizer"
+    assert lm_recognizer["config_path"] == "/path/to/langextract_config.yml"
+
+
+def test_langextract_config_azure_variant_selected():
+    """AzureOpenAILangExtractRecognizer also maps to the LangExtract config model."""
+    config = RecognizerRegistryConfig(
+        supported_languages=["en"],
+        recognizers=[
+            {
+                "name": "AzureLM",
+                "type": "predefined",
+                "class_name": "AzureOpenAILangExtractRecognizer",
+                "config_path": "/path/to/azure_config.yml",
+            }
+        ],
+    )
+    recognizer = config.recognizers[0]
+    assert isinstance(recognizer, LangExtractRecognizerConfig)
+    assert recognizer.config_path == "/path/to/azure_config.yml"
+
+
 def test_custom_recognizer_config_with_deny_list():
     """Test custom recognizer with deny list only."""
     config = CustomRecognizerConfig(
@@ -264,6 +381,33 @@ def test_custom_recognizer_config_with_deny_list():
     )
     assert config.deny_list == ["exclude", "this"]
     assert config.deny_list_score == 0.1
+
+
+def test_custom_recognizer_config_omitted_deny_list_score_defaults_to_one():
+    """Omitted deny_list_score should match PatternRecognizer's own default (1.0).
+
+    PatternRecognizer.from_dict() forwards model_dump() output straight to the
+    constructor, so the dumped value has to already be 1.0 for an omitted
+    YAML field to behave the same as constructing PatternRecognizer directly.
+    """
+    config = CustomRecognizerConfig(
+        name="custom_test",
+        supported_entity="CUSTOM_ENTITY",
+        deny_list=["exclude", "this"],
+    )
+    assert config.deny_list_score == 1.0
+    assert config.model_dump()["deny_list_score"] == 1.0
+
+
+def test_custom_recognizer_config_explicit_deny_list_score_kept_in_dump():
+    """An explicitly set deny_list_score is preserved through model_dump()."""
+    config = CustomRecognizerConfig(
+        name="custom_test",
+        supported_entity="CUSTOM_ENTITY",
+        deny_list=["exclude", "this"],
+        deny_list_score=0.1,
+    )
+    assert config.model_dump()["deny_list_score"] == 0.1
 
 
 def test_custom_recognizer_config_invalid_patterns_not_list():
@@ -369,6 +513,24 @@ def test_recognizer_registry_config_defaults():
     assert config.supported_languages is None
     assert config.global_regex_flags == 26
     assert len(config.recognizers) == 1
+
+
+def test_recognizer_level_normalize_text_points_to_analyzer_setting():
+    """normalize_text in a recognizer entry fails with a pointer to text_normalizer."""
+    with pytest.raises(
+        ValidationError, match="Add a 'text_normalizer' section to the analyzer configuration"
+    ):
+        PredefinedRecognizerConfig(name="UsPassportRecognizer", normalize_text=True)
+
+    with pytest.raises(
+        ValidationError, match="Add a 'text_normalizer' section to the analyzer configuration"
+    ):
+        CustomRecognizerConfig(
+            name="custom_norm",
+            supported_entity="CUSTOM_ENTITY",
+            patterns=[{"name": "id", "regex": r"[0-9]+", "score": 0.5}],
+            normalize_text=True,
+        )
 
 
 def test_recognizer_registry_config_valid_languages():
@@ -801,3 +963,71 @@ def test_config_model_map_fallback_to_predefined():
     assert isinstance(recognizer, PredefinedRecognizerConfig)
     assert recognizer.name == "MySpacy"
     assert recognizer.class_name == "SpacyRecognizer"
+
+
+@pytest.mark.parametrize(
+    "raw_thresholds",
+    [True, "0.4", ["default", 0.4], {"default": "0.4"}, {"default": 0.4}],
+)
+def test_base_recognizer_score_thresholds_preserve_raw_values(raw_thresholds):
+    config = BaseRecognizerConfig(
+        name="CreditCardRecognizer", score_thresholds=raw_thresholds
+    )
+
+    assert config.model_dump()["score_thresholds"] == raw_thresholds
+    assert type(config.model_dump()["score_thresholds"]) is type(raw_thresholds)
+
+
+@pytest.mark.parametrize(
+    "recognizer",
+    [
+        {
+            "name": "CreditCardRecognizer",
+            "type": "predefined",
+            "score_thresholds": {"default": 0.4},
+        },
+        {
+            "name": "custom_thresholds",
+            "type": "custom",
+            "supported_entity": "CUSTOM",
+            "supported_language": "en",
+            "patterns": [{"name": "custom", "regex": "x", "score": 0.5}],
+            "score_thresholds": {"CUSTOM": 0.6},
+        },
+        {
+            "name": "HuggingFaceNerRecognizer",
+            "type": "predefined",
+            "supported_language": "en",
+            "score_thresholds": {"PERSON": 0.7},
+        },
+        {
+            "name": "GLiNERRecognizer",
+            "type": "predefined",
+            "supported_language": "en",
+            "score_thresholds": {"PERSON": 0.8},
+        },
+    ],
+)
+def test_registry_model_dump_preserves_score_thresholds_for_every_entry_type(
+    recognizer,
+):
+    original = recognizer["score_thresholds"].copy()
+
+    dumped = RecognizerRegistryConfig(recognizers=[recognizer]).model_dump()
+
+    assert dumped["recognizers"][0]["score_thresholds"] == original
+
+
+def test_registry_model_does_not_mutate_recognizer_input_when_inferring_type():
+    recognizer = {
+        "name": "custom_thresholds",
+        "supported_entity": "CUSTOM",
+        "supported_language": "en",
+        "patterns": [{"name": "custom", "regex": "x", "score": 0.5}],
+        "score_thresholds": {"default": 0.4},
+    }
+    original = recognizer.copy()
+
+    RecognizerRegistryConfig(recognizers=[recognizer])
+
+    assert recognizer == original

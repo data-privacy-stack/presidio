@@ -5,16 +5,18 @@ info:
   title: Presidio
   contact:
     name: Presidio support
-    email: presidio@microsoft.com
-    url: https://github.com/microsoft/presidio
+    email: presidio@dataprivacystack.org
+    url: https://github.com/data-privacy-stack/presidio
   x-logo:
-    url: "https://upload.wikimedia.org/wikipedia/commons/4/44/Microsoft_logo.svg"
+    url: "logo.svg"
+    altText: "Presidio"
+    backgroundColor: "#ffffff"
   license:
     name: MIT
-    url: 'https://github.com/microsoft/presidio/blob/main/LICENSE'
+    url: 'https://github.com/data-privacy-stack/presidio/blob/main/LICENSE'
 externalDocs:
   description: Presidio documentation.
-  url: 'https://microsoft.github.io/presidio/'
+  url: 'https://data-privacy-stack.github.io/presidio/'
 tags:
   - name: Analyzer
     description: Detecting PII entities in text
@@ -549,7 +551,7 @@ components:
           description: "Difference from the original score"
         supportive_context_word:
           type: string
-          description: "The context word which helped increase the score"
+          description: "The context word or phrase which helped increase the score"
         validation_result:
           type: boolean
           nullable: true
@@ -590,6 +592,10 @@ components:
           description: "List of words to be returned as PII if found."
           items:
             type: string
+        deny_list_score:
+          type: number
+          format: double
+          description: "Confidence score for a term identified using a deny-list. Defaults to 1.0."
         context:
           description: "List of words to be used to increase confidence if found in the vicinity of detected entities."
           type: array
@@ -598,6 +604,9 @@ components:
         supported_entity:
           type: string
           description: "The name of entity this ad hoc recognizer detects"
+        global_regex_flags:
+          type: integer
+          description: "Regex flags used when matching the patterns and the deny-list, as a bitmask of Python `re` flags. Defaults to 26 (re.DOTALL | re.MULTILINE | re.IGNORECASE), so matching is case-insensitive unless this is overridden."
 
     EntityTypes:
       description: "The supported PII entity types."

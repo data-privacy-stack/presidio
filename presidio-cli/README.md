@@ -10,7 +10,7 @@ CLI tool that analyzes text for PII Entities using Presidio Analyzer.
 
 ## Prerequisites
 
-`Python` version: 3.10, 3.11, 3.12, 3.13
+`Python` version: 3.11, 3.12, 3.13, 3.14
 
 `poetry` tool installed:
 
@@ -42,7 +42,7 @@ poetry add presidio-cli
 
 ```shell
 # clone from git
-git clone https://github.com/microsoft/presidio
+git clone https://github.com/data-privacy-stack/presidio
 cd presidio/presidio-cli
 # install required apps and presidio-cli
 poetry install
@@ -62,13 +62,15 @@ The default configuration is taken from the `.presidiocli` file in a current dir
 
 Configuration file supports the following parameters in a yaml file:
 
-- language - the expected language for PII detection. Default is `en`. For supporting additional languages, see [this documentation](https://microsoft.github.io/presidio/analyzer/languages/)
+- language - the expected language for PII detection. Default is `en`. For supporting additional languages, see [this documentation](https://presidio.dataprivacystack.org/analyzer/languages/)
 
-- entities - list of entities to recognize. Maps to the `entities` field in presidio-analyzer. If empty, returns all [supported entities](https://microsoft.github.io/presidio/supported_entities/) for this input language.
+- entities - list of entities to recognize. Maps to the `entities` field in presidio-analyzer. If empty, returns all [supported entities](https://presidio.dataprivacystack.org/supported_entities/) for this input language.
 
 - ignore - list of ignored files/folders/directories based on pattern. It is recommended to ignore `Version Control` files, for example `.git`
 
 - allow - list of tokens that should not be marked as PII.
+
+- threshold - only show problems/findings whose scores are at or above this threshold. Must be a number between 0 and 1.
 
 Note: a file requires at least one parameter to be set.
 
@@ -87,12 +89,13 @@ entities:
 allow:
   - "allowed token 1"
   - "allowed token 2"
+threshold: 0.8
 
 ```
 
 ## Run the Presidio CLI
 
-Run the Presidio CLI to execute [Presidio Analyzer](https://microsoft.github.io/presidio/analyzer/)
+Run the Presidio CLI to execute [Presidio Analyzer](https://presidio.dataprivacystack.org/analyzer/)
 with specified configuration: language, threshold, entities and ignore pre-configured files/paths.
 
 ### Configuration from a file
@@ -114,6 +117,16 @@ presidio -c presidio_cli/conf/limited.yaml tests/
 # run with configuration limited.yaml in single file only tests/test_analyzer.py
 presidio -c presidio_cli/conf/limited.yaml tests/test_analyzer.py
 ```
+
+### Threshold override
+
+Use `--threshold` to override the loaded config for a single run:
+
+```shell
+presidio --threshold 0.7 tests/
+```
+
+The CLI keeps the existing selection order: `--config-data`, `--config-file`, `.presidiocli`, then the default config. The command-line flag only changes the in-memory threshold after that config is loaded.
 
 ### Configuration as a parameter
 
@@ -150,19 +163,19 @@ tests/conftest.py
   37:33     0.85     PERSON
 ```
 
-- github - similar to diff function in github
+- github - [GitHub Actions workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands) that create a `warning` or `error` annotation for each finding
 
 ```shell
 presidio -d "entities:
   - PERSON" -f github tests/conftest.py
 # result
 ::group::tests/conftest.py
-::0.85 file=tests/conftest.py,line=34,col=58::34:58 [PERSON]
-::0.85 file=tests/conftest.py,line=37,col=33::37:33 [PERSON]
+::warning file=tests/conftest.py,line=34,col=58::34:58 [PERSON] score=0.85
+::warning file=tests/conftest.py,line=37,col=33::37:33 [PERSON] score=0.85
 ::endgroup::
 ```
 
-- colored - standard output format but with colors
+- colored - standard output format but with colors: error scores are red, warning scores are yellow
 
 - parsable - easy to parse automaticaly
 
@@ -177,6 +190,31 @@ presidio -d "entities:
 - auto - default format, switches automatically between those 2 modes:
   - github, if run on github - environment variables `GITHUB_ACTIONS` and `GITHUB_WORKFLOW` are set
   - colored, otherwise
+
+### Warnings and errors
+
+Each finding has a level based on its score:
+
+- error - the score is 1.0
+- warning - the score is below 1.0
+
+Use `--no-warnings` to output only error-level findings:
+
+```shell
+presidio --no-warnings tests/
+```
+
+### Exit codes
+
+- `0` - no findings were output
+- `1` - at least one finding was output, or the configuration is invalid
+- `2` - invalid command-line arguments
+
+Findings filtered out by `threshold` or `--no-warnings` do not affect the exit code. To report findings without failing a CI step, ignore the exit code:
+
+```shell
+presidio . || true
+```
 
 ### List of all parameters
 
