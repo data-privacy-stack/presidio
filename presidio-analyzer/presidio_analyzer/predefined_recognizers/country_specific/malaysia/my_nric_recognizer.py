@@ -30,6 +30,13 @@ class MyNricRecognizer(PatternRecognizer):
     a structurally valid match keeps its pattern score, because about 3% of
     arbitrary 12-digit strings pass these structural checks.
 
+    The compact (12 digits, no separators) form is ambiguous and scores
+    low. It does not match digits that follow a ``+``, so a phone number in
+    E.164 form such as ``+601115473485`` is not read as a MyKad number.
+    New-format SSM company registration numbers (12 digits, e.g.
+    ``201006627238``) can pass the date and place-of-birth checks and cannot
+    be told apart by structure alone; context words are what separates them.
+
     Sources:
     - JPN, "Kod Negeri" (state codes):
       https://www.jpn.gov.my/kod-negeri/
@@ -75,7 +82,7 @@ class MyNricRecognizer(PatternRecognizer):
         ),
         Pattern(
             "MyKad (without dashes) (weak)",
-            r"\b\d{12}\b",
+            r"(?<!\+)\b\d{12}\b",
             0.1,
         ),
     ]
@@ -88,6 +95,13 @@ class MyNricRecognizer(PatternRecognizer):
         "no. k/p",
         "k/p",
         "ic no.",
+        "ic no",
+        "no ic",
+        "my ic",
+        "ic number",
+        "no kp",
+        "no. kp",
+        "identity card",
     ]
 
     def __init__(

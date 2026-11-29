@@ -43,6 +43,8 @@ def entities():
         # Embedded in text
         ("Applicant 880808-01-4321 signed the form.", 1, ((10, 24),), (0.4,)),
         ("ref 030417591236 end", 1, ((4, 16),), (0.1,)),
+        # A phone number in E.164 form is not a MyKad number
+        ("Tel: +601115473485", 0, (), ()),
         # Two numbers in one text
         ("900101-14-5678 and 850512085123", 2, ((0, 14), (19, 31),), (0.4, 0.1)),
         # Invalid month
