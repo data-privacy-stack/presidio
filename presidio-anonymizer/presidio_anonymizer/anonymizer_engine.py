@@ -274,7 +274,11 @@ class AnonymizerEngine(EngineBase):
         self, text: str, analyzer_results: List[RecognizerResult]
     ) -> List[RecognizerResult]:
         """Merge adjacent entities of the same type separated by whitespace."""
-        merged_results = []
+        merged_results: List[Optional[RecognizerResult]] = []
+        # Positions in merged_results of the results that end at a given index.
+        # Equal results end at the same index, so the first result equal to
+        # prev_result is found here without a scan of the whole list.
+        positions_by_end: Dict[int, List[int]] = {}
         prev_result = None
         # Conflict resolution does not keep the results sorted. Out of order, two
         # results could be merged around a result that lies between them, and
@@ -283,11 +287,20 @@ class AnonymizerEngine(EngineBase):
             if prev_result is not None:
                 if prev_result.entity_type == result.entity_type:
                     if re.search(r"^( )+$", text[prev_result.end:result.start]):
-                        merged_results.remove(prev_result)
+                        # Drop the first result equal to prev_result. This is
+                        # prev_result itself unless an equal result came earlier.
+                        positions = positions_by_end[prev_result.end]
+                        for index, position in enumerate(positions):
+                            candidate = merged_results[position]
+                            if candidate is prev_result or candidate == prev_result:
+                                merged_results[position] = None
+                                del positions[index]
+                                break
                         result.start = prev_result.start
+            positions_by_end.setdefault(result.end, []).append(len(merged_results))
             merged_results.append(result)
             prev_result = result
-        return merged_results
+        return [result for result in merged_results if result is not None]
 
     def get_anonymizers(self) -> List[str]:
         """Return a list of supported anonymizers."""
