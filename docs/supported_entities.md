@@ -105,6 +105,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | IN_VOTER | Indian Election Commission issued 10 digit alpha numeric voter id for all indian citizens (age 18 or above) | Pattern match, context |
 | IN_PASSPORT | Indian Passport Number | Pattern match, Context |
 | IN_GSTIN | The Indian Goods and Services Tax Identification Number (GSTIN) is a 15-character identifier with state code (01-37), PAN, registration number, 'Z', and checksum. | Pattern match, context, and validation |
+| IN_IFSC | The Indian Financial System Code (IFSC) is an 11-character alphanumeric bank branch identifier assigned by the Reserve Bank of India (4-letter bank code, '0', and 6-character branch code). | Pattern match, context, and invalidation |
 
 ### Finland
 | FieldType  | Description                                                                                             | Detection Method                         |
