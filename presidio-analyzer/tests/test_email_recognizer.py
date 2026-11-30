@@ -65,3 +65,22 @@ def test_when_email_is_followed_by_cjk_text_then_succeed(
     assert len(results) == len(expected_positions)
     for res, (st_pos, fn_pos) in zip(results, expected_positions):
         assert_result(res, entities[0], st_pos, fn_pos, max_score)
+
+
+@pytest.mark.parametrize(
+    "text, expected_positions",
+    [
+        # fmt: off
+        # "/" is allowed in the local part (RFC 5322 atext)
+        ("a/b@example.com", ((0, 15),)),
+        ("mail x/y.z@example.org now", ((5, 22),)),
+        # fmt: on
+    ],
+)
+def test_when_local_part_has_a_slash_then_succeed(
+    text, expected_positions, recognizer, entities, max_score
+):
+    results = recognizer.analyze(text, entities)
+    assert len(results) == len(expected_positions)
+    for res, (st_pos, fn_pos) in zip(results, expected_positions):
+        assert_result(res, entities[0], st_pos, fn_pos, max_score)

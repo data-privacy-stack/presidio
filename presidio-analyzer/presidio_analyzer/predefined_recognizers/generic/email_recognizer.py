@@ -52,5 +52,7 @@ class EmailRecognizer(PatternRecognizer):
         )
 
     def validate_result(self, pattern_text: str):  # noqa: D102
-        result = tldextract.extract(pattern_text)
+        # Check only the domain: a "/" in the local part makes tldextract read
+        # the text as a URL path and find no domain.
+        result = tldextract.extract(pattern_text.rpartition("@")[2])
         return result.fqdn != ""
