@@ -1,6 +1,18 @@
+import logging
 from typing import List, Optional, Tuple
 
-from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+import regex as re
+
+from presidio_analyzer import (
+    EntityRecognizer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerResult,
+)
+from presidio_analyzer.nlp_engine import NlpArtifacts
+from presidio_analyzer.pattern_recognizer import REGEX_TIMEOUT_SECONDS
+
+logger = logging.getLogger("presidio-analyzer")
 
 
 class CreditCardRecognizer(PatternRecognizer):
@@ -59,6 +71,65 @@ class CreditCardRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def analyze(
+        self,
+        text: str,
+        entities: List[str],
+        nlp_artifacts: Optional[NlpArtifacts] = None,
+        regex_flags: Optional[int] = None,
+    ) -> List[RecognizerResult]:
+        """
+        Analyze text for credit card numbers.
+
+        Card numbers next to other digits can be hidden by a longer candidate
+        that starts earlier, so candidates are also searched with overlap.
+
+        :param text: Text to be analyzed
+        :param entities: Entities this recognizer can detect
+        :param nlp_artifacts: Output values from the NLP engine
+        :param regex_flags: regex flags to be used in regex matching
+        :return: List of credit card results
+        """
+        results = super().analyze(text, entities, nlp_artifacts, regex_flags)
+        flags = regex_flags if regex_flags else self.global_regex_flags
+        unreported = list(text)
+
+        def mark_reported(result: RecognizerResult) -> None:
+            unreported[result.start : result.end] = " " * (result.end - result.start)
+
+        for result in results:
+            mark_reported(result)
+        hidden_results = []
+        for pattern in self.patterns:
+            try:
+                for match in re.finditer(
+                    pattern.regex,
+                    text,
+                    flags=flags,
+                    overlapped=True,
+                    timeout=REGEX_TIMEOUT_SECONDS,
+                ):
+                    start, end = match.span()
+                    if not any(char.isdigit() for char in unreported[start:end]):
+                        continue
+                    if not self.validate_result(match.group()):
+                        continue
+                    for result in super().analyze(
+                        text[start:end], entities, None, regex_flags
+                    ):
+                        result.start += start
+                        result.end += start
+                        mark_reported(result)
+                        hidden_results.append(result)
+            except TimeoutError:
+                logger.warning(
+                    "Regex pattern '%s' timed out after %s seconds, skipping.",
+                    pattern.name,
+                    REGEX_TIMEOUT_SECONDS,
+                    exc_info=True,
+                )
+        return results + hidden_results
 
     def validate_result(self, pattern_text: str) -> bool:  # noqa: D102
         sanitized_value = EntityRecognizer.sanitize_value(
