@@ -421,6 +421,21 @@ def test_get_most_common_pixel_value_exceptions(
         assert expected_error_type == exc_info.typename
 
 
+@pytest.mark.parametrize("fill", ["typo", "black", "0", ""])
+def test_get_most_common_pixel_value_invalid_fill(
+    mock_engine: DicomImageRedactorEngine, fill: str
+):
+    """Test that an unknown fill raises the same ValueError as _set_bbox_color
+
+    Args:
+        fill (str): An unsupported fill setting.
+    """
+    test_instance = pydicom.dcmread(Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm"))
+
+    with pytest.raises(ValueError, match="fill must be 'contrast' or 'background'"):
+        mock_engine._get_most_common_pixel_value(test_instance, 0.75, fill)
+
+
 # ------------------------------------------------------
 # DicomImageRedactorEngine._add_padding()
 # ------------------------------------------------------
@@ -1129,6 +1144,26 @@ def test_add_redact_box_happy_path(
         assert mock_set_bbox_color.call_count == 1
 
     assert box_color_pixels_redacted > box_color_pixels_original
+
+
+@pytest.mark.parametrize(
+    "dcm_path",
+    [
+        Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm"),
+        Path(TEST_DICOM_PARENT_DIR, "RGB_ORIGINAL.dcm"),
+    ],
+)
+def test_add_redact_box_invalid_fill(mock_engine: DicomImageRedactorEngine, dcm_path: Path):
+    """Test that greyscale and RGB images reject an unknown fill the same way
+
+    Args:
+        dcm_path (pathlib.Path): Path to DICOM file.
+    """
+    test_instance = pydicom.dcmread(dcm_path)
+    bboxes = [{"top": 0, "left": 0, "width": 10, "height": 10}]
+
+    with pytest.raises(ValueError, match="fill must be 'contrast' or 'background'"):
+        mock_engine._add_redact_box(test_instance, bboxes, 0.75, fill="typo")
 
 
 # ------------------------------------------------------
