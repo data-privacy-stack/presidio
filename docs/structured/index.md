@@ -111,7 +111,7 @@ print(anonymized_complex_json)
 A [JSON Lines](https://jsonlines.org) file holds one JSON record per line. `JsonLinesReader` reads it into a list of records, and each record is then anonymized like the JSON data above.
 
 ```python
-from presidio_structured import StructuredEngine, JsonAnalysisBuilder, JsonDataProcessor, JsonLinesReader
+from presidio_structured import StructuredEngine, StructuredAnalysis, JsonDataProcessor, JsonLinesReader
 from presidio_anonymizer.entities import OperatorConfig
 from faker import Faker # optionally using faker as an example
 
@@ -126,9 +126,13 @@ operators = {
     "EMAIL_ADDRESS": OperatorConfig("custom", {"lambda": lambda x: fake.safe_email()})
 }
 
-# The analysis is generated from a single record. Check that it covers every key
-# holding PII, or define a StructuredAnalysis manually as in Example 2.
-json_analysis = JsonAnalysisBuilder().generate_analysis(records[0])
+# Map the keys explicitly so every record is treated the same, even when some
+# records omit an optional field, and so an empty file yields an empty result.
+# JsonAnalysisBuilder infers the schema from a single record (see Example 2), so
+# a field missing from that record would be skipped in all the others.
+json_analysis = StructuredAnalysis(
+    entity_mapping={"name": "PERSON", "email": "EMAIL_ADDRESS"}
+)
 
 anonymized_records = [
     json_engine.anonymize(record, json_analysis, operators=operators)
