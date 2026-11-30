@@ -42,3 +42,26 @@ def test_when_all_email_addresses_then_succeed(
     assert len(results) == expected_len
     for res, (st_pos, fn_pos) in zip(results, expected_positions):
         assert_result(res, entities[0], st_pos, fn_pos, max_score)
+
+
+@pytest.mark.parametrize(
+    "text, expected_positions",
+    [
+        # fmt: off
+        # email followed directly by Korean, Japanese or Chinese text
+        ("메일 kim999@mail.net입니다", ((3, 18),)),
+        ("メール kim@example.comです", ((4, 19),)),
+        ("邮箱 kim@example.com请联系", ((3, 18),)),
+        ("연락처 user.name@sub.example.co.kr로 보내주세요", ((4, 31),)),
+        # raw IDN domain labels are still matched whole
+        ("메일 user@도메인.한국 입니다", ((3, 14),)),
+        # fmt: on
+    ],
+)
+def test_when_email_is_followed_by_cjk_text_then_succeed(
+    text, expected_positions, recognizer, entities, max_score
+):
+    results = recognizer.analyze(text, entities)
+    assert len(results) == len(expected_positions)
+    for res, (st_pos, fn_pos) in zip(results, expected_positions):
+        assert_result(res, entities[0], st_pos, fn_pos, max_score)
