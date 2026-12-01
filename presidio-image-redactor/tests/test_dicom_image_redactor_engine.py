@@ -9,6 +9,7 @@ from PIL import Image
 import pydicom
 from presidio_image_redactor.dicom_image_redactor_engine import DicomImageRedactorEngine
 from presidio_analyzer import PatternRecognizer
+from presidio_image_redactor.entities import ImageRecognizerResult
 from typing import Union, List, Tuple, Dict, TypeVar, Optional
 import pytest
 
@@ -1516,7 +1517,7 @@ def test_DicomImageRedactorEngine_redact_single_dicom_image_happy_path(
 
     mock_remove_bbox_padding = mocker.patch(
         "presidio_image_redactor.image_redactor_engine.BboxProcessor.remove_bbox_padding",
-        return_value=None,
+        return_value=[],
     )
 
     class MockInstance:
@@ -1861,3 +1862,103 @@ def test_DicomImageRedactorEngine_redact_from_directory_exceptions(
 
     # Assert
     assert expected_error_type == exc_info.typename
+
+
+# ------------------------------------------------------
+# DicomImageRedactorEngine multi-frame redaction
+# ------------------------------------------------------
+def _make_multiframe_instance(dcm_path: Path, num_frames: int) -> pydicom.Dataset:
+    """Load a single-frame DICOM file and repeat its frame num_frames times."""
+    instance = pydicom.dcmread(dcm_path)
+    frames = np.stack([instance.pixel_array] * num_frames)
+    instance.NumberOfFrames = num_frames
+    instance.PixelData = frames.tobytes()
+    return instance
+
+
+@pytest.mark.parametrize(
+    "dcm_file",
+    [
+        (Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm")),
+        (Path(TEST_DICOM_PARENT_DIR, "RGB_ORIGINAL.dcm")),
+    ],
+)
+def test_redact_and_return_bbox_multiframe(
+    mocker, mock_engine: DicomImageRedactorEngine, dcm_file: Path
+):
+    """PII found in any frame is redacted in every frame of a multi-frame DICOM."""
+    # Arrange
+    padding_width = 25
+    instance = _make_multiframe_instance(dcm_file, num_frames=2)
+    original = instance.pixel_array.copy()
+    boxes = [
+        {"left": 20, "top": 10, "width": 30, "height": 5},
+        {"left": 100, "top": 60, "width": 40, "height": 8},
+    ]
+    # OCR finds a different box in each frame (coordinates include the padding)
+    per_frame_results = [
+        [
+            ImageRecognizerResult(
+                "PERSON",
+                0,
+                4,
+                1.0,
+                box["left"] + padding_width,
+                box["top"] + padding_width,
+                box["width"],
+                box["height"],
+            )
+        ]
+        for box in boxes
+    ]
+    mocker.patch.object(
+        mock_engine.image_analyzer_engine, "analyze", side_effect=per_frame_results
+    )
+
+    # Act
+    redacted, bboxes = mock_engine.redact_and_return_bbox(
+        instance, padding_width=padding_width, use_metadata=False
+    )
+
+    # Assert
+    assert [
+        {key: bbox[key] for key in ("left", "top", "width", "height")}
+        for bbox in bboxes
+    ] == boxes
+    redacted_array = redacted.pixel_array
+    assert redacted_array.shape == original.shape
+    mask = np.zeros(original.shape[:3], dtype=bool)
+    for box in boxes:
+        rows = slice(box["top"], box["top"] + box["height"])
+        cols = slice(box["left"], box["left"] + box["width"])
+        mask[:, rows, cols] = True
+        for frame in range(original.shape[0]):
+            region = redacted_array[frame, rows, cols]
+            # The box is filled with a single color...
+            assert np.all(region == region.reshape(-1, *region.shape[2:])[0])
+            # ...that differs from the original pixels
+            assert not np.array_equal(region, original[frame, rows, cols])
+    # Pixels outside the boxes are untouched
+    assert np.array_equal(redacted_array[~mask], original[~mask])
+
+
+def test_redact_and_return_bbox_keeps_ad_hoc_recognizers_unchanged(
+    mocker, mock_engine: DicomImageRedactorEngine
+):
+    """The caller's ad-hoc recognizer list is not modified by redaction."""
+    # Arrange
+    instance = _make_multiframe_instance(
+        Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm"), num_frames=3
+    )
+    ad_hoc_recognizers = [
+        PatternRecognizer(supported_entity="PERSON", deny_list=["Jane"])
+    ]
+    mocker.patch.object(mock_engine.image_analyzer_engine, "analyze", return_value=[])
+
+    # Act
+    mock_engine.redact_and_return_bbox(
+        instance, use_metadata=True, ad_hoc_recognizers=ad_hoc_recognizers
+    )
+
+    # Assert
+    assert len(ad_hoc_recognizers) == 1
