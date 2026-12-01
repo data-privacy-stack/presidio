@@ -68,32 +68,14 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
 
         instance = deepcopy(image)
 
-        is_greyscale = self._check_if_greyscale(instance)
-        image_np = self._rescale_dcm_pixel_array(instance, is_greyscale)
-        if is_greyscale:
-            # model L for grayscale, and has 8 bit-pixel to store the pixel value
-            image_pil = Image.fromarray(image_np, mode="L")
-        else:
-            # model RGB, has 3x8 bit pixel available to store the value
-            image_pil = Image.fromarray(image_np, mode="RGB")
-        padded_image_pil = self._add_padding(image_pil, is_greyscale, padding_width)
-
-
-        # Detect PII
-        analyzer_results = self._get_analyzer_results(
-            padded_image_pil,
+        bboxes = self._get_redaction_bboxes(
             instance,
+            padding_width,
             use_metadata,
             ocr_kwargs,
             ad_hoc_recognizers,
             **text_analyzer_kwargs,
         )
-
-        # Redact all bounding boxes from DICOM file
-        analyzer_bboxes = self.bbox_processor.get_bboxes_from_analyzer_results(
-            analyzer_results
-        )
-        bboxes = self.bbox_processor.remove_bbox_padding(analyzer_bboxes, padding_width)
         redacted_image = self._add_redact_box(instance, bboxes, crop_ratio, fill)
 
         return redacted_image, bboxes
@@ -313,6 +295,87 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         return is_greyscale
 
     @staticmethod
+    def _check_if_multiframe(instance: pydicom.dataset.FileDataset) -> bool:
+        """Check if a DICOM instance holds more than one frame.
+
+        :param instance: A single DICOM instance.
+
+        :return: TRUE if the Number of Frames element is greater than one.
+        """
+        return int(instance.get("NumberOfFrames", 1) or 1) > 1
+
+    @classmethod
+    def _get_frames(
+        cls, instance: pydicom.dataset.FileDataset, pixel_array: np.ndarray
+    ) -> List[np.ndarray]:
+        """Split a pixel array into its frames.
+
+        :param instance: A single DICOM instance.
+        :param pixel_array: Pixel array of the instance (or a rescaled copy).
+
+        :return: List with one pixel array per frame.
+        """
+        if cls._check_if_multiframe(instance):
+            return list(pixel_array)
+        return [pixel_array]
+
+    def _get_redaction_bboxes(
+        self,
+        instance: pydicom.dataset.FileDataset,
+        padding_width: int,
+        use_metadata: bool,
+        ocr_kwargs: Optional[dict],
+        ad_hoc_recognizers: Optional[List[PatternRecognizer]],
+        **text_analyzer_kwargs,
+    ) -> List[Dict[str, int]]:
+        """Detect PII in every frame of a DICOM instance.
+
+        Each frame is analyzed on its own. The bounding boxes of all frames
+        are combined, so every frame of a multi-frame instance is redacted
+        wherever PII was found in any of its frames.
+
+        :param instance: A single DICOM instance.
+        :param padding_width: Padding width to use when running OCR.
+        :param use_metadata: Whether to redact text in the image that
+        are present in the metadata.
+        :param ocr_kwargs: Additional params for OCR methods.
+        :param ad_hoc_recognizers: List of PatternRecognizer objects to use
+        for ad-hoc recognizer.
+        :param text_analyzer_kwargs: Additional values for the analyze method
+        in AnalyzerEngine.
+
+        :return: Bounding boxes to redact, without padding.
+        """
+        is_greyscale = self._check_if_greyscale(instance)
+        image_np = self._rescale_dcm_pixel_array(instance, is_greyscale)
+        # model L for grayscale (8 bit pixels), RGB for color (3x8 bit pixels)
+        mode = "L" if is_greyscale else "RGB"
+
+        bboxes: List[Dict[str, int]] = []
+        for frame in self._get_frames(instance, image_np):
+            image_pil = Image.fromarray(frame, mode=mode)
+            padded_image_pil = self._add_padding(image_pil, is_greyscale, padding_width)
+
+            analyzer_results = self._get_analyzer_results(
+                padded_image_pil,
+                instance,
+                use_metadata,
+                ocr_kwargs,
+                ad_hoc_recognizers,
+                **text_analyzer_kwargs,
+            )
+            analyzer_bboxes = self.bbox_processor.get_bboxes_from_analyzer_results(
+                analyzer_results
+            )
+            for bbox in self.bbox_processor.remove_bbox_padding(
+                analyzer_bboxes, padding_width
+            ):
+                if bbox not in bboxes:
+                    bboxes.append(bbox)
+
+        return bboxes
+
+    @staticmethod
     def _rescale_dcm_pixel_array(
         instance: pydicom.dataset.FileDataset, is_greyscale: bool
     ) -> np.ndarray:
@@ -442,11 +505,13 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
 
         :return: Most or least common pixel value (depending on fill).
         """
-        # Crop down to just only look at image corners
-        cropped_array = cls._get_array_corners(instance.pixel_array, crop_ratio)
-
-        # Get flattened pixel array
-        flat_pixel_array = np.array(cropped_array).flatten()
+        # Only look at the image corners, across all frames
+        flat_pixel_array = np.concatenate(
+            [
+                cls._get_array_corners(frame, crop_ratio).flatten()
+                for frame in cls._get_frames(instance, instance.pixel_array)
+            ]
+        )
 
         is_greyscale = cls._check_if_greyscale(instance)
         if is_greyscale:
@@ -761,12 +826,14 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             raise ValueError("fill must be 'contrast' or 'background'")
 
         is_greyscale = cls._check_if_greyscale(instance)
+        # Stack the frames of a multi-frame instance into one tall image
+        pixel_array = np.concatenate(cls._get_frames(instance, instance.pixel_array))
         if is_greyscale:
             # model L for grayscale, and has 8 bit-pixel to store the pixel value
-            image_pil = Image.fromarray(instance.pixel_array, mode="L")
+            image_pil = Image.fromarray(pixel_array, mode="L")
         else:
             # model RGB, has 3x8 bit pixel available to store the value
-            image_pil = Image.fromarray(instance.pixel_array, mode="RGB")
+            image_pil = Image.fromarray(pixel_array, mode="RGB")
         box_color = cls._get_bg_color(image_pil, is_greyscale, invert_flag)
 
         return box_color
@@ -873,16 +940,19 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         else:
             box_color = cls._set_bbox_color(redacted_instance, fill)
 
-        # Apply mask
+        # Apply mask (to every frame of a multi-frame instance)
+        frame_axis = (
+            (slice(None),) if cls._check_if_multiframe(redacted_instance) else ()
+        )
         for i in range(0, len(bounding_boxes_coordinates)):
             bbox = bounding_boxes_coordinates[i]
             top = bbox["top"]
             left = bbox["left"]
             width = bbox["width"]
             height = bbox["height"]
-            redacted_instance.pixel_array[top : top + height, left : left + width] = (
-                box_color
-            )
+            redacted_instance.pixel_array[
+                (*frame_axis, slice(top, top + height), slice(left, left + width))
+            ] = box_color
 
         redacted_instance.PixelData = redacted_instance.pixel_array.tobytes()
 
@@ -929,10 +999,12 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
                 supported_entity="PERSON", deny_list=phi_list
             )
 
+            # Build a new list so the caller's list is not modified, which
+            # would add one more deny-list recognizer on every call
             if ad_hoc_recognizers is None:
                 ad_hoc_recognizers = [deny_list_recognizer]
             elif isinstance(ad_hoc_recognizers, list):
-                ad_hoc_recognizers.append(deny_list_recognizer)
+                ad_hoc_recognizers = [*ad_hoc_recognizers, deny_list_recognizer]
 
         # Detect PII
         if ad_hoc_recognizers is None:
@@ -1020,30 +1092,14 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         except AttributeError:
             raise AttributeError("Provided DICOM file lacks pixel data.")
 
-        is_greyscale = self._check_if_greyscale(instance)
-        image = self._rescale_dcm_pixel_array(instance, is_greyscale)
-        if is_greyscale:
-            # model L for grayscale, and has 8 bit-pixel to store the pixel value
-            loaded_image = Image.fromarray(image, mode="L")
-        else:
-            loaded_image = Image.fromarray(image, mode="RGB")
-        image = self._add_padding(loaded_image, is_greyscale, padding_width)
-
-        # Detect PII
-        analyzer_results = self._get_analyzer_results(
-            image,
+        bboxes = self._get_redaction_bboxes(
             instance,
+            padding_width,
             use_metadata,
             ocr_kwargs,
             ad_hoc_recognizers,
             **text_analyzer_kwargs,
         )
-
-        # Redact all bounding boxes from DICOM file
-        analyzer_bboxes = self.bbox_processor.get_bboxes_from_analyzer_results(
-            analyzer_results
-        )
-        bboxes = self.bbox_processor.remove_bbox_padding(analyzer_bboxes, padding_width)
         redacted_dicom_instance = self._add_redact_box(
             instance, bboxes, crop_ratio, fill
         )
