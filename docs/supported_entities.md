@@ -127,6 +127,19 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | NG_NIN     | The Nigerian National Identification Number (NIN) is a unique 11-digit number issued by the National Identity Management Commission (NIMC). | Pattern match, context, and checksum |
 | NG_VEHICLE_REGISTRATION | Nigerian vehicle registration plate number in the current format (2011+): 3 letters (LGA code), 3 digits (serial), 2 letters (year/batch). | Pattern match and context |
 
+### Saudi Arabia
+
+| FieldType  | Description | Detection Method |
+|------------|-------------|------------------|
+| SA_NATIONAL_ID | The Saudi National ID number of a citizen: 10 digits starting with 1, the last a Luhn check digit. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
+| SA_IQAMA | The Saudi Iqama (residence permit) number of a resident: 10 digits starting with 2, the last a Luhn check digit. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
+
+### United Arab Emirates
+
+| FieldType  | Description | Detection Method |
+|------------|-------------|------------------|
+| AE_EMIRATES_ID | The UAE Emirates ID number: 15 digits, usually written 784-YYYY-NNNNNNN-C, with the 784 country prefix, the holder's birth year and a Luhn check digit. Western and Arabic-Indic digits are recognized. | Pattern match, context, birth-year and checksum validation |
+
 ### Philippines
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
