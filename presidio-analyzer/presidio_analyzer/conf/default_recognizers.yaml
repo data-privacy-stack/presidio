@@ -477,6 +477,30 @@ recognizers:
     enabled: false
     country_code: tr
 
+  - name: SaNationalIdRecognizer
+    supported_languages:
+    - en
+    - ar
+    type: predefined
+    enabled: false
+    country_code: sa
+
+  - name: SaIqamaRecognizer
+    supported_languages:
+    - en
+    - ar
+    type: predefined
+    enabled: false
+    country_code: sa
+
+  - name: AeEmiratesIdRecognizer
+    supported_languages:
+    - en
+    - ar
+    type: predefined
+    enabled: false
+    country_code: ae
+
   - name: PhUmidRecognizer
     supported_languages:
       - en
