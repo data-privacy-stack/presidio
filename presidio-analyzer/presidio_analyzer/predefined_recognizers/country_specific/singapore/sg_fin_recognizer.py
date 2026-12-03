@@ -9,7 +9,11 @@ from presidio_analyzer import Pattern, PatternRecognizer
 
 class SgFinRecognizer(PatternRecognizer):
     """
-    Recognize SG FIN/NRIC number using regex.
+    Recognize SG FIN/NRIC number using regex and the check letter.
+
+    The check letter is validated for the S, T, F and G prefixes; a wrong
+    letter is not returned. Other prefixes (M, and anything only the weak
+    pattern matches) are not checked.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -25,6 +29,14 @@ class SgFinRecognizer(PatternRecognizer):
     ]
 
     CONTEXT = ["fin", "fin#", "nric", "nric#"]
+
+    _WEIGHTS = (2, 7, 6, 5, 4, 3, 2)
+    _CHECK_LETTERS = {
+        "S": "JZIHGFEDCBA",
+        "T": "JZIHGFEDCBA",
+        "F": "XWUTRQPNMLK",
+        "G": "XWUTRQPNMLK",
+    }
 
     def __init__(
         self,
@@ -43,3 +55,17 @@ class SgFinRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def validate_result(self, pattern_text: str) -> Optional[bool]:
+        """Check the check letter of an S, T, F or G number.
+
+        Returns None for other prefixes, so their score is not changed.
+        """
+        value = pattern_text.upper()
+        table = self._CHECK_LETTERS.get(value[0])
+        if table is None:
+            return None
+        total = sum(w * int(d) for w, d in zip(self._WEIGHTS, value[1:8]))
+        if value[0] in "TG":
+            total += 4
+        return value[8] == table[total % 11]
