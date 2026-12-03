@@ -12,7 +12,8 @@ class SgFinRecognizer(PatternRecognizer):
     Recognize SG FIN/NRIC number using regex and the check letter.
 
     The check letter is validated for the S, T, F and G prefixes; a wrong
-    letter is not returned. The M prefix and the weak pattern are not checked.
+    letter is not returned. Other prefixes (M, and anything only the weak
+    pattern matches) are not checked.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
