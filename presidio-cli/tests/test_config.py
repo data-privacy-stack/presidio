@@ -88,3 +88,24 @@ def test_invalid_threshold_raises_config_error(value, message):
 @pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("0.7", 0.7), ("1", 1.0)])
 def test_threshold_is_read_from_config(value, expected):
     assert config.PresidioCLIConfig(f"threshold: {value}\n").threshold == expected
+
+
+def test_config_file_is_read_as_utf8(temp_workspace, monkeypatch):
+    """Non-ASCII allow-list entries survive a non-UTF-8 locale (e.g. Windows)."""
+    config_path = os.path.join(temp_workspace, "utf8.yaml")
+    with open(config_path, "w", encoding="utf-8") as f:
+        f.write("allow:\n  - Zoë Müller\n")
+
+    # Simulate a Windows locale, where open() without an encoding uses cp1252.
+    builtin_open = open
+
+    def open_with_cp1252_default(file, mode="r", *args, **kwargs):
+        if "b" not in mode and len(args) < 2:
+            kwargs.setdefault("encoding", "cp1252")
+        return builtin_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(config, "open", open_with_cp1252_default, raising=False)
+
+    new = config.PresidioCLIConfig(file=config_path)
+
+    assert new.allow_list == ["Zoë Müller"]
