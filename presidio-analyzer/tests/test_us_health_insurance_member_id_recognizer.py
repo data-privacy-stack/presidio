@@ -189,7 +189,7 @@ def test_when_match_has_no_digit_then_not_detected(
 def test_when_text_is_long_hyphenated_run_then_analysis_is_fast(recognizer, entity):
     """Test the pattern does not backtrack quadratically on long runs."""
     rng = random.Random(0)
-    text = "-".join(rng.choice("ab") for _ in range(40_000))
+    text = "-".join(rng.choice("AB") for _ in range(40_000))
     start = time.perf_counter()
     recognizer.analyze(text, [entity])
     assert time.perf_counter() - start < 5.0
