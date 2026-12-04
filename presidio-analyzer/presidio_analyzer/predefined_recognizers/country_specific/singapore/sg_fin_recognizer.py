@@ -43,3 +43,30 @@ class SgFinRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def validate_result(self, pattern_text: str) -> Optional[bool]:
+        """Validate the NRIC/FIN check letter using the official algorithm.
+
+        Ref: https://en.wikipedia.org/wiki/National_Registration_Identity_Card
+        """
+        text = pattern_text.upper()
+        prefix = text[0]
+        if prefix not in "STFG":
+            # M-series or weak-pattern match — no known algorithm
+            return None
+
+        weights = [2, 7, 6, 5, 4, 3, 2]
+        digits = [int(c) for c in text[1:8]]
+        total = sum(d * w for d, w in zip(digits, weights))
+
+        if prefix in "TG":
+            total += 4
+
+        index = total % 11
+
+        if prefix in "ST":
+            expected = "JZIHGFEDCBA"[index]
+        else:  # F or G
+            expected = "XWUTRQPNMLK"[index]
+
+        return text[8] == expected
