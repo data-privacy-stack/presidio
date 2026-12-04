@@ -137,10 +137,13 @@ class BaseTextChunker(ABC):
         """Remove duplicate entities from overlapping chunks.
 
         The highest-scoring prediction is kept, unless it touches an inner
-        chunk edge and its only duplicate contains it and extends past that
-        edge without touching an edge on the same side. The overlap guarantees
+        chunk edge and a duplicate contains it and extends past that edge
+        without touching an edge on the same side. The overlap guarantees
         the neighbouring chunk saw that entity whole, so its prediction is
-        kept instead of the possibly partial one.
+        kept instead of the possibly partial one. If every kept duplicate
+        of a prediction is cut that way (for example the first and the last
+        name of one entity, each cut by a different chunk), the prediction
+        replaces all of them.
 
         :param predictions: List of RecognizerResult objects
         :param overlap_threshold: Overlap ratio threshold to consider duplicates
@@ -204,16 +207,17 @@ class BaseTextChunker(ABC):
             if not duplicates:
                 unique.append(pred)
                 unique_at_edge.append(at_chunk_edge[idx])
-            elif len(duplicates) == 1 and completes_cut(
-                pred,
-                at_chunk_edge[idx],
-                unique[duplicates[0]],
-                unique_at_edge[duplicates[0]],
+            elif all(
+                completes_cut(pred, at_chunk_edge[idx], unique[i], unique_at_edge[i])
+                for i in duplicates
             ):
-                # The kept result may be cut by a chunk edge, prefer the
-                # prediction from the chunk that saw the entity whole
-                unique[duplicates[0]] = pred
-                unique_at_edge[duplicates[0]] = at_chunk_edge[idx]
+                # The kept results may be pieces of one entity cut by chunk
+                # edges, prefer the prediction from the chunk that saw it whole
+                for i in reversed(duplicates):
+                    del unique[i]
+                    del unique_at_edge[i]
+                unique.append(pred)
+                unique_at_edge.append(at_chunk_edge[idx])
 
         # Sort by position for consistent output
         return sorted(unique, key=lambda p: p.start)
