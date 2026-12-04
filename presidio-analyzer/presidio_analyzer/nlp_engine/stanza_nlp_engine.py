@@ -181,6 +181,12 @@ def load_pipeline(
     RETURNS (Language): The nlp object.
     """
 
+    if stanza is None:
+        raise ImportError(
+            "stanza is not installed. Install presidio-analyzer[stanza] "
+            "to use StanzaNlpEngine."
+        )
+
     if not processors:
         processors = {}
 
