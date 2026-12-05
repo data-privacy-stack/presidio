@@ -147,6 +147,14 @@ class StanzaNlpEngine(SpacyNlpEngine):
                     yield batch_texts[idx], nlp_artifacts
 
 
+def _require_stanza() -> None:
+    if stanza is None:
+        raise ImportError(
+            "stanza is not installed. Install presidio-analyzer[stanza] "
+            "to use StanzaNlpEngine."
+        )
+
+
 # Code taken from https://github.com/explosion/spacy-stanza
 # Supports Stanza > 1.7.0
 def load_pipeline(
@@ -181,11 +189,7 @@ def load_pipeline(
     RETURNS (Language): The nlp object.
     """
 
-    if stanza is None:
-        raise ImportError(
-            "stanza is not installed. Install presidio-analyzer[stanza] "
-            "to use StanzaNlpEngine."
-        )
+    _require_stanza()
 
     if not processors:
         processors = {}
@@ -231,6 +235,8 @@ def create_tokenizer(
         Note: MPS is currently not supported.
     :param kwargs: Additional keyword arguments.
     """
+    _require_stanza()
+
     if not processors:
         processors = {}
     if not kwargs:
