@@ -1,6 +1,11 @@
 from typing import List, Optional, Tuple
 
-from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+from presidio_analyzer import (
+    EntityRecognizer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerResult,
+)
 
 # Arabic-Indic digits (U+0660-U+0669) are common in Arabic-language documents.
 _ARABIC_INDIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
@@ -11,12 +16,13 @@ class SaIqamaRecognizer(PatternRecognizer):
     Recognize the Saudi Iqama (residence permit) number (رقم الإقامة).
 
     The Iqama number has 10 digits and starts with 2 (1 is used for citizens,
-    see ``SaNationalIdRecognizer``). The last digit is a check digit computed
-    with the Luhn algorithm over the first nine digits.
+    see ``SaNationalIdRecognizer``).
 
-    Luhn only rejects about nine in ten random numbers, so a passing checksum
-    keeps the pattern score instead of raising it to the maximum; context
-    words raise the score. A failing checksum removes the match.
+    No official specification of the check digit is published. Many systems
+    validate the last digit with the Luhn algorithm, but this is not confirmed,
+    so a failing checksum does not remove the match: it keeps the weak pattern
+    score, and a passing checksum raises it to ``CHECKSUM_SCORE``. Context words
+    raise the score further. Values with the wrong length or prefix are removed.
 
     Both Western digits (0-9) and Arabic-Indic digits (٠-٩) are recognized.
 
@@ -32,6 +38,7 @@ class SaIqamaRecognizer(PatternRecognizer):
     """
 
     COUNTRY_CODE = "sa"
+    CHECKSUM_SCORE = 0.5
 
     PATTERNS = [
         Pattern(
@@ -74,21 +81,41 @@ class SaIqamaRecognizer(PatternRecognizer):
             name=name,
         )
 
+    def analyze(
+        self,
+        text: str,
+        entities: List[str],
+        nlp_artifacts=None,
+        regex_flags: Optional[int] = None,
+    ) -> List[RecognizerResult]:
+        """Find matches, then raise the score of those with a valid checksum."""
+        results = super().analyze(text, entities, nlp_artifacts, regex_flags)
+        for result in results:
+            value = self._normalize(text[result.start : result.end])
+            if self._is_luhn_valid(value) and result.score < self.CHECKSUM_SCORE:
+                result.score = self.CHECKSUM_SCORE
+                if result.analysis_explanation:
+                    result.analysis_explanation.set_improved_score(result.score)
+        return results
+
+    def _normalize(self, pattern_text: str) -> str:
+        return EntityRecognizer.sanitize_value(
+            pattern_text, self.replacement_pairs
+        ).translate(_ARABIC_INDIC_DIGITS)
+
     def invalidate_result(self, pattern_text: str) -> bool:
         """
-        Invalidate the match if the length, prefix or Luhn check digit is wrong.
+        Invalidate the match if the length or prefix is wrong.
+
+        The check digit is not used here, see the class docstring.
 
         :param pattern_text: the text detected by the regex engine
         :return: True if the result should be discarded
         """
-        value = EntityRecognizer.sanitize_value(
-            pattern_text, self.replacement_pairs
-        ).translate(_ARABIC_INDIC_DIGITS)
+        value = self._normalize(pattern_text)
         if len(value) != 10 or not value.isascii() or not value.isdigit():
             return True
-        if value[0] != "2":
-            return True
-        return not self._is_luhn_valid(value)
+        return value[0] != "2"
 
     @staticmethod
     def _is_luhn_valid(value: str) -> bool:

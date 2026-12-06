@@ -91,6 +91,9 @@ class AeEmiratesIdRecognizer(PatternRecognizer):
         value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
         ).translate(_ARABIC_INDIC_DIGITS)
+        # The pattern accepts any whitespace separator, such as the
+        # non-breaking spaces common in text copied from PDF and Word files.
+        value = "".join(value.split())
         if len(value) != 15 or not value.isascii() or not value.isdigit():
             return False
         if not value.startswith("784"):
