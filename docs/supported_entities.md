@@ -131,8 +131,8 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 | FieldType  | Description | Detection Method |
 |------------|-------------|------------------|
-| SA_NATIONAL_ID | The Saudi National ID number of a citizen: 10 digits starting with 1, the last a Luhn check digit. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
-| SA_IQAMA | The Saudi Iqama (residence permit) number of a resident: 10 digits starting with 2, the last a Luhn check digit. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
+| SA_NATIONAL_ID | The Saudi National ID number of a citizen: 10 digits starting with 1. A passing Luhn check on the last digit raises the score; a failing one does not remove the match, since the rule is not officially confirmed. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
+| SA_IQAMA | The Saudi Iqama (residence permit) number of a resident: 10 digits starting with 2. A passing Luhn check on the last digit raises the score; a failing one does not remove the match, since the rule is not officially confirmed. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
 
 ### United Arab Emirates
 
