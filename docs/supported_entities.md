@@ -22,7 +22,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |NRP|A person’s Nationality, religious or political group.|Custom logic and context|
 |LOCATION|Name of politically or geographically defined location (cities, provinces, countries, international regions, bodies of water, mountains|Custom logic and context|
 |PERSON|A full person name, which can include first names, middle names or initials, and last names.|Custom logic and context|
-|PHONE_NUMBER|A telephone number. The `PhoneRecognizer` can be extended programmatically for country-specific detection by configuring `supported_regions` and `supported_entity` (e.g. Philippines: `PhoneRecognizer(supported_regions=["PH"], supported_entity="PH_MOBILE_NUMBER")`, Turkey: `PhoneRecognizer(supported_regions=["TR"], supported_entity="TR_PHONE_NUMBER")`)|Custom logic, pattern match and context|
+|PHONE_NUMBER|A telephone number. The `PhoneRecognizer` can be extended programmatically for country-specific detection by configuring `supported_regions` and `supported_entity` (e.g. Philippines: `PhoneRecognizer(supported_regions=["PH"], supported_entity="PH_MOBILE_NUMBER")`, Turkey: `PhoneRecognizer(supported_regions=["TR"], supported_entity="TR_PHONE_NUMBER")`, Saudi Arabia: `PhoneRecognizer(supported_regions=["SA"], supported_entity="SA_PHONE_NUMBER")`)|Custom logic, pattern match and context|
 |MEDICAL_LICENSE|Common medical license numbers.|Pattern match, context and checksum|
 |URL|A URL (Uniform Resource Locator), unique identifier used to locate a resource on the Internet|Pattern match, context and top level url validation|
 |UUID|A Universally Unique Identifier (UUID) in the standard 8-4-4-4-12 hyphenated hexadecimal format. Covers RFC 4122 versions 1-5 and RFC 9562 versions 6-8; the nil UUID (all zeros) is excluded as a non-identifying sentinel.|Pattern match, validation of version/variant nibbles, and context|
@@ -133,6 +133,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |------------|-------------|------------------|
 | SA_NATIONAL_ID | The Saudi National ID number of a citizen: 10 digits starting with 1. A passing Luhn check on the last digit raises the score; a failing one does not remove the match, since the rule is not officially confirmed. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
 | SA_IQAMA | The Saudi Iqama (residence permit) number of a resident: 10 digits starting with 2. A passing Luhn check on the last digit raises the score; a failing one does not remove the match, since the rule is not officially confirmed. Western and Arabic-Indic digits are recognized. | Pattern match, context and checksum |
+| SA_VAT_NUMBER | The Saudi VAT registration number issued by ZATCA: 15 digits, the first and the last digit are 3. Western and Arabic-Indic digits are recognized. | Pattern match and context |
 
 ### United Arab Emirates
 

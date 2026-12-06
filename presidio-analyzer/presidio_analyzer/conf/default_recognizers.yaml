@@ -493,6 +493,14 @@ recognizers:
     enabled: false
     country_code: sa
 
+  - name: SaVatNumberRecognizer
+    supported_languages:
+    - en
+    - ar
+    type: predefined
+    enabled: false
+    country_code: sa
+
   - name: AeEmiratesIdRecognizer
     supported_languages:
     - en

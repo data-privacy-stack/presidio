@@ -89,6 +89,9 @@ from .country_specific.saudi_arabia.sa_iqama_recognizer import SaIqamaRecognizer
 from .country_specific.saudi_arabia.sa_national_id_recognizer import (
     SaNationalIdRecognizer,
 )
+from .country_specific.saudi_arabia.sa_vat_number_recognizer import (
+    SaVatNumberRecognizer,
+)
 
 # Singapore recognizers
 from .country_specific.singapore.sg_fin_recognizer import SgFinRecognizer
@@ -308,6 +311,7 @@ __all__ = [
     "TrNationalIdRecognizer",
     "SaNationalIdRecognizer",
     "SaIqamaRecognizer",
+    "SaVatNumberRecognizer",
     "AeEmiratesIdRecognizer",
     "SePersonnummerRecognizer",
     "ZaCompanyRegistrationRecognizer",
