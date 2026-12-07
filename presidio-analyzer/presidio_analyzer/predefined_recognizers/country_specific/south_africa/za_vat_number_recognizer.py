@@ -8,9 +8,14 @@ class ZaVatNumberRecognizer(PatternRecognizer):
     Recognize South African VAT registration numbers.
 
     South African VAT numbers are 10 digits and always start with ``4``.
+    The last digit is a check digit calculated with the SARS modulus 10
+    algorithm, which is the Luhn algorithm applied to the 10 digits (SARS
+    External BRS IT3, Appendix I, which covers income tax and VAT reference
+    numbers). For example, ``4740101508`` passes the check.
 
     Reference:
     https://meta.cdq.com/DataModel:CDQ/Business_Partner/Identifier/ZA_VAT
+    https://www.oecd.org/content/dam/oecd/en/topics/policy-issue-focus/aeoi/south-africa-tin.pdf
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -63,4 +68,20 @@ class ZaVatNumberRecognizer(PatternRecognizer):
             len(pattern_text) == self.VAT_LENGTH
             and pattern_text.isdigit()
             and pattern_text.startswith(self.VAT_PREFIX)
+            and self._is_luhn_valid(pattern_text)
         )
+
+    @staticmethod
+    def _is_luhn_valid(value: str) -> bool:
+        digits = [int(digit) for digit in value]
+        checksum = 0
+        parity = len(digits) % 2
+
+        for index, digit in enumerate(digits):
+            if index % 2 == parity:
+                digit *= 2
+                if digit > 9:
+                    digit -= 9
+            checksum += digit
+
+        return checksum % 10 == 0
