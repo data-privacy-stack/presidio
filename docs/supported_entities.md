@@ -146,6 +146,11 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | SE_ORGANISATIONSNUMMER    | The Swedish Organisations ID Number is a unique 10-digit number issued to all Swedish organisations. | Pattern match, context, and checksum. |
 | SE_PERSONNUMMER    | The Swedish Personal ID Number is a unique 10/12-digit number issued to all Swedish residents. The recognizer also supports Samordningsnummer (coordination numbers) issued to individuals who are not (yet) registered residents but need a Swedish identifier (e.g., temporary workers, students). | Pattern match, context, and checksum. |
 
+### Taiwan
+| FieldType  | Description                                                                                             | Detection Method                         |
+|------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
+| TW_NATIONAL_ID | The Taiwan National Identification Number is a 10-character identifier: a region letter followed by a 9-digit sequence whose trailing digit is validated with the weighted Modulus-10 checksum. | Pattern match, context, and checksum. |
+
 ### South Africa
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|

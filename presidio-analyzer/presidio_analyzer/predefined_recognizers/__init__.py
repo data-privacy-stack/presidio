@@ -140,6 +140,9 @@ from .country_specific.turkey.tr_national_id_recognizer import (
     TrNationalIdRecognizer,
 )
 
+# TW recognizers
+from .country_specific.tw.tw_national_id_recognizer import TwNationalIdRecognizer
+
 # UK recognizers
 from .country_specific.uk.uk_driving_licence_recognizer import (
     UkDrivingLicenceRecognizer,
@@ -295,6 +298,7 @@ __all__ = [
     "ThTninRecognizer",
     "TrLicensePlateRecognizer",
     "TrNationalIdRecognizer",
+    "TwNationalIdRecognizer",
     "SePersonnummerRecognizer",
     "ZaCompanyRegistrationRecognizer",
     "ZaDriverLicenseRecognizer",
