@@ -184,8 +184,14 @@ class SgUenRecognizer(PatternRecognizer):
         if entity_type not in SgUenRecognizer.UEN_FORMAT_C_ENTITY_TYPE:
             return False
 
+        # ``\d`` in the pattern also matches non-ASCII digits (such as
+        # full-width ones). Read them by their value, as int() already does
+        # for formats A and B, so str.index() does not raise a ValueError.
         weighted_sum = sum(
-            SgUenRecognizer.UEN_FORMAT_C_ALPHABET.index(n) * w
+            SgUenRecognizer.UEN_FORMAT_C_ALPHABET.index(
+                str(int(n)) if n.isdecimal() else n
+            )
+            * w
             for n, w in zip(uen[:-1], SgUenRecognizer.UEN_FORMAT_C_WEIGHT)
         )
 

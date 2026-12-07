@@ -59,6 +59,13 @@ class ItFiscalCodeRecognizer(PatternRecognizer):
         :return: A bool indicating whether the validation was successful.
         """
         pattern_text = pattern_text.upper()
+        # The pattern uses ``\d`` and is matched case-insensitively, so it also
+        # accepts non-ASCII digits (such as full-width or Arabic-Indic ones)
+        # and the Kelvin sign (U+212A), which matches "k". Read digits by
+        # their value, as int() does in the other recognizers.
+        pattern_text = "".join(
+            str(int(char)) if char.isdecimal() else char for char in pattern_text
+        )
         control = pattern_text[-1]
         text_to_validate = pattern_text[:-1]
         odd_values = text_to_validate[0::2]
@@ -103,6 +110,11 @@ class ItFiscalCodeRecognizer(PatternRecognizer):
             "Y": 24,
             "Z": 23,
         }
+
+        # A character outside the checksum tables (the Kelvin sign) cannot be
+        # validated; keep the pattern score rather than raising a KeyError.
+        if any(char not in map_odd for char in text_to_validate):
+            return None
 
         odd_sum = 0
         for char in odd_values:
