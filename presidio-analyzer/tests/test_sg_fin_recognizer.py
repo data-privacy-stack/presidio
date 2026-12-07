@@ -19,20 +19,33 @@ def entities():
     [
         # fmt: off
         ## Medium match
+        # Valid check letters score 1.0
         # Test with valid NRIC/FIN starting with S
-        ("S2740116C", 1, [(0, 9)], [(0.5, 0.8)]),
+        ("S2740116C", 1, [(0, 9)], [(1.0, 1.0)]),
         # Test with valid NRIC/FIN starting with T
-        ("T1234567Z", 1, [(0, 9)], [(0.5, 0.8)]),
+        ("T1234567J", 1, [(0, 9)], [(1.0, 1.0)]),
         # Test with valid NRIC/FIN starting with F
-        ("F2346401L", 1, [(0, 9)], [(0.5, 0.8)]),
+        ("F2346401L", 1, [(0, 9)], [(1.0, 1.0)]),
         # Test with valid NRIC/FIN starting with G
-        ("G1122144L", 1, [(0, 9)], [(0.5, 0.8)]),
-        # Test with valid NRIC/FIN starting with M
-        ("M4332674T", 1, [(0, 9)], [(0.5, 0.8)]),
+        ("G1122144R", 1, [(0, 9)], [(1.0, 1.0)]),
+        # Test that the check letter is case-insensitive
+        ("s2740116c", 1, [(0, 9)], [(1.0, 1.0)]),
+        # Published S0000001I to S0000007H (Wikipedia, National Registration
+        # Identity Card), which cover several check-letter table positions
+        ("S0000001I", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000002G", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000003E", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000004C", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000005A", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000006Z", 1, [(0, 9)], [(1.0, 1.0)]),
+        ("S0000007H", 1, [(0, 9)], [(1.0, 1.0)]),
         # Test with multiple valid NRIC/FINs
-        ("S9108268C T7572225C", 2, [(0, 9), (10, 19)], [(0.5, 0.8)] * 2),
+        ("S9108268C T7572225C", 2, [(0, 9), (10, 19)], [(1.0, 1.0)] * 2),
         # Test with valid NRIC/FIN in a sentence
-        ("NRIC S2740116C was processed", 1, [(5, 14)], [(0.5, 0.8)]),
+        ("NRIC S2740116C was processed", 1, [(5, 14)], [(1.0, 1.0)]),
+
+        # M prefix has no published check letter: score is unchanged
+        ("M4332674T", 1, [(0, 9)], [(0.5, 0.5)]),
 
         # ## Weak match
         # Test with invalid NRIC/FIN starting with A
@@ -40,6 +53,13 @@ def entities():
         # # Test with invalid NRIC/FIN starting with B
         ("B1234567Z", 1, [(0, 9)], [(0, 0.3)]),
         
+        ## Wrong check letter: not returned
+        ("S0000001A", 0, [], []),
+        ("S2740116D", 0, [], []),
+        ("T1234567Z", 0, [], []),
+        ("F2346401A", 0, [], []),
+        ("G1122144L", 0, [], []),
+
         ## No match
         # Test with invalid length
         ("PA12348L", 0, [], []),
@@ -73,3 +93,4 @@ def test_when_sgfins_in_text_then_all_sg_fins_found(
         assert_result_within_score_range(
             result, entities[0], start_pos, end_pos, start_score, end_score
         )
+
