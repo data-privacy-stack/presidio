@@ -15,7 +15,7 @@ class ZaVatNumberRecognizer(PatternRecognizer):
 
     Reference:
     https://meta.cdq.com/DataModel:CDQ/Business_Partner/Identifier/ZA_VAT
-    https://www.oecd.org/content/dam/oecd/en/topics/policy-issue-focus/aeoi/south-africa-tin.pdf
+    https://www.sars.gov.za/wp-content/uploads/Docs/3rdParty/BRS/SARS_External-BRS_2022_IT3s_v4.0.0D-10.pdf
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
