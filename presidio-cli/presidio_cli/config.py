@@ -26,7 +26,7 @@ class PresidioCLIConfig(object):
         self.language = "en"
         self.allow_list = []
         if file is not None:
-            with open(file) as f:
+            with open(file, encoding="utf-8") as f:
                 content = f.read()
         self.parse(content)
         self.validate()
