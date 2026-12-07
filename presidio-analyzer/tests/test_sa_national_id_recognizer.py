@@ -35,6 +35,8 @@ def entities():
         ("رقم الهوية 1087654321", 1, ((11, 21),), ((0.5, 0.5),),),
         # Arabic-Indic digits
         ("رقم الهوية ١٠٨٧٦٥٤٣٢١", 1, ((11, 21),), ((0.5, 0.5),),),
+        # Extended Arabic-Indic (Persian and Urdu) digits
+        ("رقم الهوية ۱۰۸۷۶۵۴۳۲۱", 1, ((11, 21),), ((0.5, 0.5),),),
         # Two IDs
         ("1087654321, 1122334459", 2, ((0, 10), (12, 22),), ((0.5, 0.5), (0.5, 0.5),),),
         # Same shape, failing the Luhn check: kept at the weak score, because

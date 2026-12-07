@@ -3,7 +3,9 @@ from typing import List, Optional, Tuple
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
 
 # Arabic-Indic digits (U+0660-U+0669) are common in Arabic-language documents.
-_ARABIC_INDIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_ARABIC_INDIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2
+)
 
 
 class AeEmiratesIdRecognizer(PatternRecognizer):
@@ -19,7 +21,8 @@ class AeEmiratesIdRecognizer(PatternRecognizer):
     (1900-2099) and the Luhn check digit; together these make random 15-digit
     numbers very unlikely to pass, so a valid match gets the maximum score.
 
-    Both Western digits (0-9) and Arabic-Indic digits (٠-٩) are recognized.
+    Western digits (0-9), Arabic-Indic digits (٠-٩) and Extended
+    Arabic-Indic (Persian and Urdu) digits (۰-۹) are recognized.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -35,12 +38,12 @@ class AeEmiratesIdRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "AE Emirates ID (separated)",
-            r"\b(?:784|٧٨٤)[-\s][0-9٠-٩]{4}[-\s][0-9٠-٩]{7}[-\s][0-9٠-٩]\b",
+            r"\b(?:784|٧٨٤|۷۸۴)[-\s][0-9٠-٩۰-۹]{4}[-\s][0-9٠-٩۰-۹]{7}[-\s][0-9٠-٩۰-۹]\b",
             0.5,
         ),
         Pattern(
             "AE Emirates ID (weak)",
-            r"\b(?:784|٧٨٤)[0-9٠-٩]{12}\b",
+            r"\b(?:784|٧٨٤|۷۸۴)[0-9٠-٩۰-۹]{12}\b",
             0.3,
         ),
     ]

@@ -8,7 +8,9 @@ from presidio_analyzer import (
 )
 
 # Arabic-Indic digits (U+0660-U+0669) are common in Arabic-language documents.
-_ARABIC_INDIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_ARABIC_INDIC_DIGITS = str.maketrans(
+    "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "0123456789" * 2
+)
 
 
 class SaIqamaRecognizer(PatternRecognizer):
@@ -24,7 +26,8 @@ class SaIqamaRecognizer(PatternRecognizer):
     score, and a passing checksum raises it to ``CHECKSUM_SCORE``. Context words
     raise the score further. Values with the wrong length or prefix are removed.
 
-    Both Western digits (0-9) and Arabic-Indic digits (٠-٩) are recognized.
+    Western digits (0-9), Arabic-Indic digits (٠-٩) and Extended
+    Arabic-Indic (Persian and Urdu) digits (۰-۹) are recognized.
 
     Data protection: Saudi Personal Data Protection Law (PDPL).
 
@@ -43,7 +46,7 @@ class SaIqamaRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "SA Iqama (weak)",
-            r"\b[2٢][0-9٠-٩]{9}\b",
+            r"\b[2٢۲][0-9٠-٩۰-۹]{9}\b",
             0.3,
         ),
     ]

@@ -35,6 +35,8 @@ def entities():
         ("رقم الإقامة 2345678904", 1, ((12, 22),), ((0.5, 0.5),),),
         # Arabic-Indic digits
         ("رقم الإقامة ٢٣٤٥٦٧٨٩٠٤", 1, ((12, 22),), ((0.5, 0.5),),),
+        # Extended Arabic-Indic (Persian and Urdu) digits
+        ("رقم الإقامة ۲۳۴۵۶۷۸۹۰۴", 1, ((12, 22),), ((0.5, 0.5),),),
         # Same shape, failing the Luhn check: kept at the weak score, because
         # the check digit rule is not officially confirmed
         ("Invoice 2345678905", 1, ((8, 18),), ((0.3, 0.3),),),
