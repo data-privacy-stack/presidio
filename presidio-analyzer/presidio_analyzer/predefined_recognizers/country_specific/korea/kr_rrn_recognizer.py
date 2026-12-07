@@ -1,3 +1,4 @@
+from datetime import date
 from typing import List, Optional, Tuple
 
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
@@ -12,7 +13,8 @@ class KrRrnRecognizer(PatternRecognizer):
 
     The format is YYMMDD-GHIJKLX where:
     - YYMMDD represents the birth date
-    - G determines gender and century of birth
+    - G determines gender and century of birth: 1, 2, 5 and 6 for the 1900s,
+      3, 4, 7 and 8 for the 2000s, 9 and 0 for the 1800s
 
     For RRNs issued before October 2020:
     - HIJKL is a serial number assigned by district
@@ -51,6 +53,20 @@ class KrRrnRecognizer(PatternRecognizer):
         "rrn#",
     ]
 
+    # Gender digit (G) -> first year of the century of birth.
+    CENTURY_BY_GENDER_DIGIT = {
+        "9": 1800,
+        "0": 1800,
+        "1": 1900,
+        "2": 1900,
+        "5": 1900,
+        "6": 1900,
+        "3": 2000,
+        "4": 2000,
+        "7": 2000,
+        "8": 2000,
+    }
+
     def __init__(
         self,
         patterns: Optional[List[Pattern]] = None,
@@ -76,8 +92,10 @@ class KrRrnRecognizer(PatternRecognizer):
         """
         Validate the pattern logic e.g., by running checksum on a detected pattern.
 
-        This validation is only for RRNs issued before October 2020.
-        Therefore, it returns None, not False, at the end of the method.
+        The birth date (YYMMDD) is part of every RRN, so a number whose date
+        does not exist (e.g. 31 April) is rejected with False.
+        The region code and checksum are only valid for RRNs issued before
+        October 2020. Therefore, it returns None, not False, when they fail.
 
         :param pattern_text: the text to validated.
         Only the part in text that was detected by the regex engine
@@ -96,6 +114,9 @@ class KrRrnRecognizer(PatternRecognizer):
         if not sanitized_value.isdigit():
             return False
 
+        if not self._has_valid_birth_date(sanitized_value):
+            return False
+
         # Validate region code (HI) and checksum (X)
         region_code = int(sanitized_value[7:9])  # HI
         if self._validate_region_code(region_code) and self._validate_checksum(
@@ -104,6 +125,15 @@ class KrRrnRecognizer(PatternRecognizer):
             return True
 
         return None
+
+    def _has_valid_birth_date(self, rrn: str) -> bool:
+        """Check that the encoded date of birth exists, e.g. not 31 April."""
+        century = self.CENTURY_BY_GENDER_DIGIT[rrn[6]]
+        try:
+            date(century + int(rrn[0:2]), int(rrn[2:4]), int(rrn[4:6]))
+        except ValueError:
+            return False
+        return True
 
     def _validate_region_code(self, region_code: int) -> bool:
         """
