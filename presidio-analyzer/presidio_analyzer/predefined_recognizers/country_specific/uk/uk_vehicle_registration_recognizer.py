@@ -87,15 +87,18 @@ class UkVehicleRegistrationRecognizer(PatternRecognizer):
         """
         Validate the matched pattern.
 
-        Only the current format (2001+) is validated further by checking
-        that the two-digit age identifier falls in a valid range:
-        02-29 (March registrations) or 51-79 (September registrations).
+        Only the current format (2001+) is checked further: a match whose
+        two-digit age identifier is outside 02-29 (March registrations) and
+        51-79 (September registrations) is rejected.
 
-        Prefix and suffix formats return None (keep base score).
+        A valid age identifier only says the text has the shape of a plate,
+        so it does not raise the score: the pattern score stands and context
+        words decide the confidence. Prefix and suffix formats are not
+        checked.
 
         :param pattern_text: The matched text to validate
-        :return: True if valid current format, False if invalid current
-            format, None for prefix/suffix formats
+        :return: False if a current-format match has an invalid age
+            identifier, None otherwise
         """
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
@@ -106,6 +109,7 @@ class UkVehicleRegistrationRecognizer(PatternRecognizer):
             age_id_str = sanitized_value[2:4]
             if age_id_str.isdigit():
                 age_id = int(age_id_str)
-                return (2 <= age_id <= 29) or (51 <= age_id <= 79)
+                if not (2 <= age_id <= 29 or 51 <= age_id <= 79):
+                    return False
 
         return None
