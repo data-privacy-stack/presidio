@@ -31,9 +31,10 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
+|ABA_ROUTING_NUMBER|An American Bankers Association (ABA) routing transit number (RTN): 9 digits identifying a US financial institution, the last of which is a check digit.|Pattern match, context and checksum|
 |US_BANK_NUMBER|A US bank account number is between 8 to 17 digits.|Pattern match and context|
 |US_DRIVER_LICENSE|A US driver license according to <https://ntsi.com/drivers-license-format/>|Pattern match and context|
-|US_ITIN | US Individual Taxpayer Identification Number (ITIN). Nine digits that start with a "9" and contain a "7" or "8" as the 4 digit.|Pattern match and context|
+|US_ITIN | US Individual Taxpayer Identification Number (ITIN). Nine digits that start with a "9", with the 4th and 5th digits in the range 50–65, 70–88, 90–92 or 94–99.|Pattern match and context|
 |US_CLAIM_NUMBER|A US healthcare claim identifier used in billing and claims processing.|Pattern match, context enhancement, and entity threshold|
 |US_HEALTH_INSURANCE_MEMBER_ID|A US health insurance member or subscriber identifier printed on an insurance card. Healthcare or insurance context increases detection confidence.|Pattern match, context enhancement, and entity threshold|
 |US_MBI|A US Medicare Beneficiary Identifier (MBI) with 11 alphanumeric characters.|Pattern match and context|
@@ -132,6 +133,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
 | PH_PASSPORT | Philippine Passport Number. Alphanumeric format, usually 1 letter followed by 7 digits and 1 letter, or 2 letters followed by 7 digits (e.g., P1234567A, EB1234567). | Pattern match and context |
 | PH_TIN     | Philippines Taxpayer Identification Number (TIN). 9 or 12-digit number issued by the Bureau of Internal Revenue (BIR). | Pattern match, context, and checksum |
+| PH_UMID    | Philippine Unified Multi-Purpose ID (UMID) / Common Reference Number (CRN). 12-digit format (e.g., 0111-1234567-8). Acts as a master ID connecting SSS, GSIS, PhilHealth, and Pag-IBIG. Disabled by default. | Pattern match and context |
 
 ### Canada
 
@@ -172,12 +174,6 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | TR_NATIONAL_ID    | The Turkish National Identification Number (TCKN) is a unique 11-digit number issued to all Turkish citizens. | Pattern match, context and checksum. |
 | TR_LICENSE_PLATE  | Turkish vehicle license plate (plaka): 2-digit province code (01–81), 1–3 letters (A–Z, excluding Q, W, X), and 2–4 digits. Standard civilian format only. Legal basis: KTK Madde 23. | Pattern match, context and province code validation. |
 
-### Philippines
-
-| FieldType  | Description                                                                                             | Detection Method                         |
-|------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
-| PH_UMID    | Philippine Unified Multi-Purpose ID (UMID) / Common Reference Number (CRN). 12-digit format (e.g., 0111-1234567-8). Acts as a master ID connecting SSS, GSIS, PhilHealth, and Pag-IBIG. Disabled by default. | Pattern match and context |
-
 ### Germany
 
 | Entity Type | Description | Detection Method |
@@ -191,6 +187,10 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | DE_KFZ | German KFZ-Kennzeichen (vehicle registration plate): district code (1–3 letters), identifier (1–2 letters), and 1–4 digits, optionally with E (electric) or H (historic) suffix. Legal basis: Fahrzeug-Zulassungsverordnung (FZV) § 8. | Pattern match and context |
 | DE_HANDELSREGISTER | German Handelsregisternummer: commercial register number with HRA (sole traders / partnerships) or HRB (corporations) prefix followed by 1–6 digits. HRA entries directly identify natural persons (sole traders). Legal basis: §§ 9, 14 HGB, HRV. | Pattern match and context |
 | DE_PLZ | German Postleitzahl (postal code): 5-digit code in the range 01001–99998. Constitutes personal data in combination with other address fields (DSGVO Art. 4 Nr. 1). **High false-positive risk** – only reliable with address-context words present; base confidence is 0.05. Legal basis: DSGVO Art. 4 Nr. 1. | Pattern match and context (context required for actionable results) |
+| DE_VAT_ID | German Umsatzsteuer-Identifikationsnummer (USt-IdNr.): "DE" followed by 9 digits, issued by the Bundeszentralamt für Steuern to VAT-registered businesses and self-employed persons; identifies a natural person when the holder is a sole trader or freelancer. Legal basis: § 27a UStG. | Pattern match, context and checksum (ISO 7064 Mod 11, 10; heuristic, not published by BZSt) |
+| DE_FUEHRERSCHEIN | German Führerscheinnummer: 11-character driving licence number in Field 5 of the card-format licence: 4-character authority key assigned by the KBA, 5-character serial number, check digit and issue number. | Pattern match and context |
+| DE_LANR | German Lebenslange Arztnummer (LANR): 9-digit lifetime physician number assigned by the Kassenärztliche Vereinigung; 6-digit physician identifier, check digit and 2-digit specialty code. Legal basis: § 75 Abs. 7 SGB V. Special category: health data (DSGVO Art. 9). | Pattern match, context and checksum (KBV algorithm) |
+| DE_BSNR | German Betriebsstättennummer (BSNR): 9-digit practice / site-of-care number assigned by the Kassenärztliche Vereinigung; the first 2 digits are the regional KV code. Legal basis: § 75 Abs. 7 SGB V. Special category: health data (DSGVO Art. 9). | Pattern match and context |
 
 ### Medical / Clinical
 
