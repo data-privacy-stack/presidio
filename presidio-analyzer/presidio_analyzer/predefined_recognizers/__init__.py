@@ -72,6 +72,9 @@ from .country_specific.korea.kr_rrn_recognizer import KrRrnRecognizer
 
 # Nigeria recognizers
 from .country_specific.nigeria.ng_nin_recognizer import NgNinRecognizer
+from .country_specific.nigeria.ng_phone_number_recognizer import (
+    NgPhoneNumberRecognizer,
+)
 from .country_specific.nigeria.ng_vehicle_registration_recognizer import (
     NgVehicleRegistrationRecognizer,
 )
@@ -311,6 +314,7 @@ __all__ = [
     "BasicLangExtractRecognizer",
     "KrPassportRecognizer",
     "NgNinRecognizer",
+    "NgPhoneNumberRecognizer",
     "NgVehicleRegistrationRecognizer",
     "PhPassportRecognizer",
     "MedicalNERRecognizer",
