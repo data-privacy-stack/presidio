@@ -3,7 +3,7 @@
 import logging
 import os
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 try:
     import langextract as lx
@@ -59,6 +59,7 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
         api_key: Optional[str] = None,
         api_version: Optional[str] = None,
         supported_language: str = "en",
+        context: Optional[List[str]] = None,
         name: str = "Azure OpenAI LangExtract PII",
     ):
         """
@@ -88,6 +89,8 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
             "2024-02-15-preview").
         :param supported_language: Language this recognizer supports
             (optional, default: "en").
+        :param context: List of context words
+            (optional, currently not used by LLM recognizers).
         :raises ImportError: If langextract is not installed.
         :raises ValueError: If Azure OpenAI endpoint is not provided via
             parameter or env var.
