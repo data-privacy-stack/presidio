@@ -2,7 +2,7 @@ from typing import List, Optional, Tuple
 
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
 
-_ARABIC_INDIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_ARABIC_INDIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
 
 class SaVatNumberRecognizer(PatternRecognizer):
@@ -15,7 +15,8 @@ class SaVatNumberRecognizer(PatternRecognizer):
     There is no public check digit, so the pattern score is low and context
     words raise it.
 
-    Both Western digits (0-9) and Arabic-Indic digits (٠-٩) are recognized.
+    Western digits (0-9), Arabic-Indic digits (٠-٩) and Extended Arabic-Indic
+    digits (۰-۹) are recognized.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -31,7 +32,7 @@ class SaVatNumberRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "SA VAT number (weak)",
-            r"(?<![0-9٠-٩])[3٣][0-9٠-٩]{13}[3٣](?![0-9٠-٩])",
+            r"(?<![0-9٠-٩۰-۹])[3٣۳][0-9٠-٩۰-۹]{13}[3٣۳](?![0-9٠-٩۰-۹])",
             0.2,
         ),
     ]

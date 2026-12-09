@@ -30,6 +30,8 @@ def entities():
         ("VAT number: 399999999900003.", 1, ((12, 27),), ((0.2, 0.2),),),
         ("الرقم الضريبي 300000000000003", 1, ((14, 29),), ((0.2, 0.2),),),
         ("الرقم الضريبي ٣٠٠٠٠٠٠٠٠٠٠٠٠٠٣", 1, ((14, 29),), ((0.2, 0.2),),),
+        ("الرقم الضريبي ۳۰۰۰۰۰۰۰۰۰۰۰۰۰۳", 1, ((14, 29),), ((0.2, 0.2),),),
+        ("300 0000 0000 0003", 0, (), (),),
         ("400000000000003", 0, (), (),),
         ("300000000000004", 0, (), (),),
         ("30000000000003", 0, (), (),),
@@ -53,6 +55,7 @@ def test_when_vat_in_text_then_all_are_found(
 def test_invalidate_result(recognizer):
     assert recognizer.invalidate_result("300000000000003") is False
     assert recognizer.invalidate_result("٣٠٠٠٠٠٠٠٠٠٠٠٠٠٣") is False
+    assert recognizer.invalidate_result("۳۰۰۰۰۰۰۰۰۰۰۰۰۰۳") is False
     assert recognizer.invalidate_result("300000000000004") is True
     assert recognizer.invalidate_result("200000000000003") is True
 
@@ -88,3 +91,22 @@ def test_loads_from_default_recognizers_yaml(language):
         }
     ).create_recognizer_registry()
     assert registry.recognizers[0].supported_entities == ["SA_VAT_NUMBER"]
+
+
+@pytest.mark.skip_engine("spacy_en")
+def test_amex_overlap_credit_card_outscores_vat(spacy_nlp_engine):
+    registry = RecognizerRegistry()
+    registry.load_predefined_recognizers()
+    registry.add_recognizer(SaVatNumberRecognizer())
+    analyzer = AnalyzerEngine(
+        registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
+    )
+    results = analyzer.analyze(
+        text="340000000000033",
+        language="en",
+        entities=["CREDIT_CARD", "SA_VAT_NUMBER"],
+        return_decision_process=False,
+    )
+    by_entity = {r.entity_type: r for r in results}
+    assert set(by_entity) == {"CREDIT_CARD", "SA_VAT_NUMBER"}
+    assert by_entity["CREDIT_CARD"].score > by_entity["SA_VAT_NUMBER"].score
