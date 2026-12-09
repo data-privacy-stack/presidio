@@ -5,6 +5,8 @@ from presidio_analyzer.predefined_recognizers.nlp_engine_recognizers.transformer
     TransformersRecognizer,
 )
 
+# Albania recognizers
+from .country_specific.albania.al_nipt_recognizer import AlNiptRecognizer
 from .country_specific.australia.au_abn_recognizer import AuAbnRecognizer
 from .country_specific.australia.au_acn_recognizer import AuAcnRecognizer
 from .country_specific.australia.au_medicare_recognizer import AuMedicareRecognizer
@@ -313,6 +315,7 @@ __all__ = [
     "NgNinRecognizer",
     "NgVehicleRegistrationRecognizer",
     "PhPassportRecognizer",
+    "AlNiptRecognizer",
     "MedicalNERRecognizer",
     # Germany recognizers
     "DeTaxIdRecognizer",
