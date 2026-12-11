@@ -192,6 +192,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | DE_HANDELSREGISTER | German Handelsregisternummer: commercial register number with HRA (sole traders / partnerships) or HRB (corporations) prefix followed by 1–6 digits. HRA entries directly identify natural persons (sole traders). Legal basis: §§ 9, 14 HGB, HRV. | Pattern match and context |
 | DE_PLZ | German Postleitzahl (postal code): 5-digit code in the range 01001–99998. Constitutes personal data in combination with other address fields (DSGVO Art. 4 Nr. 1). **High false-positive risk** – only reliable with address-context words present; base confidence is 0.05. Legal basis: DSGVO Art. 4 Nr. 1. | Pattern match and context (context required for actionable results) |
 
+### Albania
+
+|Entity Type|Description|Detection Method|
+|--- |--- |--- |
+|AL_NIPT|The Albania business tax identification number (Numri i Identifikimit per Personin e Tatueshem, also NUIS): 10 characters with no separators, where the first character is the decade of issue (J for the 1990s through M for the 2020s), the second is the year within the decade, characters 3 to 4 are the converted month of issue in one of six zone ranges (13 to 24 for Tirana, 25 to 36, 37 to 48, 63 to 74, 75 to 86, 87 to 98), characters 5 to 6 are the day of issue as a real calendar date including leap years, characters 7 to 9 are the issuing order, and the 10th character is a check letter from a mod-23 rule (first letter value J is 9 through M is 12, plus each later digit times its 0-based index, sum mod 23, remainder 0 maps to A through 21 to V, remainder 22 maps to A on modern numbers and W on pre-2008 numbers). Legal basis: Law 9920/2008, Article 40. The personal NID shares the shape and checksum but encodes a birth month in the month field, so it is not matched. Full validation passes about 1 time in 102 random tokens in the pattern space, so the recognizer ships disabled by default and relies on context words.|Pattern match, context and checksum.|
+
 ### Medical / Clinical
 
 Detected using the `MedicalNERRecognizer` (requires the `transformers` extra). Uses the [blaze999/Medical-NER](https://huggingface.co/blaze999/Medical-NER) model by default.
