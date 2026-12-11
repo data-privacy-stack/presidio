@@ -30,9 +30,13 @@ class TrTaxIdRecognizer(PatternRecognizer):
       are dropped.
     - Because a Modulo-10 check passes ~10% of arbitrary 10-digit numbers by
       chance and cannot prove live assignment in GİB databases, passing the
-      checksum returns ``None`` rather than ``True``. This preserves the base
-      pattern score (0.3) for bare numbers and relies on surrounding context
-      words (via ``ContextAwareEnhancer``) to boost confidence.
+      checksum returns ``None`` rather than ``True``. This preserves a very
+      low base pattern score (0.05): under ``AnalyzerEngine``'s default
+      ``default_score_threshold=0``, bare 10-digit matches (such as Turkish
+      mobile numbers written without a leading 0) are still returned at 0.05,
+      while configuring a threshold (e.g. ``score_threshold=0.3``) filters
+      them out and surrounding tax context words (via
+      ``ContextAwareEnhancer``) lift genuine VKN matches (e.g. to 0.4).
     - ``invalidate_result`` filters dummy repeated sequences (e.g. 4444444444,
       0000000000).
 
@@ -49,9 +53,9 @@ class TrTaxIdRecognizer(PatternRecognizer):
 
     PATTERNS = [
         Pattern(
-            "TR_TAX_ID (weak)",
+            "TR_TAX_ID (very weak)",
             r"\b[0-9]{10}\b",
-            0.3,
+            0.05,
         ),
     ]
 
@@ -94,7 +98,7 @@ class TrTaxIdRecognizer(PatternRecognizer):
 
         Returns ``False`` if the candidate is malformed or fails the checksum,
         discarding the match. Returns ``None`` when the checksum succeeds so
-        that the base pattern score (0.3) is preserved and final confidence is
+        that the base pattern score (0.05) is preserved and final confidence is
         driven by surrounding context words rather than jumping to 1.0.
 
         :param pattern_text: the text to validate.

@@ -17,7 +17,7 @@ from tests import assert_result
 # returns None when the GİB Modulo-10 checksum passes (rather than promoting
 # bare 10-digit numbers to 1.0), isolated recognizer matches carry this score;
 # context words boost confidence in the full pipeline.
-_PATTERN_SCORE = 0.3
+_PATTERN_SCORE = 0.05
 
 
 @pytest.fixture(scope="module")
@@ -167,6 +167,7 @@ def test_recognizer_metadata(recognizer):
     assert recognizer.supported_entities == ["TR_TAX_ID"]
     assert recognizer.supported_language == "tr"
     assert recognizer.COUNTRY_CODE == "tr"
+    assert recognizer.patterns[0].name == "TR_TAX_ID (very weak)"
     assert recognizer.patterns[0].score == _PATTERN_SCORE
 
 
@@ -187,10 +188,10 @@ def test_context_words(recognizer):
 
 
 def test_context_words_enhance_real_analysis_score():
-    """Verify real recognizer output (0.3) is boosted by context enhancer when context is present."""
+    """Verify real recognizer output (0.05) is boosted by context enhancer when context is present."""
     recognizer = TrTaxIdRecognizer()
 
-    # 1. With context word ("vkn") in text: real recognizer produces 0.3, enhancer boosts to 0.65
+    # 1. With context word ("vkn") in text: real recognizer produces 0.05, enhancer lifts to min_score (0.4)
     text_with_context = "VKN: 0910008891"
     raw_results_with_context = recognizer.analyze(
         text_with_context, entities=["TR_TAX_ID"]
@@ -218,10 +219,10 @@ def test_context_words_enhance_real_analysis_score():
         recognizers=[recognizer],
     )
     assert len(enhanced) == 1
-    assert enhanced[0].score == pytest.approx(0.65)
+    assert enhanced[0].score == pytest.approx(0.4)
     assert enhanced[0].analysis_explanation.supportive_context_word == "vkn"
 
-    # 2. Without context words in text: real recognizer produces 0.3, enhancer leaves it at 0.3
+    # 2. Without context words in text: real recognizer produces 0.05, enhancer leaves it at 0.05
     text_no_context = "fatura 0910008891"
     raw_results_no_context = recognizer.analyze(
         text_no_context, entities=["TR_TAX_ID"]
@@ -289,7 +290,7 @@ recognizers:
     assert loaded_recognizer.COUNTRY_CODE == "tr"
     assert loaded_recognizer.supported_language == "tr"
 
-    # End-to-end analysis through AnalyzerEngine without context -> base score (0.3)
+    # End-to-end analysis through AnalyzerEngine without context -> base score (0.05)
     nlp_engine = NoOpNlpEngine(models=[{"lang_code": "tr", "model_name": "no_op"}])
     analyzer = AnalyzerEngine(
         registry=registry,
@@ -305,7 +306,7 @@ recognizers:
     assert results_no_context[0].end == 10
     assert results_no_context[0].score == pytest.approx(_PATTERN_SCORE)
 
-    # End-to-end analysis through AnalyzerEngine with explicit context -> boosted score (0.65)
+    # End-to-end analysis through AnalyzerEngine with explicit context -> boosted score (0.4)
     results_with_context = analyzer.analyze(
         text="Vergi Kimlik No: 0910008891",
         language="tr",
@@ -317,11 +318,65 @@ recognizers:
     assert results_with_context[0].entity_type == "TR_TAX_ID"
     assert results_with_context[0].start == 17
     assert results_with_context[0].end == 27
-    assert results_with_context[0].score == pytest.approx(0.65)
+    assert results_with_context[0].score == pytest.approx(0.4)
     assert (
         results_with_context[0].analysis_explanation.supportive_context_word
         == "vergi kimlik"
     )
+
+
+def test_mobile_shaped_number_passing_checksum_filtered_without_context(recognizer):
+    """Pin default-threshold (0.05) vs. filtered (0.3) 5XXXXXXXXX behavior."""
+    mobile_shaped = "5551234561"
+    assert recognizer.validate_result(mobile_shaped) is None
+
+    direct_results = recognizer.analyze(mobile_shaped, entities=["TR_TAX_ID"])
+    assert len(direct_results) == 1
+    assert direct_results[0].score == pytest.approx(_PATTERN_SCORE)
+
+    registry = RecognizerRegistry(supported_languages=["tr"])
+    registry.add_recognizer(TrTaxIdRecognizer())
+    nlp_engine = NoOpNlpEngine(models=[{"lang_code": "tr", "model_name": "no_op"}])
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=nlp_engine,
+        supported_languages=["tr"],
+    )
+
+    # Default AnalyzerEngine threshold (0) still returns bare matches at 0.05
+    default_threshold_results = analyzer.analyze(
+        text=f"Beni {mobile_shaped} numarasından ara",
+        language="tr",
+        entities=["TR_TAX_ID"],
+    )
+    assert len(default_threshold_results) == 1
+    assert default_threshold_results[0].entity_type == "TR_TAX_ID"
+    assert default_threshold_results[0].start == 5
+    assert default_threshold_results[0].end == 15
+    assert default_threshold_results[0].score == pytest.approx(_PATTERN_SCORE)
+
+    # Explicit threshold (0.3) filters bare mobile-shaped numbers without tax context
+    bare_mobile_results = analyzer.analyze(
+        text=f"Beni {mobile_shaped} numarasından ara",
+        language="tr",
+        entities=["TR_TAX_ID"],
+        score_threshold=0.3,
+    )
+    assert bare_mobile_results == []
+
+    # Tax context lifts the score to 0.4, keeping it above score_threshold=0.3
+    contextual_results = analyzer.analyze(
+        text=f"Vergi no: {mobile_shaped}",
+        language="tr",
+        entities=["TR_TAX_ID"],
+        context=["vergi no"],
+        score_threshold=0.3,
+    )
+    assert len(contextual_results) == 1
+    assert contextual_results[0].entity_type == "TR_TAX_ID"
+    assert contextual_results[0].start == 10
+    assert contextual_results[0].end == 20
+    assert contextual_results[0].score == pytest.approx(0.4)
 
 
 def test_construction_paths_agree():
