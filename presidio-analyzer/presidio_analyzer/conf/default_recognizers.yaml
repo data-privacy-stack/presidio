@@ -647,3 +647,23 @@ recognizers:
     type: predefined
     enabled: false
     country_code: ca
+
+  - name: ChAhvRecognizer
+    supported_languages:
+    - de
+    - fr
+    - it
+    - en
+    type: predefined
+    enabled: false
+    country_code: ch
+
+  - name: ChUidRecognizer
+    supported_languages:
+    - de
+    - fr
+    - it
+    - en
+    type: predefined
+    enabled: false
+    country_code: ch
