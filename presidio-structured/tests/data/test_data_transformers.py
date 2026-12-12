@@ -1,5 +1,6 @@
 import pytest
 from pandas import DataFrame
+from presidio_anonymizer.entities import OperatorConfig
 from presidio_structured.config import StructuredAnalysis
 from presidio_structured.data.data_processors import (
     DataProcessorBase,
@@ -44,6 +45,15 @@ class TestPandasDataProcessor:
         assert all(result["Full Name"] == "PERSON_REPLACEMENT")
         assert all(result["email"] == "DEFAULT_REPLACEMENT")
 
+    def test_process_replace_without_new_value_uses_entity_type(
+        self, sample_df, tabular_analysis
+    ):
+        processor = PandasDataProcessor()
+        operators = {"DEFAULT": OperatorConfig("replace")}
+        result = processor.operate(sample_df, tabular_analysis, operators)
+        for key, entity in tabular_analysis.entity_mapping.items():
+            assert all(result[key] == f"<{entity}>")
+
     def test_process_no_default_should_raise(self, sample_df, operators_no_default, tabular_analysis):
         processor = PandasDataProcessor()
         with pytest.raises(ValueError):
@@ -69,6 +79,15 @@ class TestJsonDataProcessor:
                 assert nested_value == "PERSON_REPLACEMENT"
             else:
                 assert nested_value == "DEFAULT_REPLACEMENT"
+
+    def test_process_replace_without_new_value_uses_entity_type(
+        self, sample_json, json_analysis
+    ):
+        processor = JsonDataProcessor()
+        operators = {"DEFAULT": OperatorConfig("replace")}
+        result = processor.operate(sample_json, json_analysis, operators)
+        assert result["name"] == "<PERSON>"
+        assert result["address"]["city"] == "<LOCATION>"
 
     def test_process_no_default_should_raise(self, sample_json, operators_no_default, json_analysis):
         processor = JsonDataProcessor()

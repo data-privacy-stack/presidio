@@ -68,3 +68,14 @@ def test_pandas_processor_with_json_will_raise(json_analysis):
     data = {"name": ["John", "Jane"]}
     with pytest.raises(ValueError):
         structured_engine.anonymize(data, json_analysis)
+
+
+def test_structured_engine_default_operator_replaces_with_entity_type(
+    sample_df, tabular_analysis
+):
+    structured_engine = StructuredEngine()  # default PandasDataProcessor
+
+    result = structured_engine.anonymize(sample_df, tabular_analysis)
+
+    for column, entity in tabular_analysis.entity_mapping.items():
+        assert all(result[column] == f"<{entity}>")
