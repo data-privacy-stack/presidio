@@ -70,10 +70,38 @@ def test_given_no_matching_entities_then_return_500(client):
     }
 
 
-def test_given_unsupported_language_for_supported_entities_then_return_500(client):
-    response = client.get("/supportedentities?language=he")
+UNSUPPORTED_LANGUAGE_ERROR = (
+    "Language 'he' is not supported. Supported languages: en. "
+    "See https://presidio.dataprivacystack.org/analyzer/languages/ to add a language."
+)
 
-    assert response.status_code == 500
-    assert response.get_json() == {
-        "error": "No matching recognizers were found to serve the request."
-    }
+
+@pytest.mark.parametrize(
+    "method, url, body",
+    [
+        ("get", "/supportedentities?language=he", None),
+        ("get", "/recognizers?language=he", None),
+        ("post", "/analyze", {"text": "test", "language": "he"}),
+    ],
+)
+def test_given_unsupported_language_then_return_400(client, method, url, body):
+    response = getattr(client, method)(url, json=body)
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": UNSUPPORTED_LANGUAGE_ERROR}
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("/supportedentities?language=en", ["IBAN_CODE"]),
+        ("/supportedentities", ["IBAN_CODE"]),
+        ("/recognizers?language=en", ["IbanRecognizer"]),
+        ("/recognizers", ["IbanRecognizer"]),
+    ],
+)
+def test_given_supported_or_no_language_then_return_200(client, url, expected):
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert response.get_json() == expected

@@ -105,9 +105,9 @@ def test_given_a_incorrect_analyze_language_input_then_return_error():
 
     response_status, response_content = analyze(request_body)
 
-    assert response_status == 500
+    assert response_status == 400
     expected_response = """ 
-         {"error": "No matching recognizers were found to serve the request."}
+         {"error": "Language 'zz' is not supported. Supported languages: en. See https://presidio.dataprivacystack.org/analyzer/languages/ to add a language."}
     """
     assert equal_json_strings(expected_response, response_content)
 
@@ -332,9 +332,9 @@ def test_given_a_unsupported_language_for_supported_entities_then_expect_an_erro
     )
 
     expected_response = """
-       {"error": "No matching recognizers were found to serve the request."}
+       {"error": "Language 'he' is not supported. Supported languages: en. See https://presidio.dataprivacystack.org/analyzer/languages/ to add a language."}
     """
-    assert response_status == 500
+    assert response_status == 400
     assert equal_json_strings(expected_response, response_content)
 
 
