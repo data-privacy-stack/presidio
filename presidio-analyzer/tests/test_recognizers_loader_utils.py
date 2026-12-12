@@ -602,9 +602,11 @@ def test_yaml_country_code_blank_value_raises():
 # ---------------------------------------------------------------------------
 
 # Kwargs ``RecognizerListLoader`` passes to every predefined recognizer it
-# builds: ``name`` comes from the YAML entry (or its ``class_name`` alias) and
-# ``supported_language`` from the resolved per-language configuration.
-LOADER_KWARGS = ("name", "supported_language")
+# builds: ``name`` comes from the YAML entry (or its ``class_name`` alias),
+# ``supported_language`` from the resolved per-language configuration, and
+# ``context`` from the entry's context words -- global or per-language, either
+# shape reaching the constructor the same way.
+LOADER_KWARGS = ("name", "supported_language", "context")
 
 # Entries that cannot load from their shipped configuration even with every
 # dependency installed, so the load test below cannot cover them.
@@ -713,10 +715,40 @@ def _yaml_listed_classes() -> Dict[str, type]:
     return classes
 
 
+def _non_pattern_recognizer_classes() -> Dict[str, type]:
+    """Predefined recognizers that are not ``PatternRecognizer`` subclasses.
+
+    The NER, LLM and remote wrappers. They are swept for the kwargs that every
+    one of them has to accept whatever it wraps, which is what let three of them
+    -- ``MedicalNERRecognizer``, ``AzureHealthDeidRecognizer`` and
+    ``AzureOpenAILangExtractRecognizer`` -- go without ``context`` while sitting
+    beside siblings that take it: none is a ``PatternRecognizer`` and none is
+    listed in the shipped YAML, so neither source above reached them.
+
+    An abstract class is left out: the loader cannot instantiate one, so its
+    signature carries no obligation. Its concrete subclasses are swept here.
+    """
+    classes = {}
+    for attr in dir(predefined):
+        obj = getattr(predefined, attr)
+        if not isinstance(obj, type) or not issubclass(obj, EntityRecognizer):
+            continue
+        if obj in (EntityRecognizer, PatternRecognizer):
+            continue
+        if issubclass(obj, PatternRecognizer) or inspect.isabstract(obj):
+            continue
+        classes[attr] = obj
+    return classes
+
+
 # Every class the loader may be asked to build: swept from the package (catches a
 # class before it reaches the YAML) and from the shipped YAML (catches a listed
 # class the package sweep skips). Neither source subsumes the other.
-LOADER_BUILT_CLASSES = {**PATTERN_CLASSES, **_yaml_listed_classes()}
+LOADER_BUILT_CLASSES = {
+    **PATTERN_CLASSES,
+    **_non_pattern_recognizer_classes(),
+    **_yaml_listed_classes(),
+}
 
 
 def test_default_conf_has_entries():
@@ -787,6 +819,45 @@ def test_recognizer_accepts_loader_kwargs(class_name):
         f"RecognizerListLoader passes to every predefined recognizer. "
         f"Loading it from a registry YAML raises TypeError."
     )
+
+
+@pytest.mark.parametrize(
+    "class_name",
+    ["MedicalNERRecognizer", "AzureHealthDeidRecognizer", "BasicLangExtractRecognizer"],
+)
+def test_context_words_do_not_break_loading_a_non_pattern_recognizer(
+    class_name, tmp_path
+):
+    """Context words in an entry must not be what stops the registry loading.
+
+    The signature test above states the contract; this one states the symptom at
+    the boundary a user reaches. Each of these needs an optional dependency or a
+    live endpoint, so what it can assert is which failure arrives: anything
+    about the constructor's own arguments is the defect, while a missing
+    dependency is the recognizer working as intended. Written to hold either
+    way, so an environment that does have the dependency installed asserts the
+    same thing by loading the registry.
+    """
+    conf_file = tmp_path / "recognizers.yaml"
+    conf_file.write_text(
+        "supported_languages:\n"
+        "  - en\n"
+        "recognizers:\n"
+        f"  - name: {class_name}\n"
+        "    supported_language: en\n"
+        "    type: predefined\n"
+        "    enabled: true\n"
+        "    context:\n"
+        "      - patient\n"
+    )
+
+    try:
+        RecognizerRegistryProvider(conf_file=conf_file).create_recognizer_registry()
+    except Exception as error:  # noqa: BLE001 - the message is what is asserted
+        assert "unexpected keyword argument" not in str(error), (
+            f"loading {class_name} with context words failed on its own "
+            f"constructor signature: {error}"
+        )
 
 
 @pytest.mark.parametrize("entry", YAML_ENTRIES, ids=_entry_id)
