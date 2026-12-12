@@ -172,6 +172,70 @@ def test_recognizer_registry_provider_configuration_file_load_predefined(mandato
     assert zipcode_recognizer.context == ["zip", "code"]
 
 
+@pytest.mark.parametrize(
+    "languages_yaml",
+    [
+        "supported_languages: [en]",
+        "supported_languages:\n      - language: en",
+        "supported_language: en",
+    ],
+    ids=["language_codes", "language_entry_without_context", "legacy_singular"],
+)
+def test_recognizer_registry_provider_single_language_keeps_recognizer_context(
+    tmp_path, languages_yaml
+):
+    # Context words at the recognizer level are valid with a single language,
+    # however that language is written. Only the legacy singular form kept them.
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        f"""
+supported_languages:
+  - en
+recognizers:
+  - name: CreditCardRecognizer
+    type: predefined
+    {languages_yaml}
+    context: [plastic, money]
+  - name: TitlesRecognizer
+    {languages_yaml}
+    supported_entity: TITLE
+    deny_list: [Mr., Mrs.]
+    context: [salutation, title]
+"""
+    )
+
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+
+    contexts = {
+        recognizer.name: recognizer.context for recognizer in registry.recognizers
+    }
+    assert contexts["CreditCardRecognizer"] == ["plastic", "money"]
+    assert contexts["TitlesRecognizer"] == ["salutation", "title"]
+
+
+def test_recognizer_registry_provider_language_context_wins_over_recognizer_context(
+    tmp_path,
+):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: CreditCardRecognizer
+    type: predefined
+    supported_languages:
+      - language: en
+        context: [visa]
+    context: [plastic, money]
+"""
+    )
+
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+
+    assert [recognizer.context for recognizer in registry.recognizers] == [["visa"]]
+
+
 def test_recognizer_registry_provider_missing_conf_file_expect_default_configuration(mandatory_recognizers):
     test_yaml = Path("missing.yaml")
     provider = RecognizerRegistryProvider(test_yaml)
