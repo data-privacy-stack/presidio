@@ -84,6 +84,12 @@ from .country_specific.philippines.ph_umid_recognizer import PhUmidRecognizer
 # Poland recognizers
 from .country_specific.poland.pl_pesel_recognizer import PlPeselRecognizer
 
+# Saudi Arabia recognizers
+from .country_specific.saudi_arabia.sa_iqama_recognizer import SaIqamaRecognizer
+from .country_specific.saudi_arabia.sa_national_id_recognizer import (
+    SaNationalIdRecognizer,
+)
+
 # Singapore recognizers
 from .country_specific.singapore.sg_fin_recognizer import SgFinRecognizer
 from .country_specific.singapore.sg_uen_recognizer import SgUenRecognizer
@@ -150,6 +156,11 @@ from .country_specific.uk.uk_passport_recognizer import UkPassportRecognizer
 from .country_specific.uk.uk_postcode_recognizer import UkPostcodeRecognizer
 from .country_specific.uk.uk_vehicle_registration_recognizer import (
     UkVehicleRegistrationRecognizer,
+)
+
+# UAE recognizers
+from .country_specific.united_arab_emirates.ae_emirates_id_recognizer import (
+    AeEmiratesIdRecognizer,
 )
 
 # US recognizers
@@ -297,6 +308,9 @@ __all__ = [
     "ThTninRecognizer",
     "TrLicensePlateRecognizer",
     "TrNationalIdRecognizer",
+    "SaNationalIdRecognizer",
+    "SaIqamaRecognizer",
+    "AeEmiratesIdRecognizer",
     "SePersonnummerRecognizer",
     "ZaCompanyRegistrationRecognizer",
     "ZaDriverLicenseRecognizer",
