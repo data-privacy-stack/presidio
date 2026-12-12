@@ -36,8 +36,8 @@ class UsHealthInsuranceMemberIdRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Health insurance member ID (weak)",
-            r"\b(?=[A-Z0-9-]{6,20}\b)(?=[A-Z0-9-]*[A-Z])"
-            r"(?=[A-Z0-9-]*\d)[A-Z]{1,5}-?[A-Z0-9]{5,14}\b",
+            r"\b(?=[A-Z0-9-]{6,20}\b)"
+            r"[A-Z]{1,5}-?(?=[A-Z0-9]{0,13}\d)[A-Z0-9]{5,14}\b",
             0.1,
         ),
     ]
