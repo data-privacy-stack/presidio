@@ -4,10 +4,12 @@ from typing import Dict, Optional, Tuple, Union
 
 import yaml
 
+from presidio_analyzer.file_utils import read_utf8_file
 from presidio_analyzer.input_validation import ConfigurationValidator
 from presidio_analyzer.nlp_engine import (
     NerModelConfiguration,
     NlpEngine,
+    NoOpNlpEngine,
     SlimSpacyNlpEngine,
     SpacyNlpEngine,
     StanzaNlpEngine,
@@ -21,7 +23,8 @@ class NlpEngineProvider:
     """Create different NLP engines from configuration.
 
     :param nlp_engines: List of available NLP engines
-    Default: (SpacyNlpEngine, StanzaNlpEngine)
+    Default: (SpacyNlpEngine, StanzaNlpEngine, TransformersNlpEngine,
+    SlimSpacyNlpEngine, NoOpNlpEngine)
     :param nlp_configuration: Dict containing nlp configuration
     :example: configuration:
             {
@@ -30,7 +33,7 @@ class NlpEngineProvider:
                             "model_name": "en_core_web_lg"
                           }]
             }
-    Nlp engine names available by default: spacy, stanza.
+    Nlp engine names available by default: spacy, stanza, transformers, slim, no_op.
     :param conf_file: Path to yaml file containing nlp engine configuration.
     """
 
@@ -46,6 +49,7 @@ class NlpEngineProvider:
                 StanzaNlpEngine,
                 TransformersNlpEngine,
                 SlimSpacyNlpEngine,
+                NoOpNlpEngine,
             )
 
         self.nlp_engines = {
@@ -79,8 +83,7 @@ class NlpEngineProvider:
     @staticmethod
     def _read_nlp_conf(conf_file: Union[Path, str]) -> Dict:
         """Read NLP configuration from a YAML file."""
-        with open(conf_file) as file:
-            return yaml.safe_load(file)
+        return yaml.safe_load(read_utf8_file(conf_file))
 
     @staticmethod
     def _get_full_conf_path(
@@ -102,7 +105,9 @@ class NlpEngineProvider:
         nlp_engine_class = self.nlp_engines[nlp_engine_name]
         nlp_models = self.nlp_configuration["models"]
 
-        if nlp_engine_name == SlimSpacyNlpEngine.engine_name:
+        if nlp_engine_name == NoOpNlpEngine.engine_name:
+            engine = nlp_engine_class(models=nlp_models)
+        elif nlp_engine_name == SlimSpacyNlpEngine.engine_name:
             generic_tokenizer = self.nlp_configuration.get("generic_tokenizer")
             engine = nlp_engine_class(
                 models=nlp_models, generic_tokenizer=generic_tokenizer
