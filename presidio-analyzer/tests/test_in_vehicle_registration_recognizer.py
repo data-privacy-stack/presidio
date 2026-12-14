@@ -30,6 +30,8 @@ def entities():
         ("GJ09AB1234", 1, (0, 10), 1),
         ("TS21AB1234", 1, (0, 10), 1),
         ("TG09AB1234", 1, (0, 10), 1),
+        ("TG38AB1234", 1, (0, 10), 1),
+        ("TG99AB1234", 1, (0, 10), 0.50),
         ("ABNE123456", 0, (), (),),
         ("My Bike's registration number is OD02BA2341 with a lot of text beyond",
          1, (33, 43), 1),
