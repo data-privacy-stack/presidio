@@ -1,7 +1,9 @@
 import pytest
 
 from tests import assert_result_within_score_range
+from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.predefined_recognizers import UsPassportRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -47,3 +49,39 @@ def test_when_passport_in_text_then_all_us_passports_found(
         assert_result_within_score_range(
             res, entities[0], st_pos, fn_pos, st_score, fn_score
         )
+
+
+@pytest.mark.parametrize(
+    "text, expected_score",
+    [
+        ("Our customer number is 912803456", 0.05),
+        ("The status code is 912803456", 0.05),
+        ("My US passport number is 912803456", 0.4),
+        ("My passport number is A12803456", 0.45),
+    ],
+)
+def test_when_generic_us_substring_in_text_then_only_passport_context_boosts_score(
+    text, expected_score, entities, spacy_nlp_engine, tmp_path
+):
+    """Words that merely contain "us" must not count as passport context."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: UsPassportRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+    country_code: us
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer = AnalyzerEngine(registry=registry, nlp_engine=spacy_nlp_engine)
+
+    results = analyzer.analyze(text, language="en", entities=entities)
+
+    assert len(results) == 1
+    assert results[0].score == pytest.approx(expected_score)
