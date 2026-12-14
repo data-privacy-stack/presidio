@@ -154,6 +154,22 @@ class TestLMRecognizerMetadata:
         assert results[0].score == 0.85
 
 
+class TestLMRecognizerContext:
+    """Test the context words an LM recognizer is configured with."""
+
+    def test_when_context_words_given_then_recognizer_carries_them(self):
+        """Context words must reach the attribute the enhancer reads."""
+        recognizer = ConcreteLMRecognizer(context=["patient", "diagnosis"])
+
+        assert recognizer.context == ["patient", "diagnosis"]
+
+    def test_when_no_context_words_given_then_recognizer_has_none(self):
+        """Omitting them leaves the recognizer with an empty list, as before."""
+        recognizer = ConcreteLMRecognizer()
+
+        assert recognizer.context == []
+
+
 class TestLMRecognizerFiltering:
     """Test LMRecognizer filtering functionality."""
 
