@@ -28,6 +28,8 @@ def entities():
         # single-digit (DL-01..DL-09, GJ-01..GJ-09) — previously scored 0.5.
         ("DL01CA1234", 1, (0, 10), 1),
         ("GJ09AB1234", 1, (0, 10), 1),
+        ("TS21AB1234", 1, (0, 10), 1),
+        ("TG09AB1234", 1, (0, 10), 1),
         ("ABNE123456", 0, (), (),),
         ("My Bike's registration number is OD02BA2341 with a lot of text beyond",
          1, (33, 43), 1),
@@ -62,12 +64,13 @@ def test_list_length():
     """
     assert len(InVehicleRegistrationRecognizer.in_old_states) == 3
     assert len(InVehicleRegistrationRecognizer.in_non_standard_state_or_ut) == 1
-    assert len(InVehicleRegistrationRecognizer.in_states) == 29
+    assert len(InVehicleRegistrationRecognizer.in_states) == 30
     assert len(InVehicleRegistrationRecognizer.in_old_union_territories) == 2
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_wb) == 97
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_up) == 85
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_uk) == 20
-    assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_ts) == 37
+    assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_ts) == 38
+    assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_tg) == 38
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_tr) == 8
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_tn) == 98
     assert len(InVehicleRegistrationRecognizer.in_vehicle_dist_sk) == 8
