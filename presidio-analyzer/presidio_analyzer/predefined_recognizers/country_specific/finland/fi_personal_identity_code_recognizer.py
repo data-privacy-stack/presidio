@@ -22,9 +22,14 @@ class FiPersonalIdentityCodeRecognizer(PatternRecognizer):
             r"\b(\d{6})([-+ABCDEFYXWVU])(\d{3})([0123456789ABCDEFHJKLMNPRSTUVWXY])\b",
             0.5,
         ),
+        # The weak pattern still matches a code glued to the word before it
+        # ("is010594Y9032"), but not one that is part of a longer token: no
+        # digit may precede the date, and no letter or digit may follow the
+        # control character (which can itself be a letter or a digit).
         Pattern(
             "Finnish Personal Identity Code (Very Weak)",
-            r"(\d{6})([-+ABCDEFYXWVU])(\d{3})([0123456789ABCDEFHJKLMNPRSTUVWXY])",
+            r"(?<!\d)(\d{6})([-+ABCDEFYXWVU])(\d{3})"
+            r"([0123456789ABCDEFHJKLMNPRSTUVWXY])(?![0-9A-Za-z])",
             0.1,
         ),
     ]
