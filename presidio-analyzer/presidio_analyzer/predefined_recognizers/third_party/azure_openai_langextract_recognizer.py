@@ -59,8 +59,8 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
         api_key: Optional[str] = None,
         api_version: Optional[str] = None,
         supported_language: str = "en",
-        context: Optional[List[str]] = None,
         name: str = "Azure OpenAI LangExtract PII",
+        context: Optional[List[str]] = None,
     ):
         """
         Initialize Azure OpenAI LangExtract recognizer for PII/PHI detection.
@@ -89,8 +89,8 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
             "2024-02-15-preview").
         :param supported_language: Language this recognizer supports
             (optional, default: "en").
-        :param context: List of context words
-            (optional, currently not used by LLM recognizers).
+        :param context: Words that raise the score of a nearby result
+            (optional).
         :raises ImportError: If langextract is not installed.
         :raises ValueError: If Azure OpenAI endpoint is not provided via
             parameter or env var.
@@ -123,6 +123,7 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
                     "use_schema_constraints": False,
                 },
             },
+            context=context,
         )
 
         # Override model_id if provided as parameter (deployment name)

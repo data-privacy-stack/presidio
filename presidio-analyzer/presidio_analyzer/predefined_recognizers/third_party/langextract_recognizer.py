@@ -34,6 +34,7 @@ class LangExtractRecognizer(LMRecognizer, ABC):
         name: str = "LangExtract LLM PII",
         supported_language: str = "en",
         extract_params: Optional[Dict[str, Any]] = None,
+        context: Optional[List[str]] = None,
     ):
         """Initialize LangExtract recognizer.
 
@@ -42,6 +43,7 @@ class LangExtractRecognizer(LMRecognizer, ABC):
         :param supported_language: Language this recognizer supports (default: "en").
         :param extract_params: Dict with 'extract' and/or 'language_model'
             keys containing param defaults.
+        :param context: Words that raise the score of a nearby result.
         """
         check_langextract_available()
 
@@ -87,6 +89,7 @@ class LangExtractRecognizer(LMRecognizer, ABC):
             enable_generic_consolidation=lm_config.get(
                 "enable_generic_consolidation"
             ),
+            context=context,
         )
 
         examples_data = load_yaml_examples(
