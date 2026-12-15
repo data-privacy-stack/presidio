@@ -87,6 +87,9 @@ def analyze_with_context(recognizer, spacy_nlp_engine):
         ("رقمي 01001234567", 1, ((5, 16),)),
         # Multiple numbers
         ("Call +201112345678 or 0225551234", 2, ((5, 18), (22, 32))),
+        # The invalid cases below follow libphonenumber's current EG metadata
+        # (via the phonenumbers package). If a future release adds a prefix or
+        # length, they may need updating for reasons outside Presidio.
         # Invalid: mobile without the leading 0
         ("1001234567", 0, ()),
         # Invalid: 013 is not an Egyptian mobile prefix
