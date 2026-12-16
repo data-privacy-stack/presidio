@@ -23,6 +23,7 @@ class PresidioCLIConfig(object):
         self.locale = None
         self.analyzer = AnalyzerEngine()
         self.threshold = 0
+        self._has_threshold = False
         self.language = "en"
         self.allow_list = []
         if file is not None:
@@ -80,6 +81,10 @@ class PresidioCLIConfig(object):
         if base_config.language is not None:
             self.language = base_config.language
 
+        if not self._has_threshold:
+            self.threshold = base_config.threshold
+            self._has_threshold = base_config._has_threshold
+
     def parse(self, raw_content: str) -> None:
         """
         Read the content of YAML file and save the properties in class fields.
@@ -116,6 +121,7 @@ class PresidioCLIConfig(object):
                     f"Threshold must be between 0 and 1"
                 )
             self.threshold = threshold
+            self._has_threshold = True
         if "allow" in conf:
             self.allow_list = conf["allow"]
         if "language" in conf:
