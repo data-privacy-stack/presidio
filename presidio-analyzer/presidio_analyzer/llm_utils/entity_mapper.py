@@ -125,7 +125,7 @@ def validate_result_positions(
             continue
 
         if result.start < 0 or result.start >= result.end:
-            logger.warning(
+            logger.debug(
                 "LLM returned entity %s with span [%s:%s], which is empty or "
                 "reversed, skipping",
                 result.entity_type, result.start, result.end
@@ -133,7 +133,7 @@ def validate_result_positions(
             continue
 
         if text_length is not None and result.end > text_length:
-            logger.warning(
+            logger.debug(
                 "LLM returned entity %s with span [%s:%s], which ends past the "
                 "analyzed text of length %s, skipping",
                 result.entity_type, result.start, result.end, text_length
