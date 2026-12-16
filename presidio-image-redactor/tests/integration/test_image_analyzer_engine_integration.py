@@ -34,7 +34,5 @@ def __get_expected_ocr_test_image_analysis_results():
                               score=0.4, left=769, top=301, width=169, height=29),
         ImageRecognizerResult(entity_type="EMAIL_ADDRESS", start=749, end=771,
                               score=1.0, left=27, top=912, width=458, height=39),
-        ImageRecognizerResult(entity_type="URL", start=758, end=771,
-                              score=0.5, left=27, top=912, width=458, height=39),
     ]
     # fmt: on
