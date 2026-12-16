@@ -252,21 +252,7 @@ jobs:
           "$wheel_env/bin/python" -m pip install --only-binary=:all: dist/*.whl
           "$wheel_env/bin/python" -I -m spacy download en_core_web_sm --no-deps
           "$wheel_env/bin/python" -m pip check
-          "$wheel_env/bin/python" -I - <<'PY'
-          from presidio_analyzer import AnalyzerEngine
-          from presidio_analyzer.nlp_engine import SpacyNlpEngine
-
-          nlp = SpacyNlpEngine(models=[{"lang_code": "en", "model_name": "en_core_web_sm"}])
-          analyzer = AnalyzerEngine(nlp_engine=nlp)
-          results = analyzer.analyze(
-              text="Contact 192.0.2.1 today", language="en", entities=["IP_ADDRESS"]
-          )
-          spans = [(r.entity_type, r.start, r.end) for r in results]
-          assert spans == [("IP_ADDRESS", 8, 17)], spans
-          assert not analyzer.analyze(
-              text="Contact the office today", language="en", entities=["IP_ADDRESS"]
-          )
-          PY
+          "$wheel_env/bin/python" -I tests/smoke/installed_analyzer.py
 
   build-platform-images:
     name: Build ${{ matrix.image }} (${{ matrix.platform }}${{ matrix.variant && format(', {0}', matrix.variant) }})
