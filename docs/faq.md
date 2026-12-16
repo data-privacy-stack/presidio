@@ -4,7 +4,7 @@
   - [What is Presidio?](#what-is-presidio)
   - [Why was Presidio created?](#why-was-presidio-created)
   - [Who owns and maintains Presidio?](#who-owns-and-maintains-presidio)
-  - [What is the difference between Presidio and different PII detection services like Azure AI Language, Azure Health Data Services, and Amazon Comprehend?](#what-is-the-difference-between-presidio-and-different-pii-detection-services-like-azure-ai-language-and-amazon-comprehend)
+  - [What is the difference between Presidio and different PII detection services like Azure AI Language, Azure Health Data Services, and Amazon Comprehend?](#what-is-the-difference-between-presidio-and-different-pii-detection-services-like-azure-ai-language-azure-health-data-services-and-amazon-comprehend)
 - [Using Presidio](#using-presidio)
   - [How can I start using Presidio?](#how-can-i-start-using-presidio)
   - [What are the main building blocks in Presidio?](#what-are-the-main-building-blocks-in-presidio)

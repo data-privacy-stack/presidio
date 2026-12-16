@@ -228,7 +228,7 @@ Azure Health Data Services PHI is a cloud-based service that provides Natural La
 
 A list of supported entities by Azure Health Data Services PHI [can be found here](https://learn.microsoft.com/en-us/azure/healthcare-apis/deidentification/overview).
 
-To add Azure AI language into Presidio, [see this sample](samples/python/ahds/index.md#how-to-integrate-azure-health-data-services-dei-dentification-into-presidio).
+To add Azure AI language into Presidio, [see this sample](samples/python/ahds/index.md#how-to-integrate-azure-health-data-services-de-identification-into-presidio).
 
 
 ### Connecting to 3rd party PII detectors
