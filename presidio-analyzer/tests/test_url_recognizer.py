@@ -43,6 +43,13 @@ def entities():
         ("http://alice@proxy.example.net", 1, ((0, 30),), 0.6),
         ("db: https://admin:hunter2@db.internal.example.org/console", 1, ((4, 57),), 0.6),
         ("https://deploy:p%40ss!@git.example.com/team/repo.git", 1, ((0, 52),), 0.6),
+        # A trailing separator stays outside the span, and a comma splits two URLs.
+        ("https://bob@example.org.", 1, ((0, 23),), 0.6),
+        ("https://user%40corp:p@example.com", 1, ((0, 33),), 0.6),
+        ("https://a:b@example.com,https://c.example.com", 2, ((0, 23), (24, 45),), 0.6),
+        # Quoted URLs with credentials include the quotes, same as without them.
+        ("'https://u:p@example.com'", 1, ((0, 25),), 0.6),
+        ('"https://user:pass@example.com/path"', 1, ((0, 36),), 0.6),
 
         # Invalid URLs
         ("www.microsoft", 0, (), 0),
@@ -91,14 +98,26 @@ def test_url_credentials_do_not_swallow_a_following_email(recognizer, entities):
     assert all(r.end <= 19 or r.start >= 20 for r in results)
 
 
+def test_quoted_url_with_credentials_includes_the_quotes(recognizer, entities):
+    # A quoted URL with credentials keeps the surrounding quotes in the span,
+    # the same as a quoted URL without credentials.
+    text = "See 'https://u:p@example.com' today"
+    results = recognizer.analyze(text, entities)
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 4, 29, 0.6)
+
+
 def test_url_without_credentials_does_not_backtrack(recognizer, entities):
     # The user info part is optional and bounded, so a long run of user info
-    # characters with no "@" fails fast.
+    # characters with no "@" fails fast. The quoted pattern uses the same part.
     text = "https://" + "a:" * 3000
+    quoted = '"' + text + '"'
     start = time.time()
     results = recognizer.analyze(text, entities)
+    quoted_results = recognizer.analyze(quoted, entities)
     elapsed = time.time() - start
     assert results == []
+    assert quoted_results == []
     assert elapsed < 15
 
 
