@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 import pydicom
 from presidio_image_redactor.dicom_image_redactor_engine import DicomImageRedactorEngine
+from presidio_image_redactor.entities import ImageRecognizerResult
 from presidio_analyzer import PatternRecognizer
 from typing import Union, List, Tuple, Dict, TypeVar, Optional
 import pytest
@@ -1433,6 +1434,37 @@ def test_DicomImageRedactorEngine_redact_and_return_bbox_exceptions(
 
     # Assert
     assert exc_info.typename in expected_error_type
+
+
+@pytest.mark.parametrize(
+    "dcm_path",
+    [
+        Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm"),
+        Path(TEST_DICOM_PARENT_DIR, "RGB_ORIGINAL.dcm"),
+    ],
+)
+def test_redact_and_return_bbox_invalid_fill(
+    mocker,
+    mock_engine: DicomImageRedactorEngine,
+    dcm_path: Path,
+):
+    """Test that redact_and_return_bbox rejects an unknown fill.
+
+    Analyzer output is stubbed. Fill handling is not, so greyscale and RGB
+    images raise the same ValueError a caller would see.
+
+    Args:
+        dcm_path (pathlib.Path): Path to DICOM file.
+    """
+    test_image = pydicom.dcmread(dcm_path)
+    mocker.patch.object(
+        mock_engine.image_analyzer_engine,
+        "analyze",
+        return_value=[ImageRecognizerResult("PERSON", 0, 4, 0.85, 0, 0, 10, 10)],
+    )
+
+    with pytest.raises(ValueError, match="fill must be 'contrast' or 'background'"):
+        mock_engine.redact_and_return_bbox(test_image, fill="black")
 
 
 # ------------------------------------------------------
