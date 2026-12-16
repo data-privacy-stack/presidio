@@ -68,3 +68,33 @@ class UsLicenseRecognizer(PatternRecognizer):
             context=context,
             name=name,
         )
+
+    def invalidate_result(self, pattern_text: str) -> bool:
+        """
+        Invalidate digit strings that are payment card numbers.
+
+        A bare digit string of card length (13-19 digits) with a card
+        issuer prefix (the prefixes CreditCardRecognizer matches) that
+        passes the Luhn checksum (ISO/IEC 7812) is a payment card, not
+        a driver license number. Without this, every bare card number is
+        also returned as US_DRIVER_LICENSE. Alphanumeric license
+        formats are unaffected.
+        """
+        if not pattern_text.isdigit() or not 13 <= len(pattern_text) <= 19:
+            return False
+        has_card_prefix = pattern_text[0] in "1346" or (
+            pattern_text[0] == "5" and pattern_text[1] in "012345"
+        )
+        return has_card_prefix and self.__luhn_checksum(pattern_text)
+
+    @staticmethod
+    def __luhn_checksum(digits: str) -> bool:
+        total = 0
+        for index, char in enumerate(reversed(digits)):
+            digit = int(char)
+            if index % 2 == 1:
+                digit *= 2
+                if digit > 9:
+                    digit -= 9
+            total += digit
+        return total % 10 == 0

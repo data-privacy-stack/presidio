@@ -19,6 +19,12 @@ def entities():
     [
         # fmt: off
         ("H12234567", 1, ((0, 9),), ((0.3, 0.4),),),
+        # payment card numbers are not driver license numbers
+        ("4111111111111111", 0, (), (),),
+        ("378282246310005", 0, (), (),),
+        ("6011111111111117", 0, (), (),),
+        # card-length, card prefix, but Luhn fails: still a candidate
+        ("4111111111111112", 1, ((0, 16),), ((0.0, 0.02),),),
         ("C12T345672", 0, (), (),),
         # invalid license that should fail, but doesn't do to context
         # ("my driver's license is C12T345672", 0, (), (),),
