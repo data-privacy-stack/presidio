@@ -34,11 +34,28 @@ def entities():
         ("my domains: microsoft.com google.co.il", 2, ((12, 25), (26, 38),), 0.5),
         ('"https://presidio.dataprivacystack.org/"', 1, ((0, 40),), 0.6),
         ("'https://presidio.dataprivacystack.org/'", 1, ((0, 40),), 0.6),
+        # Email domains are not URLs
+        ("user@example.com", 0, (), 0),
+        ("mailto:user@example.com", 0, (), 0),
+        ("osam.life@outlook.com", 0, (), 0),
+        ('"user@example.com"', 0, (), 0),
+        ("user@example.com and example.com", 1, ((21, 32),), 0.5),
+        # Scheme userinfo: the host is still a URL host
+        ("https://user:pass@example.com/path", 1, ((18, 34),), 0.5),
+        ("ftp://user@example.com", 1, ((11, 22),), 0.5),
+        ("https://example.com/@user", 1, ((0, 25),), 0.6),
+        # Bare domains, ports, trailing punctuation
+        ("example.com:8080", 1, ((0, 11),), 0.5),
+        ("Visit example.com.", 1, ((6, 17),), 0.5),
 
         # Invalid URLs
         ("www.microsoft", 0, (), 0),
         ("http://microsoft", 0, (), 0),
         ("'www.microsoft'", 0, (), 0),
+        # TLD followed by a letter is a longer word, not a URL
+        ("os.system", 0, (), 0),
+        ("zeus.mtia.local", 0, (), 0),
+        ("loucia.cl\u00e9", 0, (), 0),
         # fmt: on
     ],
 )
