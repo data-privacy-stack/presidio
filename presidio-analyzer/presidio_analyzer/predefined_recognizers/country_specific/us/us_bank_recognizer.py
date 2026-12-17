@@ -57,19 +57,47 @@ class UsBankRecognizer(PatternRecognizer):
         """
         Invalidate digit strings that are payment card numbers.
 
-        A bare digit string of card length (13-19 digits) with a card
-        issuer prefix (the prefixes CreditCardRecognizer matches) that
-        passes the Luhn checksum (ISO/IEC 7812) is a payment card, not
-        a bank account number. Without this, every bare card number is
-        also returned as US_BANK_NUMBER.
-
+        A bare digit string whose issuer prefix and length match a
+        payment card scheme (Visa, Mastercard, Amex, Discover, Diners,
+        JCB, UnionPay or UATP) and that passes the Luhn checksum
+        (ISO/IEC 7812) is a payment card, not a bank account number. Without this,
+        every bare card number is also returned as a bank account number.
         """
-        if not pattern_text.isdigit() or not 13 <= len(pattern_text) <= 19:
+        if not pattern_text.isdigit():
             return False
-        has_card_prefix = pattern_text[0] in "1346" or (
-            pattern_text[0] == "5" and pattern_text[1] in "012345"
+        return self.__is_card_number(pattern_text) and self.__luhn_checksum(
+            pattern_text
         )
-        return has_card_prefix and self.__luhn_checksum(pattern_text)
+
+    @staticmethod
+    def __is_card_number(digits: str) -> bool:
+        length = len(digits)
+        prefix2 = int(digits[:2]) if length >= 2 else -1
+        prefix3 = int(digits[:3]) if length >= 3 else -1
+        prefix4 = int(digits[:4]) if length >= 4 else -1
+        return (
+            # Visa
+            (digits.startswith("4") and length in (13, 16, 19))
+            # Mastercard (2-series omitted: CreditCardRecognizer does
+            # not match 2-prefix numbers yet, so invalidating these
+            # would leave them with no entity at all)
+            or (51 <= prefix2 <= 55 and length == 16)
+            # Amex
+            or (prefix2 in (34, 37) and length == 15)
+            # Discover
+            or (
+                (prefix4 == 6011 or prefix2 == 65 or 644 <= prefix3 <= 649)
+                and length in (16, 19)
+            )
+            # Diners Club
+            or ((300 <= prefix3 <= 305 or prefix2 in (36, 38)) and length == 14)
+            # JCB
+            or (prefix2 == 35 and 16 <= length <= 19)
+            # UnionPay
+            or (prefix2 == 62 and 16 <= length <= 19)
+            # UATP
+            or (digits.startswith("1") and length == 15)
+        )
 
     @staticmethod
     def __luhn_checksum(digits: str) -> bool:

@@ -31,6 +31,17 @@ def entities():
         ("378282246310005", 0, (), -1.0),
         ("6011111111111117", 0, (), -1.0),
         ("3530111333300000", 0, (), -1.0),
+        ("5555555555554444", 0, (), -1.0),  # Mastercard
+        # Mastercard 2-series: card recognizer does not match these yet,
+        # so they stay candidates rather than getting no entity at all
+        ("2223000048400011", 1, ((0, 16),), 0.05),
+        ("30569309025904", 0, (), -1.0),  # Diners Club
+        ("6200000000000005", 0, (), -1.0),  # UnionPay
+        ("100000000000009", 0, (), -1.0),  # UATP, 15 digits
+        # Luhn-valid but no issuer prefix/length match: still candidates
+        ("1234567812345670", 1, ((0, 16),), 0.05),  # 1-prefix, not 15 digits
+        ("400000000000006", 1, ((0, 15),), 0.05),  # Visa prefix, wrong length
+        ("3700000000000007", 1, ((0, 16),), 0.05),  # Amex prefix, wrong length
         # invalid bank accounts
         ("1234567", 0, (), -1.0),
         # fmt: on
