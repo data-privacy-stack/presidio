@@ -30,6 +30,15 @@ class CreditCardRecognizer(PatternRecognizer):
             r"\b(?:222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",  # noqa: E501
             0.3,
         ),
+        # RuPay (NPCI, India): IIN prefixes 81 and 82, 16 digits
+        # (https://en.wikipedia.org/wiki/Payment_card_number).
+        # RuPay's other prefixes (60, 65, 508) are covered by the weak pattern.
+        # The Luhn checksum in validate_result still applies.
+        Pattern(
+            "RuPay 81-82",
+            r"\b8[12]\d{2}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",
+            0.3,
+        ),
     ]
 
     CONTEXT = [
