@@ -44,6 +44,10 @@ def entities():
         ("https://user:pass@example.com/path", 1, ((18, 34),), 0.5),
         ("ftp://user@example.com", 1, ((11, 22),), 0.5),
         ("https://example.com/@user", 1, ((0, 25),), 0.6),
+        # Domain-like userinfo is part of the URL, not left behind
+        ("http://example.com@evil.com", 1, ((0, 27),), 0.6),
+        ("https://example.com@evil.com/path", 1, ((0, 33),), 0.6),
+        ('"http://example.com@evil.com"', 1, ((0, 29),), 0.6),
         # Bare domains, ports, trailing punctuation
         ("example.com:8080", 1, ((0, 11),), 0.5),
         ("Visit example.com.", 1, ((6, 17),), 0.5),

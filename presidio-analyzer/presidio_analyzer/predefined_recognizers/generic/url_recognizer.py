@@ -35,10 +35,19 @@ class UrlRecognizer(PatternRecognizer):
     # host: a TLD immediately followed by a letter or digit is part of a
     # longer word, not a TLD (os.system, zeus.mtia.local); a domain
     # immediately followed by "@" is an email local part (osam.life@x.com).
+    #
+    # A domain-like userinfo segment (http://example.com@evil.com) is
+    # part of the URL: without this, the TLD guard rejects the first
+    # domain and only the real host (evil.com) is matched, leaving
+    # "http://example.com@" behind. Non-domain userinfo
+    # (https://user:pass@host) does not match BASE_URL_REGEX, so those
+    # URLs keep matching only the host via the non-schema pattern.
+    _DOMAIN_USERINFO = r"(?:@" + BASE_URL_REGEX + r")*"
+
     PATTERNS = [
         Pattern(
             "Standard Url",
-            "(?i)(?:https?://)" + BASE_URL_REGEX + r"(?![\w@])",
+            "(?i)(?:https?://)" + BASE_URL_REGEX + _DOMAIN_USERINFO + r"(?![\w@])",
             0.6,
         ),
         Pattern(
@@ -48,7 +57,10 @@ class UrlRecognizer(PatternRecognizer):
         ),
         Pattern(
             "Quoted URL",
-            r'(?i)["\'](https?://' + BASE_URL_REGEX + r'(?![\w@]))["\']',
+            r'(?i)["\'](https?://'
+            + BASE_URL_REGEX
+            + _DOMAIN_USERINFO
+            + r'(?![\w@]))["\']',
             0.6,
         ),
         Pattern(
