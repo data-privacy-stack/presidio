@@ -280,10 +280,6 @@ class EntityRecognizer:
 
         Results with a score of zero are removed. A result is also removed if another
         result of the same type fully contains it and has an equal or higher score.
-        A DATE_TIME result fully contained in a result of another type is also
-        removed: NER models routinely label structured identifiers (card, phone,
-        account and license numbers) as dates, and the containing result already
-        covers the span for redaction.
         :param results: List[RecognizerResult]
         :return: List[RecognizerResult]
         """
@@ -325,20 +321,6 @@ class EntityRecognizer:
                 if to_keep:
                     filtered_results.append(result)
                     active_results.append(result)
-
-        filtered_results = [
-            result
-            for result in filtered_results
-            if not (
-                result.entity_type == "DATE_TIME"
-                and any(
-                    other is not result
-                    and other.entity_type != "DATE_TIME"
-                    and result.contained_in(other)
-                    for other in filtered_results
-                )
-            )
-        ]
 
         # Restore the existing score-first result order.
         return sorted(

@@ -43,6 +43,7 @@ class SpacyRecognizer(LocalRecognizer):
         check_label_groups: Optional[List[Tuple[Set, Set]]] = None,
         context: Optional[List[str]] = None,
         name: Optional[str] = None,
+        date_time_digit_length_limit: Optional[int] = 8,
     ):
         """Initialize the SpaCy recognizer.
 
@@ -51,9 +52,16 @@ class SpacyRecognizer(LocalRecognizer):
         :param ner_strength: Default confidence for NER prediction
         :param check_label_groups: (DEPRECATED) Tuple containing Presidio entity names
         :param default_explanation: Default explanation for the results when using return_decision_process=True
+        :param date_time_digit_length_limit: NER DATE_TIME spans that are pure
+            digit strings longer than this are not returned: no date format is
+            a pure digit string longer than a compact date (8 digits, e.g.
+            20240131), so longer ones are structured identifiers (card, phone,
+            SSN and account numbers) the model mislabeled as dates. Set to
+            None to disable the filter.
         """  # noqa: E501
 
         self.ner_strength = ner_strength
+        self.date_time_digit_length_limit = date_time_digit_length_limit
         if check_label_groups:
             warnings.warn(
                 "check_label_groups is deprecated and isn't used;"
@@ -115,6 +123,13 @@ class SpacyRecognizer(LocalRecognizer):
                 )
                 continue
 
+            if self.__is_long_digit_date_time(text, ner_entity):
+                logger.debug(
+                    "Skipping DATE_TIME entity longer than "
+                    f"{self.date_time_digit_length_limit} pure digits"
+                )
+                continue
+
             textual_explanation = self.DEFAULT_EXPLANATION.format(ner_entity.label_)
             explanation = self.build_explanation(ner_score, textual_explanation)
             spacy_result = RecognizerResult(
@@ -131,6 +146,17 @@ class SpacyRecognizer(LocalRecognizer):
             results.append(spacy_result)
 
         return results
+
+    def __is_long_digit_date_time(self, text: str, ner_entity) -> bool:
+        if (
+            ner_entity.label_ != "DATE_TIME"
+            or self.date_time_digit_length_limit is None
+        ):
+            return False
+        span_text = text[ner_entity.start_char : ner_entity.end_char]
+        return span_text.isdigit() and (
+            len(span_text) > self.date_time_digit_length_limit
+        )
 
     @staticmethod
     def __check_label(

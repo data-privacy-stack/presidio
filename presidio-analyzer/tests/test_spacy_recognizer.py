@@ -115,3 +115,65 @@ def test_entity_not_returned_if_not_in_supported_entities(mock_nlp_artifacts):
         text="text", nlp_artifacts=mock_nlp_artifacts, entities=["DATE_TIME"]
     )
     assert len(res) == 0
+
+
+def _date_time_artifacts(text):
+    en_vocab = get_lang_class("en")().vocab
+    doc = Doc(en_vocab, words=[text])
+    doc.ents = [Span(doc, 0, 1, label="DATE_TIME")]
+    return NlpArtifacts(
+        entities=doc.ents,
+        tokens=doc,
+        tokens_indices=[token.idx for token in doc],
+        lemmas=[token.lemma_ for token in doc],
+        nlp_engine=None,
+        language="en",
+        scores=[0.85],
+    )
+
+
+@pytest.mark.parametrize(
+    "text, expected_len",
+    [
+        # fmt: off
+        ("4111111111111111", 0),  # card number mislabeled as DATE
+        ("716627205", 0),  # 9-digit SSN-shaped string
+        ("20240131", 1),  # compact date, 8 digits
+        ("1977", 1),  # year
+        # fmt: on
+    ],
+)
+def test_long_pure_digit_date_time_filtered(text, expected_len):
+    recognizer = SpacyRecognizer()
+    res = recognizer.analyze(
+        text=text, entities=["DATE_TIME"], nlp_artifacts=_date_time_artifacts(text)
+    )
+    assert len(res) == expected_len
+
+
+def test_long_pure_digit_date_time_filter_can_be_disabled():
+    recognizer = SpacyRecognizer(date_time_digit_length_limit=None)
+    text = "4111111111111111"
+    res = recognizer.analyze(
+        text=text, entities=["DATE_TIME"], nlp_artifacts=_date_time_artifacts(text)
+    )
+    assert len(res) == 1
+
+
+def test_long_pure_digit_filter_only_applies_to_date_time():
+    recognizer = SpacyRecognizer()
+    text = "4111111111111111"
+    en_vocab = get_lang_class("en")().vocab
+    doc = Doc(en_vocab, words=[text])
+    doc.ents = [Span(doc, 0, 1, label="PERSON")]
+    artifacts = NlpArtifacts(
+        entities=doc.ents,
+        tokens=doc,
+        tokens_indices=[0],
+        lemmas=[text],
+        nlp_engine=None,
+        language="en",
+        scores=[0.85],
+    )
+    res = recognizer.analyze(text=text, entities=["PERSON"], nlp_artifacts=artifacts)
+    assert len(res) == 1
