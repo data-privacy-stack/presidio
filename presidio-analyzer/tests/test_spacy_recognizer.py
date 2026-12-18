@@ -137,9 +137,21 @@ def _date_time_artifacts(text):
     [
         # fmt: off
         ("4111111111111111", 0),  # card number mislabeled as DATE
+        ("4064557646766436702", 0),  # 19-digit Visa mislabeled as DATE
         ("716627205", 0),  # 9-digit SSN-shaped string
         ("20240131", 1),  # compact date, 8 digits
         ("1977", 1),  # year
+        ("202401311230", 1),  # ISO 8601 basic date-time, 12 digits
+        ("20240131123045", 1),  # ISO 8601 basic date-time, 14 digits
+        ("1706704200", 1),  # epoch seconds, 10 digits
+        ("1706704200000", 1),  # epoch milliseconds, 13 digits
+        ("202413011230", 0),  # month 13
+        ("202401312530", 0),  # hour 25
+        ("20240230123045", 0),  # February 30
+        ("411111111111", 0),  # ISO-shaped but year 4111
+        ("9999999999", 0),  # epoch seconds beyond 2100
+        ("9999999999999", 0),  # epoch milliseconds beyond 2100
+        ("4047737215142", 0),  # 13-digit Visa, in epoch-ms range
         # fmt: on
     ],
 )

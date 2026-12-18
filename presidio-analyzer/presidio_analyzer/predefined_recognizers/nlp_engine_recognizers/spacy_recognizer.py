@@ -1,11 +1,15 @@
 import logging
 import warnings
+from datetime import datetime
 from typing import List, Optional, Set, Tuple
 
 from presidio_analyzer import (
     AnalysisExplanation,
     LocalRecognizer,
     RecognizerResult,
+)
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    is_payment_card_number,
 )
 
 logger = logging.getLogger("presidio-analyzer")
@@ -52,12 +56,10 @@ class SpacyRecognizer(LocalRecognizer):
         :param ner_strength: Default confidence for NER prediction
         :param check_label_groups: (DEPRECATED) Tuple containing Presidio entity names
         :param default_explanation: Default explanation for the results when using return_decision_process=True
-        :param date_time_digit_length_limit: NER DATE_TIME spans that are pure
-            digit strings longer than this are not returned: no date format is
-            a pure digit string longer than a compact date (8 digits, e.g.
-            20240131), so longer ones are structured identifiers (card, phone,
-            SSN and account numbers) the model mislabeled as dates. Set to
-            None to disable the filter.
+        :param date_time_digit_length_limit: Maximum length of a pure-digit
+            DATE_TIME span to return. Longer spans are returned only if they
+            parse as an ISO 8601 basic date-time or an epoch timestamp.
+            Set to None to disable the filter.
         """  # noqa: E501
 
         self.ner_strength = ner_strength
@@ -154,9 +156,36 @@ class SpacyRecognizer(LocalRecognizer):
         ):
             return False
         span_text = text[ner_entity.start_char : ner_entity.end_char]
-        return span_text.isdigit() and (
-            len(span_text) > self.date_time_digit_length_limit
+        return (
+            span_text.isdigit()
+            and len(span_text) > self.date_time_digit_length_limit
+            and not self.__parses_as_date_time(span_text)
         )
+
+    @staticmethod
+    def __parses_as_date_time(digits: str) -> bool:
+        """Return True if ``digits`` is a longer pure-digit date-time.
+
+        Covers ISO 8601 basic date-times (202401311230 and
+        20240131123045) and epoch timestamps in seconds (10 digits) or
+        milliseconds (13 digits) between 2001-09-09 and 2100-01-01 UTC.
+        A 13-digit payment card number (e.g. a Visa number) falls in
+        the millisecond range, so card numbers never parse as dates.
+        """
+        if len(digits) in (12, 14):
+            date_format = "%Y%m%d%H%M" if len(digits) == 12 else "%Y%m%d%H%M%S"
+            try:
+                parsed = datetime.strptime(digits, date_format)
+            except ValueError:
+                return False
+            return 1900 <= parsed.year <= 2100
+        if len(digits) == 10:
+            return 1_000_000_000 <= int(digits) <= 4_102_444_800
+        if len(digits) == 13:
+            return 1_000_000_000_000 <= int(
+                digits
+            ) <= 4_102_444_800_000 and not is_payment_card_number(digits)
+        return False
 
     @staticmethod
     def __check_label(
