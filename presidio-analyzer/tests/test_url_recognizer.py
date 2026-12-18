@@ -40,8 +40,17 @@ def entities():
         ("osam.life@outlook.com", 0, (), 0),
         ('"user@example.com"', 0, (), 0),
         ("user@example.com and example.com", 1, ((21, 32),), 0.5),
-        # Scheme userinfo: the host is still a URL host
-        ("https://user:pass@example.com/path", 1, ((18, 34),), 0.5),
+        ("请联系user@example.com", 0, (), 0),
+        # Domains touching non-ASCII letters still match: scripts
+        # written without spaces, and partial matches in IDN-like hosts
+        ("请访问www.example.com", 1, ((3, 18),), 0.5),
+        ("example.com的网站", 1, ((0, 11),), 0.5),
+        ("Besuchen Sie münchen-info.de", 1, ((15, 28),), 0.5),
+        ("http://exämple.com", 1, ((10, 18),), 0.5),
+        ("a_b.example.com", 1, ((2, 15),), 0.5),
+        # Scheme userinfo is part of the URL, credentials included
+        ("https://user:pass@example.com/path", 1, ((0, 34),), 0.6),
+        ('"https://user:pass@example.com/path"', 1, ((0, 36),), 0.6),
         ("ftp://user@example.com", 1, ((11, 22),), 0.5),
         ("https://example.com/@user", 1, ((0, 25),), 0.6),
         # Domain-like userinfo is part of the URL, not left behind

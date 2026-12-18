@@ -22,50 +22,74 @@ class UrlRecognizer(PatternRecognizer):
 
     # A bare domain must start at a token boundary: immediately after
     # "@" it is the domain part of an email address, not a URL, and
-    # after a word character, "." or "-" it is a partial match inside a
-    # longer token (without this, user@example.com still matches
-    # xample.com). The exception is scheme userinfo
-    # (https://user:pass@host), where the host is a real URL host and is
-    # currently only detected by the non-schema pattern. Patterns are
-    # compiled with the `regex` module (see PatternRecognizer), which
-    # supports the variable-length lookbehind used for that exception.
-    _NOT_EMAIL_DOMAIN = r"(?:(?<![\w@.\-])|(?<=://[^\s/@,;]{1,256}@))"
+    # after an ASCII letter or digit, "." or "-" it is a partial match
+    # inside a longer token (without this, user@example.com still
+    # matches xample.com). The guard is ASCII-only on purpose: a Unicode
+    # \w guard also drops domains touching non-ASCII letters, which are
+    # ordinary text in languages written without spaces
+    # (请访问www.example.com) and in IDN-like hosts, where the partial
+    # match (nchen-info.de from münchen-info.de) is still worth
+    # redacting. The exception is scheme userinfo
+    # (ftp://user@host), where the host is a real URL host and is only
+    # detected by the non-schema pattern. Patterns are compiled with
+    # the `regex` module (see PatternRecognizer), which supports the
+    # variable-length lookbehind used for that exception.
+    _NOT_EMAIL_DOMAIN = r"(?:(?<![A-Za-z0-9@.\-])|(?<=://[^\s/@,;]{1,256}@))"
 
-    # The (?![\w@]) after each pattern requires the TLD to end the
-    # host: a TLD immediately followed by a letter or digit is part of a
-    # longer word, not a TLD (os.system, zeus.mtia.local); a domain
-    # immediately followed by "@" is an email local part (osam.life@x.com).
-    #
-    # A domain-like userinfo segment (http://example.com@evil.com) is
-    # part of the URL: without this, the TLD guard rejects the first
-    # domain and only the real host (evil.com) is matched, leaving
-    # "http://example.com@" behind. Non-domain userinfo
-    # (https://user:pass@host) does not match BASE_URL_REGEX, so those
-    # URLs keep matching only the host via the non-schema pattern.
+    # The trailing guard requires the TLD to end the host: a TLD
+    # immediately followed by a Latin-script letter or a digit is part
+    # of a longer word, not a TLD (os.system, zeus.mtia.local,
+    # loucia.clé); a domain immediately followed by "@" is an email
+    # local part (osam.life@x.com), and "_" continues an identifier.
+    # Latin-script rather than Unicode \w, so text in scripts written
+    # without spaces still matches (example.com的网站).
+    _TLD_BOUNDARY = r"(?![\p{Latin}0-9@_])"
+
+    # Userinfo (https://user:pass@host) is part of the URL: consuming
+    # it keeps the credentials inside the span instead of leaving
+    # "https://user:pass@" behind in anonymized text. The character
+    # class is the RFC 3986 userinfo set (unreserved, sub-delims, ":",
+    # percent-encoding), so a "?" or "/" still ends the authority.
+    _USERINFO = r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:%]{1,256}@)?"
+
+    # A second domain-like segment after "@"
+    # (http://example.com@evil.com) is also part of the URL: without
+    # this, the TLD guard rejects the first domain and only the real
+    # host (evil.com) is matched.
     _DOMAIN_USERINFO = r"(?:@" + BASE_URL_REGEX + r")*"
 
     PATTERNS = [
         Pattern(
             "Standard Url",
-            "(?i)(?:https?://)" + BASE_URL_REGEX + _DOMAIN_USERINFO + r"(?![\w@])",
+            "(?i)(?:https?://)"
+            + _USERINFO
+            + BASE_URL_REGEX
+            + _DOMAIN_USERINFO
+            + _TLD_BOUNDARY,
             0.6,
         ),
         Pattern(
             "Non schema URL",
-            "(?i)" + _NOT_EMAIL_DOMAIN + BASE_URL_REGEX + r"(?![\w@])",
+            "(?i)" + _NOT_EMAIL_DOMAIN + BASE_URL_REGEX + _TLD_BOUNDARY,
             0.5,
         ),
         Pattern(
             "Quoted URL",
             r'(?i)["\'](https?://'
+            + _USERINFO
             + BASE_URL_REGEX
             + _DOMAIN_USERINFO
-            + r'(?![\w@]))["\']',
+            + _TLD_BOUNDARY
+            + r')["\']',
             0.6,
         ),
         Pattern(
             "Quoted Non-schema URL",
-            r'(?i)["\'](' + _NOT_EMAIL_DOMAIN + BASE_URL_REGEX + r'(?![\w@]))["\']',
+            r'(?i)["\']('
+            + _NOT_EMAIL_DOMAIN
+            + BASE_URL_REGEX
+            + _TLD_BOUNDARY
+            + r')["\']',
             0.5,
         ),
     ]
