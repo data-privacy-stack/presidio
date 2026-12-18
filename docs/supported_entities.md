@@ -193,6 +193,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | DE_HANDELSREGISTER | German Handelsregisternummer: commercial register number with HRA (sole traders / partnerships) or HRB (corporations) prefix followed by 1–6 digits. HRA entries directly identify natural persons (sole traders). Legal basis: §§ 9, 14 HGB, HRV. | Pattern match and context |
 | DE_PLZ | German Postleitzahl (postal code): 5-digit code in the range 01001–99998. Constitutes personal data in combination with other address fields (DSGVO Art. 4 Nr. 1). **High false-positive risk** – only reliable with address-context words present; base confidence is 0.05. Legal basis: DSGVO Art. 4 Nr. 1. | Pattern match and context (context required for actionable results) |
 
+### Qatar
+
+| Entity Type | Description | Detection Method |
+| --- | --- | --- |
+| QA_QID | Qatar ID number (QID): 11 digits starting with 2 or 3, in ASCII or Arabic-Indic digits. Nothing is validated. **High false-positive risk** without context; base confidence is 0.05. Disabled by default. | Pattern match and context |
+
 ### Medical / Clinical
 
 Detected using the `MedicalNERRecognizer` (requires the `transformers` extra). Uses the [blaze999/Medical-NER](https://huggingface.co/blaze999/Medical-NER) model by default.
