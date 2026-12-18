@@ -508,25 +508,29 @@ def test_analyzer_engine_provider_get_configuration_with_nonexistent_file():
     assert isinstance(config, dict)
 
 
-def test_analyzer_engine_provider_get_configuration_with_invalid_yaml():
-    """Test get_configuration handles invalid YAML gracefully."""
-    import os
-    import tempfile
+def test_analyzer_engine_provider_unparsable_conf_file_raises(tmp_path):
+    """An unparsable conf file is reported, not replaced by the default config.
 
-    # Create a temporary file with invalid YAML
-    with tempfile.NamedTemporaryFile(mode='w', suffix='.yaml', delete=False) as f:
-        f.write("invalid: yaml: content: [[[")
-        temp_file = f.name
+    Falling back would start the engine with the packaged recognizer set
+    instead of the one the caller configured.
+    """
+    conf_file = tmp_path / "analyzer.yaml"
+    # One tab character is enough to make the file unparsable.
+    conf_file.write_text(
+        "supported_languages:\n"
+        "  - en\n"
+        "recognizer_registry:\n"
+        "  global_regex_flags: 26\n"
+        "  recognizers:\n"
+        "    - name: AuAbnRecognizer\n"
+        "\tenabled: true\n",
+        encoding="utf-8",
+    )
 
-    try:
-        provider = AnalyzerEngineProvider()
-        config = provider.get_configuration(temp_file)
-
-        # Should fall back to default configuration
-        assert config is not None
-        assert isinstance(config, dict)
-    finally:
-        os.unlink(temp_file)
+    with pytest.raises(
+        ValueError, match=f"Failed to parse file {re.escape(str(conf_file))}"
+    ):
+        AnalyzerEngineProvider(analyzer_engine_conf_file=str(conf_file))
 
 
 def test_analyzer_engine_provider_get_full_conf_path():
