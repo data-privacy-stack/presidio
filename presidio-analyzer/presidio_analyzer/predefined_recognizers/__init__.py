@@ -76,6 +76,10 @@ from .country_specific.nigeria.ng_vehicle_registration_recognizer import (
     NgVehicleRegistrationRecognizer,
 )
 
+# Peru recognizers
+from .country_specific.peru.pe_dni_recognizer import PeDniRecognizer
+from .country_specific.peru.pe_ruc_recognizer import PeRucRecognizer
+
 # Philippines recognizers
 from .country_specific.philippines.ph_passport_recognizer import PhPassportRecognizer
 from .country_specific.philippines.ph_tin_recognizer import PhTinRecognizer
@@ -314,6 +318,8 @@ __all__ = [
     "KrPassportRecognizer",
     "NgNinRecognizer",
     "NgVehicleRegistrationRecognizer",
+    "PeDniRecognizer",
+    "PeRucRecognizer",
     "PhPassportRecognizer",
     "MedicalNERRecognizer",
     # Germany recognizers
