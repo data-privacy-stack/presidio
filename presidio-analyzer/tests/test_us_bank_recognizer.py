@@ -32,9 +32,14 @@ def entities():
         ("6011111111111117", 0, (), -1.0),
         ("3530111333300000", 0, (), -1.0),
         ("5555555555554444", 0, (), -1.0),  # Mastercard
-        # Mastercard 2-series: card recognizer does not match these yet,
-        # so they stay candidates rather than getting no entity at all
-        ("2223000048400011", 1, ((0, 16),), 0.05),
+        ("2223000048400011", 0, (), -1.0),  # Mastercard 2-series
+        ("2221000000000009", 0, (), -1.0),  # 2-series lower bound
+        ("2720000000000005", 0, (), -1.0),  # 2-series upper bound
+        # Just outside the 2221-2720 range, Luhn-valid: still candidates
+        ("2220000000000000", 1, ((0, 16),), 0.05),
+        ("2721000000000004", 1, ((0, 16),), 0.05),
+        # 2-series range but Luhn fails: still a candidate
+        ("2223000048400012", 1, ((0, 16),), 0.05),
         ("30569309025904", 0, (), -1.0),  # Diners Club
         ("6200000000000005", 0, (), -1.0),  # UnionPay
         ("100000000000009", 0, (), -1.0),  # UATP, 15 digits

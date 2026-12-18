@@ -1,6 +1,9 @@
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    is_payment_card_number,
+)
 
 # List from https://ntsi.com/drivers-license-format/
 # ---------------
@@ -76,54 +79,14 @@ class UsLicenseRecognizer(PatternRecognizer):
         A bare digit string whose issuer prefix and length match a
         payment card scheme (Visa, Mastercard, Amex, Discover, Diners,
         JCB, UnionPay or UATP) and that passes the Luhn checksum
-        (ISO/IEC 7812) is a payment card, not a driver license number. Without this,
-        every bare card number is also returned as a driver license number. Alphanumeric
-        license formats are unaffected.
+        (ISO/IEC 7812) is a payment card, not a driver license number.
+        Without this, every bare card number is also returned as a
+        driver license number. Alphanumeric license formats are
+        unaffected.
+
+        The span is only still detected if ``CreditCardRecognizer``
+        is loaded and ``CREDIT_CARD`` is among the requested entities.
+        For example, analyzing a card-shaped, Luhn-valid number with
+        ``entities=["US_DRIVER_LICENSE"]`` returns nothing.
         """
-        if not pattern_text.isdigit():
-            return False
-        return self.__is_card_number(pattern_text) and self.__luhn_checksum(
-            pattern_text
-        )
-
-    @staticmethod
-    def __is_card_number(digits: str) -> bool:
-        length = len(digits)
-        prefix2 = int(digits[:2]) if length >= 2 else -1
-        prefix3 = int(digits[:3]) if length >= 3 else -1
-        prefix4 = int(digits[:4]) if length >= 4 else -1
-        return (
-            # Visa
-            (digits.startswith("4") and length in (13, 16, 19))
-            # Mastercard (2-series omitted: CreditCardRecognizer does
-            # not match 2-prefix numbers yet, so invalidating these
-            # would leave them with no entity at all)
-            or (51 <= prefix2 <= 55 and length == 16)
-            # Amex
-            or (prefix2 in (34, 37) and length == 15)
-            # Discover
-            or (
-                (prefix4 == 6011 or prefix2 == 65 or 644 <= prefix3 <= 649)
-                and length in (16, 19)
-            )
-            # Diners Club
-            or ((300 <= prefix3 <= 305 or prefix2 in (36, 38)) and length == 14)
-            # JCB
-            or (prefix2 == 35 and 16 <= length <= 19)
-            # UnionPay
-            or (prefix2 == 62 and 16 <= length <= 19)
-            # UATP
-            or (digits.startswith("1") and length == 15)
-        )
-
-    @staticmethod
-    def __luhn_checksum(digits: str) -> bool:
-        total = 0
-        for index, char in enumerate(reversed(digits)):
-            digit = int(char)
-            if index % 2 == 1:
-                digit *= 2
-                if digit > 9:
-                    digit -= 9
-            total += digit
-        return total % 10 == 0
+        return is_payment_card_number(pattern_text)
