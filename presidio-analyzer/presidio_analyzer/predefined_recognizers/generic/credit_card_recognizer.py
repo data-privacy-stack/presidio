@@ -1,6 +1,9 @@
 from typing import List, Optional, Tuple
 
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    luhn_checksum,
+)
 
 
 class CreditCardRecognizer(PatternRecognizer):
@@ -72,19 +75,4 @@ class CreditCardRecognizer(PatternRecognizer):
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
         )
-        checksum = self.__luhn_checksum(sanitized_value)
-
-        return checksum
-
-    @staticmethod
-    def __luhn_checksum(sanitized_value: str) -> bool:
-        def digits_of(n: str) -> List[int]:
-            return [int(dig) for dig in str(n)]
-
-        digits = digits_of(sanitized_value)
-        odd_digits = digits[-1::-2]
-        even_digits = digits[-2::-2]
-        checksum = sum(odd_digits)
-        for d in even_digits:
-            checksum += sum(digits_of(str(d * 2)))
-        return checksum % 10 == 0
+        return luhn_checksum(sanitized_value)

@@ -1,6 +1,9 @@
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    is_payment_card_number,
+)
 
 
 class UsBankRecognizer(PatternRecognizer):
@@ -52,3 +55,22 @@ class UsBankRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def invalidate_result(self, pattern_text: str) -> bool:
+        """
+        Invalidate digit strings that are payment card numbers.
+
+        A bare digit string whose issuer prefix and length match a
+        payment card scheme (Visa, Mastercard, Amex, Discover, Diners,
+        JCB, UnionPay or UATP) and that passes the Luhn checksum
+        (ISO/IEC 7812) is a payment card, not a bank account number.
+        Without this, every bare card number is also returned as a
+        bank account number.
+
+        The span is only still detected if ``CreditCardRecognizer``
+        is loaded and ``CREDIT_CARD`` is among the requested entities.
+        For example, analyzing "my bank account number is
+        4000001234567899" with ``entities=["US_BANK_NUMBER"]`` returns
+        nothing, because the number is card-shaped and Luhn-valid.
+        """
+        return is_payment_card_number(pattern_text)
