@@ -22,6 +22,14 @@ class CreditCardRecognizer(PatternRecognizer):
             r"\b(?!1\d{12}(?!\d))((4\d{3})|(5[0-5]\d{2})|(6\d{3})|(1\d{3})|(3\d{3}))[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",  # noqa: E501
             0.3,
         ),
+        # Mastercard 2-series: IIN range 2221-2720, 16 digits.
+        # Kept as a separate pattern so the range and length stay exact;
+        # the Luhn checksum in validate_result still applies.
+        Pattern(
+            "Mastercard 2-series",
+            r"\b(?:222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",  # noqa: E501
+            0.3,
+        ),
     ]
 
     CONTEXT = [
