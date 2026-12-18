@@ -1,5 +1,6 @@
 import pytest
 from pandas import DataFrame
+from presidio_anonymizer.entities import OperatorConfig
 from presidio_structured.config import StructuredAnalysis
 from presidio_structured.data.data_processors import (
     DataProcessorBase,
@@ -79,3 +80,48 @@ class TestJsonDataProcessor:
         processor = JsonDataProcessor()
         with pytest.raises(ValueError):
             processor.operate(sample_df, json_analysis, operators)
+
+    def test_process_list_of_dicts_keeps_each_element(self, operators):
+        data = {
+            "users": [
+                {"name": "John Doe"},
+                {"name": "Jane Doe"},
+                {"name": "Bob Roe"},
+            ]
+        }
+        operators = {
+            "PERSON": OperatorConfig("custom", {"lambda": lambda x: x.upper()}),
+        }
+        analysis = StructuredAnalysis(entity_mapping={"users.name": "PERSON"})
+        result = JsonDataProcessor().operate(data, analysis, operators)
+        assert [u["name"] for u in result["users"]] == [
+            "JOHN DOE",
+            "JANE DOE",
+            "BOB ROE",
+        ]
+
+    def test_process_list_of_strings_stays_a_list(self):
+        data = {"emails": ["a@x.com", "b@x.com"]}
+        operators = {
+            "EMAIL_ADDRESS": OperatorConfig("custom", {"lambda": lambda x: x.upper()}),
+        }
+        analysis = StructuredAnalysis(entity_mapping={"emails": "EMAIL_ADDRESS"})
+        result = JsonDataProcessor().operate(data, analysis, operators)
+        assert result["emails"] == ["A@X.COM", "B@X.COM"]
+
+    def test_process_top_level_list_applies_operator_once(self):
+        data = [
+            {"name": "john", "city": "paris"},
+            {"name": "jane", "city": "rome"},
+        ]
+        operators = {
+            "DEFAULT": OperatorConfig("custom", {"lambda": lambda x: f"<{x}>"}),
+        }
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "city": "LOCATION"}
+        )
+        result = JsonDataProcessor().operate(data, analysis, operators)
+        assert result == [
+            {"name": "<john>", "city": "<paris>"},
+            {"name": "<jane>", "city": "<rome>"},
+        ]
