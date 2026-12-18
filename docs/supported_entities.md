@@ -179,6 +179,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
 | PH_UMID    | Philippine Unified Multi-Purpose ID (UMID) / Common Reference Number (CRN). 12-digit format (e.g., 0111-1234567-8). Acts as a master ID connecting SSS, GSIS, PhilHealth, and Pag-IBIG. Disabled by default. | Pattern match and context |
 
+### Cyprus
+
+| Entity Type | Description | Detection Method |
+| --- | --- | --- |
+| CY_TIC | Cyprus Tax Identification Code (TIC): 8 digits followed by a control letter. Matches the first digits 0, 6 or 9 (natural persons; since March 2023 every new TIC starts with 6). The control letter is not validated. Disabled by default. | Pattern match and context |
+
 ### Germany
 
 | Entity Type | Description | Detection Method |
