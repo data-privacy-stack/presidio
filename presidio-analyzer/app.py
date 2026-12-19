@@ -22,6 +22,8 @@ DEFAULT_N_PROCESS = "1"
 
 LOGGING_CONF_FILE = "logging.ini"
 
+LANGUAGES_DOCS_URL = "https://presidio.dataprivacystack.org/analyzer/languages/"
+
 WELCOME_MESSAGE = r"""
  _______  _______  _______  _______ _________ ______  _________ _______
 (  ____ )(  ____ )(  ____ \(  ____ \\__   __/(  __  \ \__   __/(  ___  )
@@ -78,9 +80,10 @@ class Server:
 
                 if not req_data.language:
                     raise Exception("No language provided")
-                else:
-                    # Make sure the language is supported by the engine.
-                    self.engine.get_supported_entities(req_data.language)
+                if req_data.language not in self.engine.supported_languages:
+                    return self._unsupported_language(req_data.language)
+                # Make sure the engine has recognizers for the language.
+                self.engine.get_supported_entities(req_data.language)
 
                 iterator = self.batch_engine.analyze_iterator(
                     texts=batch,
@@ -135,6 +138,8 @@ class Server:
         def recognizers() -> Tuple[str, int]:
             """Return a list of supported recognizers."""
             language = request.args.get("language")
+            if language and language not in self.engine.supported_languages:
+                return self._unsupported_language(language)
             try:
                 recognizers_list = self.engine.get_recognizers(language)
                 names = [o.name for o in recognizers_list]
@@ -150,6 +155,8 @@ class Server:
         def supported_entities() -> Tuple[str, int]:
             """Return a list of supported entities."""
             language = request.args.get("language")
+            if language and language not in self.engine.supported_languages:
+                return self._unsupported_language(language)
             try:
                 entities_list = self.engine.get_supported_entities(language)
                 return jsonify(entities_list), 200
@@ -163,6 +170,19 @@ class Server:
         @self.app.errorhandler(HTTPException)
         def http_exception(e):
             return jsonify(error=e.description), e.code
+
+    def _unsupported_language(self, language: str) -> Tuple[Response, int]:
+        """Return a 400 response for a language the engine was not built for."""
+        supported = ", ".join(self.engine.supported_languages)
+        self.logger.warning(
+            f"Rejected a request for an unsupported language. "
+            f"Supported languages: {supported}"
+        )
+        error_msg = (
+            f"Language {language!r} is not supported. Supported languages: "
+            f"{supported}. See {LANGUAGES_DOCS_URL} to add a language."
+        )
+        return jsonify(error=error_msg), 400
 
 
 def _exclude_attributes_from_dto(recognizer_result_list):
