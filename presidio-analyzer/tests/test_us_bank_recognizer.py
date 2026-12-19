@@ -42,7 +42,6 @@ def entities():
         ("2223000048400012", 1, ((0, 16),), 0.05),
         ("30569309025904", 0, (), -1.0),  # Diners Club
         ("6200000000000005", 0, (), -1.0),  # UnionPay
-        ("4064557646766436702", 0, (), -1.0),  # Visa, 19 digits
         ("100000000000009", 0, (), -1.0),  # UATP, 15 digits
         # Luhn-valid but no issuer prefix/length match: still candidates
         ("1234567812345670", 1, ((0, 16),), 0.05),  # 1-prefix, not 15 digits
@@ -50,6 +49,8 @@ def entities():
         ("3700000000000007", 1, ((0, 16),), 0.05),  # Amex prefix, wrong length
         # invalid bank accounts
         ("1234567", 0, (), -1.0),
+        # 19-digit Visa is a payment card, not a bank number
+        ("4064557646766436702", 0, (), -1.0),  # Visa, 19 digits
         # fmt: on
     ],
 )

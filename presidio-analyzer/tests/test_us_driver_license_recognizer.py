@@ -35,7 +35,6 @@ def entities():
         ("3530111333300000", 0, (), (),),  # JCB
         ("30569309025904", 0, (), (),),  # Diners Club
         ("6200000000000005", 0, (), (),),  # UnionPay
-        ("4064557646766436702", 0, (), (),),  # Visa, 19 digits
         ("100000000000009", 0, (), (),),  # UATP, 15 digits
         # Luhn-valid but no issuer prefix/length match: still candidates
         ("1234567812345670", 1, ((0, 16),), ((0.0, 0.02),),),
@@ -44,6 +43,8 @@ def entities():
         # card-length, card prefix, but Luhn fails: still a candidate
         ("4111111111111112", 1, ((0, 16),), ((0.0, 0.02),),),
         ("C12T345672", 0, (), (),),
+        # 19-digit Visa is a payment card, not a license number
+        ("4064557646766436702", 0, (), (),),  # Visa, 19 digits
         # invalid license that should fail, but doesn't do to context
         # ("my driver's license is C12T345672", 0, (), (),),
         # Other states license very weak tests
