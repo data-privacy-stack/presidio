@@ -86,13 +86,19 @@ class KrDriverLicenseRecognizer(PatternRecognizer):
             name=name,
         )
 
-    def validate_result(self, pattern_text: str) -> bool:
+    def validate_result(self, pattern_text: str) -> Optional[bool]:
         """
         Validate length, region code.
 
+        The check digit is not public, and about 17% of arbitrary 12-digit
+        numbers start with a valid regional code, so a valid code keeps the
+        pattern score instead of raising it to full confidence. Context words
+        such as "운전면허" raise real license numbers.
+
         :param pattern_text: the text to validated.
         Only the part in text that was detected by the regex engine
-        :return: A bool or None, indicating whether the validation was successful.
+        :return: False for an invalid value, otherwise None so the pattern
+        score stands.
         """
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
@@ -108,4 +114,4 @@ class KrDriverLicenseRecognizer(PatternRecognizer):
         if region_code not in self.REGION_CODES:
             return False
 
-        return True
+        return None
