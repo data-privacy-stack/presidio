@@ -11,7 +11,10 @@ class AuMedicareRecognizer(PatternRecognizer):
     that enables the cardholder to receive a rebates of medical expenses
     under Australia's Medicare system.
     It uses a modulus 10 checksum scheme to validate the number.
+    The 10 digit card number can be followed by the individual reference number
+    (1-9), which tells apart the people on one card. The checksum doesn't cover it.
     Reference: https://en.wikipedia.org/wiki/Medicare_card_(Australia)
+    https://hl7.org.au/fhir/5.0.0/StructureDefinition-au-medicarecardnumber.html
 
 
     :param patterns: List of patterns to be used by this recognizer
@@ -28,12 +31,12 @@ class AuMedicareRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Australian Medicare Number (Medium)",
-            r"\b[2-6]\d{3}\s\d{5}\s\d\b",
+            r"\b[2-6]\d{3}\s\d{5}\s\d[1-9]?\b",
             0.1,
         ),
         Pattern(
             "Australian Medicare Number (Low)",
-            r"\b[2-6]\d{9}\b",
+            r"\b[2-6]\d{9}[1-9]?\b",
             0.01,
         ),
     ]
