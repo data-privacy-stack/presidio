@@ -1,11 +1,15 @@
 import logging
 import warnings
+from datetime import datetime
 from typing import List, Optional, Set, Tuple
 
 from presidio_analyzer import (
     AnalysisExplanation,
     LocalRecognizer,
     RecognizerResult,
+)
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    is_payment_card_number,
 )
 
 logger = logging.getLogger("presidio-analyzer")
@@ -43,6 +47,7 @@ class SpacyRecognizer(LocalRecognizer):
         check_label_groups: Optional[List[Tuple[Set, Set]]] = None,
         context: Optional[List[str]] = None,
         name: Optional[str] = None,
+        date_time_digit_length_limit: Optional[int] = 8,
     ):
         """Initialize the SpaCy recognizer.
 
@@ -51,9 +56,14 @@ class SpacyRecognizer(LocalRecognizer):
         :param ner_strength: Default confidence for NER prediction
         :param check_label_groups: (DEPRECATED) Tuple containing Presidio entity names
         :param default_explanation: Default explanation for the results when using return_decision_process=True
+        :param date_time_digit_length_limit: Maximum length of a pure-digit
+            DATE_TIME span to return. Longer spans are returned only if they
+            parse as an ISO 8601 basic date-time or an epoch timestamp.
+            Set to None to disable the filter.
         """  # noqa: E501
 
         self.ner_strength = ner_strength
+        self.date_time_digit_length_limit = date_time_digit_length_limit
         if check_label_groups:
             warnings.warn(
                 "check_label_groups is deprecated and isn't used;"
@@ -115,6 +125,13 @@ class SpacyRecognizer(LocalRecognizer):
                 )
                 continue
 
+            if self.__is_long_digit_date_time(text, ner_entity):
+                logger.debug(
+                    "Skipping DATE_TIME entity longer than "
+                    f"{self.date_time_digit_length_limit} pure digits"
+                )
+                continue
+
             textual_explanation = self.default_explanation.format(ner_entity.label_)
             explanation = self.build_explanation(ner_score, textual_explanation)
             spacy_result = RecognizerResult(
@@ -131,6 +148,44 @@ class SpacyRecognizer(LocalRecognizer):
             results.append(spacy_result)
 
         return results
+
+    def __is_long_digit_date_time(self, text: str, ner_entity) -> bool:
+        if (
+            ner_entity.label_ != "DATE_TIME"
+            or self.date_time_digit_length_limit is None
+        ):
+            return False
+        span_text = text[ner_entity.start_char : ner_entity.end_char]
+        return (
+            span_text.isdigit()
+            and len(span_text) > self.date_time_digit_length_limit
+            and not self.__parses_as_date_time(span_text)
+        )
+
+    @staticmethod
+    def __parses_as_date_time(digits: str) -> bool:
+        """Return True if ``digits`` is a longer pure-digit date-time.
+
+        Covers ISO 8601 basic date-times (202401311230 and
+        20240131123045) and epoch timestamps in seconds (10 digits) or
+        milliseconds (13 digits) between 2001-09-09 and 2100-01-01 UTC.
+        A 13-digit payment card number (e.g. a Visa number) falls in
+        the millisecond range, so card numbers never parse as dates.
+        """
+        if len(digits) in (12, 14):
+            date_format = "%Y%m%d%H%M" if len(digits) == 12 else "%Y%m%d%H%M%S"
+            try:
+                parsed = datetime.strptime(digits, date_format)
+            except ValueError:
+                return False
+            return 1900 <= parsed.year <= 2100
+        if len(digits) == 10:
+            return 1_000_000_000 <= int(digits) <= 4_102_444_800
+        if len(digits) == 13:
+            return 1_000_000_000_000 <= int(
+                digits
+            ) <= 4_102_444_800_000 and not is_payment_card_number(digits)
+        return False
 
     @staticmethod
     def __check_label(

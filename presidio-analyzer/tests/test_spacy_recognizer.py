@@ -166,3 +166,77 @@ recognizers:
         res[0].analysis_explanation.textual_explanation
         == SpacyRecognizer.DEFAULT_EXPLANATION.format("PERSON")
     )
+
+
+def _date_time_artifacts(text):
+    en_vocab = get_lang_class("en")().vocab
+    doc = Doc(en_vocab, words=[text])
+    doc.ents = [Span(doc, 0, 1, label="DATE_TIME")]
+    return NlpArtifacts(
+        entities=doc.ents,
+        tokens=doc,
+        tokens_indices=[token.idx for token in doc],
+        lemmas=[token.lemma_ for token in doc],
+        nlp_engine=None,
+        language="en",
+        scores=[0.85],
+    )
+
+
+@pytest.mark.parametrize(
+    "text, expected_len",
+    [
+        # fmt: off
+        ("4111111111111111", 0),  # card number mislabeled as DATE
+        ("4064557646766436702", 0),  # 19-digit Visa mislabeled as DATE
+        ("716627205", 0),  # 9-digit SSN-shaped string
+        ("20240131", 1),  # compact date, 8 digits
+        ("1977", 1),  # year
+        ("202401311230", 1),  # ISO 8601 basic date-time, 12 digits
+        ("20240131123045", 1),  # ISO 8601 basic date-time, 14 digits
+        ("1706704200", 1),  # epoch seconds, 10 digits
+        ("1706704200000", 1),  # epoch milliseconds, 13 digits
+        ("202413011230", 0),  # month 13
+        ("202401312530", 0),  # hour 25
+        ("20240230123045", 0),  # February 30
+        ("411111111111", 0),  # ISO-shaped but year 4111
+        ("9999999999", 0),  # epoch seconds beyond 2100
+        ("9999999999999", 0),  # epoch milliseconds beyond 2100
+        ("4047737215142", 0),  # 13-digit Visa, in epoch-ms range
+        # fmt: on
+    ],
+)
+def test_long_pure_digit_date_time_filtered(text, expected_len):
+    recognizer = SpacyRecognizer()
+    res = recognizer.analyze(
+        text=text, entities=["DATE_TIME"], nlp_artifacts=_date_time_artifacts(text)
+    )
+    assert len(res) == expected_len
+
+
+def test_long_pure_digit_date_time_filter_can_be_disabled():
+    recognizer = SpacyRecognizer(date_time_digit_length_limit=None)
+    text = "4111111111111111"
+    res = recognizer.analyze(
+        text=text, entities=["DATE_TIME"], nlp_artifacts=_date_time_artifacts(text)
+    )
+    assert len(res) == 1
+
+
+def test_long_pure_digit_filter_only_applies_to_date_time():
+    recognizer = SpacyRecognizer()
+    text = "4111111111111111"
+    en_vocab = get_lang_class("en")().vocab
+    doc = Doc(en_vocab, words=[text])
+    doc.ents = [Span(doc, 0, 1, label="PERSON")]
+    artifacts = NlpArtifacts(
+        entities=doc.ents,
+        tokens=doc,
+        tokens_indices=[0],
+        lemmas=[text],
+        nlp_engine=None,
+        language="en",
+        scores=[0.85],
+    )
+    res = recognizer.analyze(text=text, entities=["PERSON"], nlp_artifacts=artifacts)
+    assert len(res) == 1
