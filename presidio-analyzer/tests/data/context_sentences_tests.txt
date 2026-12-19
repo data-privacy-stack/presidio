@@ -99,7 +99,7 @@ Special NRIC numbers e.g. S0000001I that are numerically significant have been i
 
 # Verify SG NRIC/FIN mixed case (e.g. lower case )
 FIN
-my fin is g3300299L
+my fin is m4332674t
 
 #Verify IN PAN in adjacent context words
 IN_PAN
