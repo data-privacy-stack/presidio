@@ -20,6 +20,15 @@ class CreditCardRecognizer(PatternRecognizer):
     """
 
     PATTERNS = [
+        # Issuer lengths beyond the weak pattern's 17-digit maximum,
+        # mirroring the table in payment_card.py: Visa and Discover at
+        # 19 digits, JCB and UnionPay at 18-19 digits. Kept separate so
+        # prefix and length stay exact; the Luhn checksum still applies.
+        Pattern(
+            "Long payment cards (18-19 digits)",
+            r"\b(?:(?:4\d{3}|6011|65\d{2}|64[4-9]\d)[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{3}|(?:35|62)\d{2}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{2,3})\b",  # noqa: E501
+            0.3,
+        ),
         Pattern(
             "All Credit Cards (weak)",
             r"\b(?!1\d{12}(?!\d))((4\d{3})|(5[0-5]\d{2})|(6\d{3})|(1\d{3})|(3\d{3}))[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",  # noqa: E501

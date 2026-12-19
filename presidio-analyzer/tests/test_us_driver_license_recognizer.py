@@ -43,6 +43,8 @@ def entities():
         # card-length, card prefix, but Luhn fails: still a candidate
         ("4111111111111112", 1, ((0, 16),), ((0.0, 0.02),),),
         ("C12T345672", 0, (), (),),
+        # 19-digit Visa is a payment card, not a license number
+        ("4064557646766436702", 0, (), (),),  # Visa, 19 digits
         # invalid license that should fail, but doesn't do to context
         # ("my driver's license is C12T345672", 0, (), (),),
         # Other states license very weak tests

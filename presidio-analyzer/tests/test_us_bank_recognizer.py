@@ -49,6 +49,8 @@ def entities():
         ("3700000000000007", 1, ((0, 16),), 0.05),  # Amex prefix, wrong length
         # invalid bank accounts
         ("1234567", 0, (), -1.0),
+        # 19-digit Visa is a payment card, not a bank number
+        ("4064557646766436702", 0, (), -1.0),  # Visa, 19 digits
         # fmt: on
     ],
 )
