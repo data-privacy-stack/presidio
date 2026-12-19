@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests import assert_result
+from tests import ARABIC_INDIC_DIGITS, PERSIAN_DIGITS, assert_result
 from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
 
 
@@ -443,3 +443,18 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "table", [ARABIC_INDIC_DIGITS, PERSIAN_DIGITS], ids=["arabic-indic", "persian"]
+)
+def test_when_iban_non_ascii_digits_then_same_span_as_ascii(recognizer, entities, table):
+    ascii_text = "my IBAN DE89370400440532013000 ok"
+
+    expected = recognizer.analyze(ascii_text, entities)
+    actual = recognizer.analyze(ascii_text.translate(table), entities)
+
+    assert [(r.start, r.end) for r in expected] == [(8, 30)]
+    assert [(r.start, r.end, r.score) for r in actual] == [
+        (r.start, r.end, r.score) for r in expected
+    ]
