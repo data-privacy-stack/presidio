@@ -20,10 +20,13 @@ class EmailRecognizer(PatternRecognizer):
     # and raw IDN labels (matched via the Unicode-aware "\w") are detected.
     # Each label still starts and ends with an alphanumeric, and at least one
     # dot is required, so no arbitrary non-email text is matched.
+    # An ASCII last label may end right before a non-ASCII character, so an
+    # address followed directly by CJK text ("user@example.com입니다") is not
+    # absorbed into an invalid top-level domain and dropped.
     PATTERNS = [
         Pattern(
             "Email (Medium)",
-            r"\b((([!#$%&'*+\-/=?^_`{|}~\w])|([!#$%&'*+\-/=?^_`{|}~\w][!#$%&'*+\-/=?^_`{|}~\.\w]{0,}[!#$%&'*+\-/=?^_`{|}~\w]))[@]\w+(?:-+\w+)*(?:\.\w+(?:-+\w+)*)+)\b",
+            r"\b((([!#$%&'*+\-/=?^_`{|}~\w])|([!#$%&'*+\-/=?^_`{|}~\w][!#$%&'*+\-/=?^_`{|}~\.\w]{0,}[!#$%&'*+\-/=?^_`{|}~\w]))[@]\w+(?:-+\w+)*(?:\.\w+(?:-+\w+)*)*\.(?:[A-Za-z0-9]+(?:-+[A-Za-z0-9]+)*(?=[^\x00-\x7F])|\w+(?:-+\w+)*\b))",
             0.5,
         ),
     ]
@@ -49,5 +52,7 @@ class EmailRecognizer(PatternRecognizer):
         )
 
     def validate_result(self, pattern_text: str):  # noqa: D102
-        result = tldextract.extract(pattern_text)
+        # Check only the domain: a "/" in the local part makes tldextract read
+        # the text as a URL path and find no domain.
+        result = tldextract.extract(pattern_text.rpartition("@")[2])
         return result.fqdn != ""
