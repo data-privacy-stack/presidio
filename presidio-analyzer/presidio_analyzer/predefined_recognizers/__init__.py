@@ -183,6 +183,7 @@ from .generic.iban_recognizer import IbanRecognizer
 from .generic.ip_recognizer import IpRecognizer
 from .generic.mac_recognizer import MacAddressRecognizer
 from .generic.phone_recognizer import PhoneRecognizer
+from .generic.swift_bic_recognizer import SwiftBicRecognizer
 from .generic.url_recognizer import UrlRecognizer
 from .generic.uuid_recognizer import UuidRecognizer
 
@@ -237,6 +238,7 @@ __all__ = [
     "GeoCoordinatesRecognizer",
     "MacAddressRecognizer",
     "UuidRecognizer",
+    "SwiftBicRecognizer",
     "PhoneRecognizer",
     "SgFinRecognizer",
     "UrlRecognizer",
