@@ -1,7 +1,9 @@
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.predefined_recognizers import InVehicleRegistrationRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -31,6 +33,14 @@ def entities():
         ("ABNE123456", 0, (), (),),
         ("My Bike's registration number is OD02BA2341 with a lot of text beyond",
          1, (33, 43), 1),
+        # Diplomatic plates: mission codes are 1-80 plus the listed ones.
+        ("98CD1234", 1, (0, 8), 1),
+        ("The car with plate 141CC123 was parked outside", 1, (19, 27), 1),
+        ("199UN123", 1, (0, 8), 0.4),
+        # BH series: one letter, then two, never I or O.
+        ("22BH6517A", 1, (0, 9), 0.85),
+        ("22BH6517AB", 1, (0, 10), 0.85),
+        ("22BH6517O", 0, (), ()),
         # fmt: on
     ],
 )
@@ -53,6 +63,38 @@ def test_when_regn_in_text_then_all_regns_found(
             expected_position[1],
             expected_score,
         )
+
+
+def test_when_enabled_in_yaml_then_diplomatic_and_bh_plates_detected(
+    tmp_path, spacy_nlp_engine
+):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: InVehicleRegistrationRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+    country_code: in
+"""
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
+    )
+
+    results = analyzer.analyze("Parked: 98CD1234, 22BH6517A", language="en")
+
+    assert sorted((r.entity_type, r.start, r.end, r.score) for r in results) == [
+        ("IN_VEHICLE_REGISTRATION", 8, 16, 1.0),
+        ("IN_VEHICLE_REGISTRATION", 18, 27, 0.85),
+    ]
 
 
 def test_list_length():
