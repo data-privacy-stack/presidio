@@ -124,6 +124,15 @@ The recognizer list comprises of both the predefined and custom recognizers, for
         # explicitly only if you account for those special tokens yourself.
         overlap_tokens: 32
     ```
+  - `offline`: (`EmailRecognizer` only) when `true` (defaults to `false`), validates top-level domains strictly against the Public Suffix List snapshot bundled with `tldextract`, without making outbound network calls. Unknown keys under `EmailRecognizer` are rejected at parse time. Example:
+
+    ```yaml
+    - name: EmailRecognizer
+      type: predefined
+      offline: true
+    ```
+
+    Note: with `tldextract>=5.4.0`, setting `TLDEXTRACT_PUBLIC_SUFFIX_LIST_URLS=""` before importing `tldextract` also prevents network fetches for the default recognizer. Setting `offline: true` works across all supported `tldextract` versions (`>=5.3.1`) and does not depend on import order.
 
 !!! tip "Configuration Tip: Agglutinative languages (e.g., Korean)"
 
