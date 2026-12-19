@@ -272,6 +272,64 @@ class TestValidateResultPositions:
 
         assert len(filtered) == 1
 
+    def test_when_result_span_is_reversed_then_filters_out(self):
+        """Test that results whose end precedes their start are filtered out."""
+        valid_result = create_test_result("PERSON", start=0, end=10)
+        invalid_result = create_test_result("EMAIL_ADDRESS", start=40, end=20)
+
+        filtered = validate_result_positions([valid_result, invalid_result])
+
+        assert len(filtered) == 1
+        assert filtered[0].entity_type == "PERSON"
+
+    def test_when_result_span_is_empty_then_filters_out(self):
+        """Test that zero length results are filtered out."""
+        valid_result = create_test_result("PERSON", start=0, end=10)
+        invalid_result = create_test_result("EMAIL_ADDRESS", start=20, end=20)
+
+        filtered = validate_result_positions([valid_result, invalid_result])
+
+        assert len(filtered) == 1
+        assert filtered[0].entity_type == "PERSON"
+
+    def test_when_result_start_is_negative_then_filters_out(self):
+        """Test that results starting before the text are filtered out."""
+        valid_result = create_test_result("PERSON", start=0, end=10)
+        invalid_result = create_test_result("EMAIL_ADDRESS", start=-5, end=10)
+
+        filtered = validate_result_positions([valid_result, invalid_result])
+
+        assert len(filtered) == 1
+        assert filtered[0].entity_type == "PERSON"
+
+    def test_when_result_ends_past_text_length_then_filters_out(self):
+        """Test that results reaching past the analyzed text are filtered out."""
+        valid_result = create_test_result("PERSON", start=0, end=10)
+        invalid_result = create_test_result("EMAIL_ADDRESS", start=20, end=400)
+
+        filtered = validate_result_positions(
+            [valid_result, invalid_result], text_length=30
+        )
+
+        assert len(filtered) == 1
+        assert filtered[0].entity_type == "PERSON"
+
+    def test_when_result_ends_at_text_length_then_returns_result(self):
+        """Test that a result ending exactly at the last character is kept."""
+        result = create_test_result("PERSON", start=20, end=30)
+
+        filtered = validate_result_positions([result], text_length=30)
+
+        assert len(filtered) == 1
+
+    def test_when_text_length_not_given_then_does_not_check_upper_bound(self):
+        """Test that the upper bound check is skipped without a text length."""
+        result = create_test_result("PERSON", start=20, end=400)
+
+        filtered = validate_result_positions([result])
+
+        assert len(filtered) == 1
+
 
 class TestConsolidateGenericEntities:
     """Tests for consolidate_generic_entities function."""
