@@ -227,6 +227,38 @@ def test_when_analyze_with_unsupported_language_must_match(
         )
 
 
+def test_when_yaml_recognizer_lists_its_language_then_its_context_boosts_the_score(
+    tmp_path,
+):
+    # The mock NLP engine yields no tokens, so the request context stands in for
+    # the words around the match. It is checked against the recognizer's own
+    # context words, which were lost for this YAML form.
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: ZipCodeRecognizer
+    supported_languages: [en]
+    supported_entity: ZIP
+    patterns:
+      - name: zip code (weak)
+        regex: '[0-9]{5}'
+        score: 0.01
+    context: [zip, code]
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer_engine = AnalyzerEngine(registry=registry, nlp_engine=NlpEngineMock())
+
+    results = analyzer_engine.analyze(
+        "My zip code is 12345", language="en", context=["zip"]
+    )
+
+    assert [result.score for result in results] == [pytest.approx(0.4)]
+
+
 def test_when_analyze_with_defaults_success():
     registry = RecognizerRegistryProvider().create_recognizer_registry()
     AnalyzerEngine(registry=registry)
