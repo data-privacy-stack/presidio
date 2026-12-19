@@ -464,6 +464,8 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             pixel_value = np.max(flat_pixel_array) - common_value
         elif fill.lower() in ["background", "bg"]:
             pixel_value = common_value
+        else:
+            raise ValueError("fill must be 'contrast' or 'background'")
 
         return pixel_value
 
