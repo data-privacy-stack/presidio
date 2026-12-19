@@ -597,3 +597,24 @@ def test_recognizer_registry_provider_email_offline_and_supported_entities():
     assert results[0].entity_type == "CUSTOM_EMAIL"
     assert results[0].start == 12
     assert results[0].end == 32
+
+
+def test_recognizer_registry_provider_rejects_unknown_email_key():
+    """Unknown keys under EmailRecognizer fail at parse time via extra='forbid'."""
+    with pytest.raises(
+        ValueError, match="Invalid recognizer registry configuration"
+    ) as exc_info:
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "recognizers": [
+                    {
+                        "name": "EmailRecognizer",
+                        "type": "predefined",
+                        "ofline": True,
+                    }
+                ],
+            }
+        )
+
+    assert "Extra inputs are not permitted" in str(exc_info.value.__cause__)

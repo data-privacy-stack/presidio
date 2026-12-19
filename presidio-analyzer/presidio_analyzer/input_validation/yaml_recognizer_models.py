@@ -793,7 +793,7 @@ class RecognizerRegistryConfig(BaseModel):
 class EmailRecognizerConfig(PredefinedRecognizerConfig):
     """Configuration specifically for EmailRecognizer."""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     offline: Optional[bool] = Field(
         default=None,

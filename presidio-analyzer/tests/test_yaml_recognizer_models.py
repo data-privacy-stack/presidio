@@ -1051,3 +1051,13 @@ def test_email_recognizer_config_offline():
     )
     assert config_offline.offline is True
     assert config_offline.model_dump()["offline"] is True
+
+
+def test_email_recognizer_config_rejects_unknown_fields():
+    """Unknown keys under EmailRecognizer are rejected at parse time."""
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        EmailRecognizerConfig,
+    )
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        EmailRecognizerConfig(name="EmailRecognizer", ofline=True)

@@ -1,3 +1,5 @@
+import pickle
+
 import pytest
 
 from tests import assert_result
@@ -53,19 +55,27 @@ def test_when_email_recognizer_offline_then_detects_valid_email():
     assert results[0].end == 31
 
 
-def test_when_email_recognizer_offline_then_uses_empty_suffix_list_urls(monkeypatch):
-    """Test that offline=True instantiates TLDExtract with suffix_list_urls=()."""
+def test_when_email_recognizer_offline_then_default_extractor_unused(monkeypatch):
+    """Offline mode does not depend on tldextract's downloading extractor."""
     import tldextract
-    recorded_kwargs = {}
 
-    original_tldextract_cls = tldextract.TLDExtract
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("the downloading extractor is not available")
 
-    def mock_tldextract(*args, **kwargs):
-        recorded_kwargs.update(kwargs)
-        return original_tldextract_cls(*args, **kwargs)
+    monkeypatch.setattr(tldextract, "extract", unavailable)
 
-    monkeypatch.setattr(tldextract, "TLDExtract", mock_tldextract)
+    results = EmailRecognizer(offline=True).analyze(
+        "Contact us at test@presidio.org for details", ["EMAIL_ADDRESS"]
+    )
 
-    rec = EmailRecognizer(offline=True)
-    assert rec.offline is True
-    assert recorded_kwargs.get("suffix_list_urls") == ()
+    assert [(r.start, r.end, r.score) for r in results] == [(14, 31, 1.0)]
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_when_email_recognizer_pickled_then_still_detects(offline):
+    """Recognizers can be pickled, e.g. to send them to worker processes."""
+    restored = pickle.loads(pickle.dumps(EmailRecognizer(offline=offline)))
+
+    results = restored.analyze("Write to test@presidio.org", ["EMAIL_ADDRESS"])
+
+    assert [(r.start, r.end, r.score) for r in results] == [(9, 26, 1.0)]

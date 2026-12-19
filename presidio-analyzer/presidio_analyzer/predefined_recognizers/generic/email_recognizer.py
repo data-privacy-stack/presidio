@@ -4,6 +4,9 @@ import tldextract
 
 from presidio_analyzer import Pattern, PatternRecognizer
 
+# Uses only the Public Suffix List snapshot bundled with tldextract.
+_OFFLINE_EXTRACT = tldextract.TLDExtract(suffix_list_urls=())
+
 
 class EmailRecognizer(PatternRecognizer):
     """
@@ -53,11 +56,7 @@ class EmailRecognizer(PatternRecognizer):
             name=name,
         )
         self.offline = offline
-        if offline:
-            self._extract = tldextract.TLDExtract(suffix_list_urls=())
-        else:
-            self._extract = tldextract.extract
 
     def validate_result(self, pattern_text: str):  # noqa: D102
-        result = self._extract(pattern_text)
-        return result.fqdn != ""
+        extract = _OFFLINE_EXTRACT if self.offline else tldextract.extract
+        return extract(pattern_text).fqdn != ""
