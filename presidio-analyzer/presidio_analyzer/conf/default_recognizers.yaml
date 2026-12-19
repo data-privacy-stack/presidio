@@ -335,6 +335,14 @@ recognizers:
     enabled: false
     country_code: fi
 
+  - name: QaQidRecognizer
+    supported_languages:
+    - ar
+    - en
+    type: predefined
+    enabled: false
+    country_code: qa
+
   - name: KrBrnRecognizer
     supported_languages: 
     - ko
