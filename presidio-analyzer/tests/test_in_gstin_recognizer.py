@@ -18,29 +18,29 @@ def entities():
     "text, expected_len, expected_position, expected_score",
     [
         # Valid GSTINs with high confidence
-        ("27ABCDE1234F1Z5", 1, (0, 15), 1.0),
-        ("07PQRST6789K1Z2", 1, (0, 15), 1.0),
-        ("01ABCDE1234F1Z5", 1, (0, 15), 1.0),
-        ("37ABCDE1234F1Z5", 1, (0, 15), 1.0),
+        ("27ABCDE1234F1Z0", 1, (0, 15), 1.0),
+        ("07PQRST6789K1ZY", 1, (0, 15), 1.0),
+        ("01ABCDE1234F1ZE", 1, (0, 15), 1.0),
+        ("37ABCDE1234F1ZZ", 1, (0, 15), 1.0),
         
         # Valid GSTINs with medium confidence (different PAN format)
-        ("27ABCDE1234F1Z5", 1, (0, 15), 1.0),
-        ("07PQRST6789K1Z2", 1, (0, 15), 1.0),
+        ("27ABCDE1234F1Z0", 1, (0, 15), 1.0),
+        ("07PQRST6789K1ZY", 1, (0, 15), 1.0),
         
         # Valid GSTINs with low confidence (generic pattern)
-        ("27ABCDE1234F1Z5", 1, (0, 15), 1.0),
+        ("27ABCDE1234F1Z0", 1, (0, 15), 1.0),
         
         # GSTIN with context
-        ("My GSTIN number is 27ABCDE1234F1Z5 for business registration", 1, (19, 34), 1.0),
-        ("GST registration: 07PQRST6789K1Z2", 1, (18, 33), 1.0),
-        ("Tax identification GSTIN: 01ABCDE1234F1Z5", 1, (26, 41), 1.0),
+        ("My GSTIN number is 27ABCDE1234F1Z0 for business registration", 1, (19, 34), 1.0),
+        ("GST registration: 07PQRST6789K1ZY", 1, (18, 33), 1.0),
+        ("Tax identification GSTIN: 01ABCDE1234F1ZE", 1, (26, 41), 1.0),
         
         # Multiple GSTINs
-        ("GSTINs: 27ABCDE1234F1Z5 and 07PQRST6789K1Z2", 2, (8, 23), 1.0),
+        ("GSTINs: 27ABCDE1234F1Z0 and 07PQRST6789K1ZY", 2, (8, 23), 1.0),
         
         # Invalid GSTINs (should not be detected)
         ("27ABCDE1234F1Z", 0, (), ()),  # Too short
-        ("27ABCDE1234F1Z55", 0, (), ()),  # Too long
+        ("27ABCDE1234F1Z05", 0, (), ()),  # Too long
         ("00ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
         ("38ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
         ("27ABCDE1234F1Y5", 0, (), ()),  # Missing 'Z' at position 14
@@ -76,12 +76,13 @@ def test_when_gstin_in_text_then_all_gstins_found(
         ("123456789012345", 0),  # All digits
         ("ABCDEFGHIJKLMNO", 0),  # All letters
         ("27ABCDE1234F1Z", 0),   # Too short
-        ("27ABCDE1234F1Z55", 0), # Too long
+        ("27ABCDE1234F1Z05", 0), # Too long
         ("00ABCDE1234F1Z5", 0),  # Invalid state code (00)
         ("38ABCDE1234F1Z5", 0),  # Invalid state code (38)
         ("27ABCDE1234F1Y5", 0),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", 0),   # Missing checksum
-        ("27ABCDE1234F1Z5", 1),  # Valid GSTIN
+        ("27ABCDE1234F1Z0", 1),  # Valid GSTIN
+        ("27ABCDE1234F1Z5", 0),  # Wrong check character
     ],
 )
 def test_gstin_validation(text, expected_len, recognizer, entities):
@@ -94,20 +95,23 @@ def test_gstin_validation(text, expected_len, recognizer, entities):
     "gstin, expected",
     [
         # Valid GSTINs
-        ("27ABCDE1234F1Z5", True),
-        ("07PQRST6789K1Z2", True),
-        ("01ABCDE1234F1Z5", True),
-        ("37ABCDE1234F1Z5", True),
+        ("27ABCDE1234F1Z0", True),
+        ("07PQRST6789K1ZY", True),
+        ("01ABCDE1234F1ZE", True),
+        ("37ABCDE1234F1ZZ", True),
         
         # Invalid GSTINs
         ("27ABCDE1234F1Z", False),   # Too short
-        ("27ABCDE1234F1Z55", False), # Too long
+        ("27ABCDE1234F1Z05", False), # Too long
         ("00ABCDE1234F1Z5", False),  # Invalid state code
         ("38ABCDE1234F1Z5", False),  # Invalid state code
         ("27ABCDE1234F1Y5", False),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", False),   # Missing checksum
-        ("27ABCDE1234F1Z5", True),   # Valid
-        ("27ABCDE1234F1Z5", True),   # Valid with different case
+        ("27ABCDE1234F1Z0", True),   # Valid
+        ("27ABCDE1234F1Z0", True),   # Valid with different case
+        ("27AAPFU0939F1ZV", True),   # Valid, check character V
+        ("27AAPFU0939F1ZA", False),  # Wrong check character
+        ("27ABCDE1234F1Z5", False),  # Wrong check character
     ],
 )
 def test_validate_result(gstin, expected, recognizer):
@@ -141,11 +145,11 @@ def test_validate_pan_format(pan, expected, recognizer):
 @pytest.mark.parametrize(
     "text, expected",
     [
-        ("27ABCDE1234F1Z5", "27ABCDE1234F1Z5"),
-        ("27ABCDE1234F1Z5", "27ABCDE1234F1Z5"),
-        ("27-ABCDE-1234-F1-Z5", "27ABCDE1234F1Z5"),
-        ("27 ABCDE 1234 F1 Z5", "27ABCDE1234F1Z5"),
-        ("The company GSTIN is 27ABCDE1234F1Z5 for tax purposes", "27ABCDE1234F1Z5"),
+        ("27ABCDE1234F1Z0", "27ABCDE1234F1Z0"),
+        ("27ABCDE1234F1Z0", "27ABCDE1234F1Z0"),
+        ("27-ABCDE-1234-F1-Z0", "27ABCDE1234F1Z0"),
+        ("27 ABCDE 1234 F1 Z0", "27ABCDE1234F1Z0"),
+        ("The company GSTIN is 27ABCDE1234F1Z0 for tax purposes", "27ABCDE1234F1Z0"),
     ],
 )
 def test_sanitize_value(text, expected, recognizer):
@@ -188,5 +192,5 @@ def test_gstin_recognizer_replacement_pairs():
     assert recognizer.replacement_pairs == custom_replacement_pairs
     
     # Test sanitization with custom replacement pairs
-    result = recognizer._sanitize_value("27-ABCDE-1234-F1-Z5")
-    assert result == "27ABCDE1234F1Z5"
+    result = recognizer._sanitize_value("27-ABCDE-1234-F1-Z0")
+    assert result == "27ABCDE1234F1Z0"
