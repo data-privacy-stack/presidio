@@ -79,6 +79,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
+|PL_LAND_REGISTER|Polish land and mortgage register number (księga wieczysta)|Pattern match, context and checksum|
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
 
 ### Singapore
