@@ -1,0 +1,153 @@
+import pytest
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
+from presidio_analyzer.predefined_recognizers import PlDateRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+
+from tests import assert_result
+
+SCORE = 0.6
+ROMAN_SCORE = 0.3
+NO_YEAR_SCORE = 0.2
+# Context enhancer default: a context word adds 0.35
+SCORE_WITH_CONTEXT = pytest.approx(0.95)
+NO_YEAR_SCORE_WITH_CONTEXT = pytest.approx(0.55)
+
+
+@pytest.fixture(scope="module")
+def recognizer():
+    return PlDateRecognizer()
+
+
+@pytest.fixture(scope="module")
+def entities():
+    return ["DATE_TIME"]
+
+
+@pytest.mark.parametrize(
+    "text, expected_positions, expected_score",
+    [
+        # fmt: off
+        # Month name, in the genitive or, as a common mistake, the nominative
+        ("12 kwietnia 1985", [(0, 16)], SCORE),
+        ("Kraków, 1 września 2024 r.", [(8, 23)], SCORE),
+        ("03 Maja 1999", [(0, 12)], SCORE),
+        ("12\u00a0kwietnia\u00a01985", [(0, 16)], SCORE),
+        ("12 kwiecień 1985", [(0, 16)], SCORE),
+        ("12-15 października 2024", [(3, 23)], SCORE),
+        ("1 lutego 2024 i 31 grudnia 2024", [(0, 13), (16, 31)], SCORE),
+        # Month in Roman numerals, which are always uppercase
+        ("12 IV 1985", [(0, 10)], ROMAN_SCORE),
+        ("12.XII.1985", [(0, 11)], ROMAN_SCORE),
+        ("strony 3 i 2005", [], None),
+        ("12 XIII 1985", [], None),
+        # No year
+        ("12 kwietnia", [(0, 11)], NO_YEAR_SCORE),
+        ("3 maja 1200 osób", [(0, 6)], NO_YEAR_SCORE),
+        # There is no such day
+        ("32 kwietnia 1985", [], None),
+        ("0 kwietnia 1985", [], None),
+        # Not a month
+        ("12 majaczenia 1985", [], None),
+        ("12 osób 1985", [], None),
+        # Digits only: left to DateRecognizer
+        ("12.04.1985", [], None),
+        ("1985-04-12", [], None),
+        # fmt: on
+    ],
+)
+def test_when_polish_date_in_text_then_all_found(
+    text, expected_positions, expected_score, recognizer, entities
+):
+    results = sorted(recognizer.analyze(text, entities), key=lambda r: r.start)
+
+    assert len(results) == len(expected_positions)
+    for result, (start, end) in zip(results, expected_positions):
+        assert_result(result, entities[0], start, end, expected_score)
+
+
+@pytest.mark.parametrize(
+    "month",
+    [
+        "stycznia",
+        "lutego",
+        "marca",
+        "kwietnia",
+        "maja",
+        "czerwca",
+        "lipca",
+        "sierpnia",
+        "września",
+        "października",
+        "listopada",
+        "grudnia",
+    ],
+)
+def test_when_any_month_then_date_found(month, recognizer, entities):
+    text = f"7 {month} 2024"
+
+    results = recognizer.analyze(text, entities)
+
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 0, len(text), SCORE)
+
+
+@pytest.mark.parametrize(
+    "text, start, end, expected_score",
+    [
+        ("Umowa 12 kwietnia 1985", 6, 22, SCORE),
+        ("Data urodzenia 12 kwietnia 1985", 15, 31, SCORE_WITH_CONTEXT),
+        ("Urodzony 12 kwietnia", 9, 20, NO_YEAR_SCORE_WITH_CONTEXT),
+        # The Polish spaCy model has this lemma for "urodziła"
+        ("Ona urodzić 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
+        ("Wizyta dnia 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
+        # Only the words before the match are context
+        ("12 kwietnia to dzień wizyty", 0, 11, NO_YEAR_SCORE),
+    ],
+)
+def test_when_context_precedes_date_then_score_is_higher(
+    text, start, end, expected_score, spacy_nlp_engine
+):
+    # There is no Polish model in the test environment. The English one finds
+    # dates too, so only the results of the recognizer under test are compared.
+    analyzer = AnalyzerEngine(nlp_engine=spacy_nlp_engine)
+
+    results = analyzer.analyze(
+        text,
+        language="en",
+        entities=["PL_DATE"],
+        ad_hoc_recognizers=[
+            PlDateRecognizer(supported_language="en", supported_entity="PL_DATE")
+        ],
+    )
+
+    assert len(results) == 1
+    assert_result(results[0], "PL_DATE", start, end, expected_score)
+
+
+def test_when_enabled_in_yaml_then_polish_date_detected(tmp_path):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - pl
+recognizers:
+  - name: PlDateRecognizer
+    supported_languages:
+      - pl
+    type: predefined
+    enabled: true
+    country_code: pl
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "pl", "model_name": "no_op"}]),
+        supported_languages=["pl"],
+    )
+
+    results = analyzer.analyze("Umowa 12 kwietnia 1985", language="pl")
+
+    assert len(results) == 1
+    assert_result(results[0], "DATE_TIME", 6, 22, SCORE)
