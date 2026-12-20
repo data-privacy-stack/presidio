@@ -3,7 +3,7 @@ from typing import Dict, List
 import pytest
 import copy
 
-from presidio_anonymizer import AnonymizerEngine
+from presidio_anonymizer import AnonymizerEngine, BatchAnonymizerEngine
 from presidio_anonymizer.entities import (
     InvalidParamError,
     RecognizerResult,
@@ -12,7 +12,7 @@ from presidio_anonymizer.entities import (
     OperatorResult,
     EngineResult,
 )
-from presidio_anonymizer.operators import OperatorType, AHDS_AVAILABLE
+from presidio_anonymizer.operators import AESCipher, OperatorType, AHDS_AVAILABLE
 
 
 def test_given_request_anonymizers_return_list():
@@ -401,3 +401,131 @@ def test_when_merge_spaces_is_true_then_tabs_and_newlines_are_not_merged():
     result = engine.anonymize(text, analyzer_results)
     assert result.text == "<EMAIL_ADDRESS>\t<EMAIL_ADDRESS>\n<EMAIL_ADDRESS>"
     assert len(result.items) == 3
+
+
+# ---------------------------------------------------------------------------
+# Tests for bidi_isolate parameter (issue #2653)
+# ---------------------------------------------------------------------------
+
+_ARABIC_TEXT = "اتصل بالرقم +974 5550 1234 أو اكتب إلى sara.k@example.com اليوم."
+_ARABIC_RESULTS = [
+    RecognizerResult("PHONE_NUMBER", 12, 26, 1.0),
+    RecognizerResult("EMAIL_ADDRESS", 39, 57, 1.0),
+]
+_ARABIC_DEFAULT = (
+    "اتصل بالرقم <PHONE_NUMBER> أو اكتب إلى <EMAIL_ADDRESS> اليوم."
+)
+_ARABIC_ISOLATED = (
+    "اتصل بالرقم \u2068<PHONE_NUMBER>\u2069 أو اكتب إلى "
+    "\u2068<EMAIL_ADDRESS>\u2069 اليوم."
+)
+_FSI = "\u2068"
+_PDI = "\u2069"
+
+
+def test_when_bidi_isolate_is_true_then_arabic_replacements_are_isolated():
+    """Issue #2653: each replacement is wrapped, and the Arabic text is not."""
+    result = AnonymizerEngine().anonymize(
+        _ARABIC_TEXT, _ARABIC_RESULTS, bidi_isolate=True
+    )
+
+    assert result.text == _ARABIC_ISOLATED
+    assert result.text.count(_FSI) == 2
+    assert result.text.count(_PDI) == 2
+
+
+def test_when_bidi_isolate_is_false_then_output_is_unchanged():
+    """Omitting the flag and passing False both match today's output."""
+    engine = AnonymizerEngine()
+
+    omitted = engine.anonymize(_ARABIC_TEXT, _ARABIC_RESULTS)
+    explicit = engine.anonymize(
+        _ARABIC_TEXT, _ARABIC_RESULTS, bidi_isolate=False
+    )
+
+    assert omitted.text == _ARABIC_DEFAULT
+    assert explicit.text == _ARABIC_DEFAULT
+    assert _FSI not in omitted.text
+    assert _PDI not in explicit.text
+
+
+def test_when_bidi_isolate_is_true_then_offsets_include_isolates():
+    """Each span includes the two isolates and still matches item.text."""
+    text = "Call 555-0100 today."
+    analyzer_results = [
+        RecognizerResult("PHONE_NUMBER", 5, 13, 1.0),
+    ]
+    engine = AnonymizerEngine()
+
+    isolated = engine.anonymize(
+        text, analyzer_results, bidi_isolate=True
+    )
+    default = engine.anonymize(text, analyzer_results)
+
+    assert isolated.text == "Call \u2068<PHONE_NUMBER>\u2069 today."
+    assert default.text == "Call <PHONE_NUMBER> today."
+    assert len(isolated.text) == len(default.text) + 2
+    assert len(isolated.items) == 1
+    item = isolated.items[0]
+    assert isolated.text[item.start : item.end] == item.text
+    assert item.text == "\u2068<PHONE_NUMBER>\u2069"
+
+
+def test_when_bidi_isolate_is_true_then_encrypt_wraps_ciphertext():
+    """Isolates sit outside the ciphertext, so stripping them still decrypts."""
+    text = "Name is Chloë."
+    key = "WmZq4t7w!z%C&F)J"
+    analyzer_results = [RecognizerResult("PERSON", 8, 13, 0.8)]
+    operators = {"PERSON": OperatorConfig("encrypt", {"key": key})}
+
+    result = AnonymizerEngine().anonymize(
+        text, analyzer_results, operators, bidi_isolate=True
+    )
+
+    assert len(result.items) == 1
+    item = result.items[0]
+    assert result.text[item.start : item.end] == item.text
+    assert item.text.startswith(_FSI)
+    assert item.text.endswith(_PDI)
+    assert item.text[1:-1] != "Chloë"
+    assert AESCipher.decrypt(key.encode(), item.text[1:-1]) == "Chloë"
+
+
+def test_when_bidi_isolate_is_true_then_keep_is_not_wrapped():
+    """keep returns the original text, so it is not a replacement to isolate."""
+    text = "Jane called 555-0100."
+    analyzer_results = [
+        RecognizerResult("PERSON", 0, 4, 1.0),
+        RecognizerResult("PHONE_NUMBER", 12, 20, 1.0),
+    ]
+    operators = {
+        "PERSON": OperatorConfig("keep"),
+        "PHONE_NUMBER": OperatorConfig("replace"),
+    }
+
+    result = AnonymizerEngine().anonymize(
+        text, analyzer_results, operators, bidi_isolate=True
+    )
+
+    assert result.text == "Jane called \u2068<PHONE_NUMBER>\u2069."
+    kept = next(item for item in result.items if item.entity_type == "PERSON")
+    replaced = next(
+        item for item in result.items if item.entity_type == "PHONE_NUMBER"
+    )
+    assert result.text[kept.start : kept.end] == kept.text == "Jane"
+    assert _FSI not in kept.text
+    assert replaced.text == "\u2068<PHONE_NUMBER>\u2069"
+
+
+def test_when_bidi_isolate_is_true_then_batch_list_passes_the_flag():
+    """BatchAnonymizerEngine forwards bidi_isolate through existing kwargs."""
+    texts = ["Call 555-0100."]
+    recognizer_results = [
+        [RecognizerResult("PHONE_NUMBER", 5, 13, 1.0)],
+    ]
+
+    anonymized = BatchAnonymizerEngine().anonymize_list(
+        texts, recognizer_results, bidi_isolate=True
+    )
+
+    assert anonymized == ["Call \u2068<PHONE_NUMBER>\u2069."]

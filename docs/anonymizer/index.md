@@ -306,6 +306,27 @@ print(result.text)
     - Never include the salt in anonymized output
     - For maximum security without referential integrity needs, omit the salt parameter to use random per-entity salts
 
+## Isolating replacements in right-to-left text
+
+A replacement such as `<PHONE_NUMBER>` is left-to-right text. Inside an Arabic or Hebrew sentence, the Unicode Bidirectional Algorithm can display that token out of place. Pass `bidi_isolate=True` to wrap each replacement in U+2068 (first strong isolate) and U+2069 (pop directional isolate). The default is `False`, and the output does not change.
+
+`keep` is not wrapped, because it returns the original text. Deanonymize does not add or remove isolates. To decrypt text that was anonymized with the flag on, strip U+2068 and U+2069 from each encrypted span first. With the flag on, each result span is two characters longer, and `text[start:end]` still equals `item.text`.
+
+```python
+from presidio_anonymizer import AnonymizerEngine
+from presidio_anonymizer.entities import RecognizerResult
+
+text = "اتصل بالرقم +974 5550 1234 أو اكتب إلى sara.k@example.com اليوم."
+results = [
+    RecognizerResult("PHONE_NUMBER", 12, 26, 1.0),
+    RecognizerResult("EMAIL_ADDRESS", 39, 57, 1.0),
+]
+result = AnonymizerEngine().anonymize(
+    text=text, analyzer_results=results, bidi_isolate=True
+)
+# اتصل بالرقم \u2068<PHONE_NUMBER>\u2069 أو اكتب إلى \u2068<EMAIL_ADDRESS>\u2069 اليوم.
+```
+
 ## Handling overlaps between entities
 
 As the input text could potentially have overlapping PII entities, there are different
