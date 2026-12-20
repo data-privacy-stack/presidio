@@ -76,7 +76,11 @@ class PlPhoneRecognizer(PatternRecognizer):
     )
     _SHORT = r"(?:(?:19|11[68])[ \u00a0]?[0-9]{3}|112|9[0-9]{2})"
     _NOT_AMOUNT = r"(?![.,][0-9]|[ \u00a0]?(?:zł|pln|eur|usd|gr\b|€|\$))"
-    _NOT_YEAR = r"(?!(?:19|20)[0-9]{2}(?![0-9]))"
+    # Not a year or a date such as 12.04.85
+    _NOT_DATE = (
+        r"(?!(?:19|20)[0-9]{2}(?![0-9]))"
+        r"(?!(?:0?[1-9]|[12][0-9]|3[01])\.(?:0?[1-9]|1[0-2])\.[0-9]{2}(?![0-9]))"
+    )
     _NO_MORE_DIGITS = rf"(?!{_SEPARATOR}?[0-9])"
 
     PATTERNS = [
@@ -107,7 +111,7 @@ class PlPhoneRecognizer(PatternRecognizer):
         Pattern(
             "Old Polish phone number, no area code, after a phone word (medium)",
             _PHONE_WORD
-            + _NOT_YEAR
+            + _NOT_DATE
             + rf"[1-9]{_DIGITS}{{3,6}}"
             + _NO_MORE_DIGITS
             + _NOT_AMOUNT

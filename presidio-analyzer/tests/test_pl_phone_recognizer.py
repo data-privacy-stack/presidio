@@ -157,6 +157,8 @@ def test_when_polish_phone_in_text_then_all_found(text, expected, recognizer, en
         ("Telefon 1999 zł", []),
         ("Telefon 12 500 zł", []),
         ("Telefon 1999 r.", []),
+        ("tel. 12.04.85", []),
+        ("Telefon 3 maja 2024 r. nie działał.", []),
         ("Dzieci 0-18 2024 r.", []),
         ("tel. 512 345 67", []),
         # fmt: on
