@@ -298,6 +298,70 @@ def test_given_overlapping_results_then_space_merge_leaves_no_text_in_clear():
     assert anonymizer_result.text == "Visit <DATE_TIME><PHONE_NUMBER><DATE_TIME>."
 
 
+def test_given_run_of_results_separated_by_spaces_then_run_is_merged_into_one():
+    """A run of same-type results is merged, results before the run are kept."""
+    engine = AnonymizerEngine()
+    text = "aa bb, cc dd  ee ff."
+    analyzer_results = [
+        RecognizerResult(start=0, end=2, entity_type="LOCATION", score=0.8),
+        RecognizerResult(start=3, end=5, entity_type="PERSON", score=0.8),
+        RecognizerResult(start=7, end=9, entity_type="PERSON", score=0.8),
+        RecognizerResult(start=10, end=12, entity_type="PERSON", score=0.8),
+        RecognizerResult(start=14, end=16, entity_type="PERSON", score=0.8),
+        RecognizerResult(start=17, end=19, entity_type="PERSON", score=0.8),
+    ]
+
+    anonymizer_result = engine.anonymize(text, analyzer_results)
+
+    assert anonymizer_result.text == "<LOCATION> <PERSON>, <PERSON>."
+    assert sorted(
+        (item.start, item.end, item.entity_type) for item in anonymizer_result.items
+    ) == [(0, 10, "LOCATION"), (11, 19, "PERSON"), (21, 29, "PERSON")]
+
+
+def test_given_merged_results_then_item_has_the_score_of_the_last_result():
+    engine = AnonymizerEngine()
+    text = "Jane Doe is a person"
+    analyzer_results = [
+        RecognizerResult(start=0, end=4, entity_type="PERSON", score=0.9),
+        RecognizerResult(start=5, end=8, entity_type="PERSON", score=0.4),
+    ]
+
+    anonymizer_result = engine.anonymize(text, analyzer_results)
+
+    assert anonymizer_result.text == "<PERSON> is a person"
+    assert [item.score for item in anonymizer_result.items] == [0.4]
+
+
+def test_given_many_results_then_only_the_run_separated_by_spaces_is_merged():
+    count = 20000
+    kept = count // 2
+    text = "a " * count
+    # First half: the type alternates, so nothing is merged. Second half: one
+    # type, one space apart, so every result is merged with the one before it.
+    analyzer_results = [
+        RecognizerResult(
+            start=2 * index,
+            end=2 * index + 1,
+            entity_type="PERSON" if index % 2 == 0 else "LOCATION",
+            score=1.0,
+        )
+        for index in range(kept)
+    ] + [
+        RecognizerResult(
+            start=2 * index, end=2 * index + 1, entity_type="PHONE_NUMBER", score=1.0
+        )
+        for index in range(kept, count)
+    ]
+
+    anonymizer_result = AnonymizerEngine().anonymize(text, analyzer_results)
+
+    assert len(anonymizer_result.items) == kept + 1
+    assert (
+        anonymizer_result.text == "<PERSON> <LOCATION> " * (kept // 2) + "<PHONE_NUMBER> "
+    )
+
+
 def _operate(
     text: str,
     pii_entities: List[PIIEntity],
