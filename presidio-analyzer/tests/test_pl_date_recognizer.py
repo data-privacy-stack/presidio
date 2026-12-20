@@ -81,6 +81,7 @@ def test_when_polish_date_in_text_then_all_found(
             "Urlop trwa od 1 lipca 2024 do 14 lipca 2024.",
             ["1 lipca 2024", "14 lipca 2024"],
         ),
+        ("Telefon 3 maja 2024 r. nie działał.", ["3 maja 2024"]),
         ("Na stronach 3 i 2005 są błędy.", []),
         ("W maju 2024 r. sprzedaliśmy 12 samochodów.", []),
         ("Urząd jest w marcu czynny od 8 do 16.", []),
