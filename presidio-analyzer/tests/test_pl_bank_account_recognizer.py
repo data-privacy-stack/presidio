@@ -79,6 +79,38 @@ def test_when_bank_account_in_text_then_only_valid_ones_found(
         assert_result(result, entities[0], start, end, EntityRecognizer.MAX_SCORE)
 
 
+@pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        (
+            "Proszę o wpłatę 1500 zł na rachunek 61 1090 1014 0000 0712 1981 2874 do 10 maja.",
+            ["61 1090 1014 0000 0712 1981 2874"],
+        ),
+        (
+            "Czynsz przelewam na konto nr 61109010140000071219812874, prowadzone w złotych.",
+            ["61109010140000071219812874"],
+        ),
+        (
+            "Dane do przelewu:\n61 1090 1014 0000 0712 1981 2874\nJan Kowalski",
+            ["61 1090 1014 0000 0712 1981 2874"],
+        ),
+        (
+            "Zamiast na 61 1090 1014 0000 0712 1981 2874 wpłać na 34999999991234567890123456.",
+            ["61 1090 1014 0000 0712 1981 2874", "34999999991234567890123456"],
+        ),
+        ("Przesyłka nr 00359007738913296582 dotrze do 12 kwietnia.", []),
+        ("Podany numer rachunku 62 1090 1014 0000 0712 1981 2874 jest błędny.", []),
+    ],
+)
+def test_when_bank_account_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == EntityRecognizer.MAX_SCORE for r in results)
+
+
 def test_when_enabled_in_yaml_then_bank_account_detected(tmp_path):
     conf = tmp_path / "recognizers.yaml"
     conf.write_text(
