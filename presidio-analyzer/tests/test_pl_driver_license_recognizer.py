@@ -71,6 +71,35 @@ def test_when_driver_license_in_text_then_only_valid_ones_found(
 
 
 @pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        (
+            "Kierowca okazał prawo jazdy nr 00123/15/1465 wydane w Warszawie.",
+            ["00123/15/1465"],
+        ),
+        (
+            "Zgłaszam utratę prawa jazdy o numerze 00123/15/1465011.",
+            ["00123/15/1465011"],
+        ),
+        (
+            "Dokumenty kierowców to 00123/15/1465 i 00456/99/3201.",
+            ["00123/15/1465", "00456/99/3201"],
+        ),
+        ("Faktura nr 00123/12/2024 jest płatna do 10.01.2025.", []),
+        ("Sprawa II K 123/15 została umorzona 12/05/2015.", []),
+        ("Mieszkam przy ulicy Długiej 5/12 w Warszawie.", []),
+    ],
+)
+def test_when_driver_license_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == SCORE for r in results)
+
+
+@pytest.mark.parametrize(
     "text, start, end, expected_score",
     [
         ("Numer 00123/15/1465", 6, 19, SCORE),
