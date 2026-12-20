@@ -79,7 +79,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
-|DATE_TIME|Dates in Polish notation, such as `12 kwietnia 1985` or `12 IV 1985`|Pattern match and context|
+|DATE_TIME|Dates in Polish notation, such as `12 kwietnia 1985`, `12 IV 1985` or `maj 2024`|Pattern match and context|
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
 
 ### Singapore

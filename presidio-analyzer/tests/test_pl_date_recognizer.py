@@ -9,6 +9,7 @@ from tests import assert_result
 SCORE = 0.6
 ROMAN_SCORE = 0.3
 NO_YEAR_SCORE = 0.2
+MONTH_YEAR_SCORE = 0.4
 # Context enhancer default: a context word adds 0.35
 SCORE_WITH_CONTEXT = pytest.approx(0.95)
 NO_YEAR_SCORE_WITH_CONTEXT = pytest.approx(0.55)
@@ -36,6 +37,16 @@ def entities():
         ("12 kwiecień 1985", [(0, 16)], SCORE),
         ("12-15 października 2024", [(3, 23)], SCORE),
         ("1 lutego 2024 i 31 grudnia 2024", [(0, 13), (16, 31)], SCORE),
+        # Without Polish letters
+        ("1 wrzesnia 2024", [(0, 15)], SCORE),
+        ("31 pazdziernika 1999", [(0, 20)], SCORE),
+        ("12 kwiecien 1985", [(0, 16)], SCORE),
+        # Day with the ending of an ordinal number
+        ("12-go maja 2024", [(0, 15)], SCORE),
+        ("1-ego stycznia 2024", [(0, 19)], SCORE),
+        ("dnia 12-tego marca 2024", [(5, 23)], SCORE),
+        ("3-ciego maja 1999", [(0, 17)], SCORE),
+        ("12-go maja", [(0, 10)], NO_YEAR_SCORE),
         # Month in Roman numerals, which are always uppercase
         ("12 IV 1985", [(0, 10)], ROMAN_SCORE),
         ("12.XII.1985", [(0, 11)], ROMAN_SCORE),
@@ -83,7 +94,7 @@ def test_when_polish_date_in_text_then_all_found(
         ),
         ("Telefon 3 maja 2024 r. nie działał.", ["3 maja 2024"]),
         ("Na stronach 3 i 2005 są błędy.", []),
-        ("W maju 2024 r. sprzedaliśmy 12 samochodów.", []),
+        ("W 2024 r. sprzedaliśmy 12 samochodów.", []),
         ("Urząd jest w marcu czynny od 8 do 16.", []),
     ],
 )
@@ -99,6 +110,8 @@ def test_when_polish_date_in_sentence_then_only_it_is_found(
 @pytest.mark.parametrize(
     "month",
     [
+        "wrzesnia",
+        "pazdziernika",
         "stycznia",
         "lutego",
         "marca",
@@ -123,6 +136,58 @@ def test_when_any_month_then_date_found(month, recognizer, entities):
 
 
 @pytest.mark.parametrize(
+    "text, expected",
+    [
+        # fmt: off
+        ("maj 2024", ["maj 2024"]),
+        ("Umowa z kwietnia 2024 r.", ["kwietnia 2024"]),
+        ("Urodził się w maju 1985.", ["maju 1985"]),
+        (
+            "W październiku 2023 i w listopadzie 2023",
+            ["październiku 2023", "listopadzie 2023"],
+        ),
+        ("od stycznia 2020 do lutego 2021", ["stycznia 2020", "lutego 2021"]),
+        ("Grudzień 1999", ["Grudzień 1999"]),
+        # Instrumental, after "przed", "z" or "między"
+        ("przed majem 2024", ["majem 2024"]),
+        ("między styczniem a lutym 2024", ["lutym 2024"]),
+        ("z październikiem 2023", ["październikiem 2023"]),
+        ("za wrzesniem 2023", ["wrzesniem 2023"]),
+        ("W maju 2024 r. sprzedaliśmy 12 samochodów.", ["maju 2024"]),
+        # Without Polish letters
+        ("we wrzesniu 2024", ["wrzesniu 2024"]),
+        ("pazdziernik 2024", ["pazdziernik 2024"]),
+        # Not a month
+        ("Majątek 2024", []),
+        ("w majach 2024", []),
+        ("maj 1200 osób", []),
+        # fmt: on
+    ],
+)
+def test_when_month_and_year_then_found(text, expected, recognizer, entities):
+    results = sorted(recognizer.analyze(text, entities), key=lambda r: r.start)
+
+    assert [text[r.start : r.end] for r in results] == expected
+    assert all(r.score == MONTH_YEAR_SCORE for r in results)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("12 kwietnia 2024", "12 kwietnia 2024"),
+        ("12\u00a0maja 2024", "12\u00a0maja 2024"),
+        ("12.IV.2024", "12.IV.2024"),
+    ],
+)
+def test_when_date_has_a_day_then_only_the_whole_date_found(
+    text, expected, recognizer, entities
+):
+    results = recognizer.analyze(text, entities)
+
+    assert [text[r.start : r.end] for r in results] == [expected]
+
+
+@pytest.mark.parametrize(
     "text, start, end, expected_score",
     [
         ("Umowa 12 kwietnia 1985", 6, 22, SCORE),
@@ -131,6 +196,9 @@ def test_when_any_month_then_date_found(month, recognizer, entities):
         # The Polish spaCy model has this lemma for "urodziła"
         ("Ona urodzić 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
         ("Wizyta dnia 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
+        # Forms of "data" and "dzień" that a lemmatizer would turn into them
+        ("Do daty 12 kwietnia", 8, 19, NO_YEAR_SCORE_WITH_CONTEXT),
+        ("W dniu 12 kwietnia", 7, 18, NO_YEAR_SCORE_WITH_CONTEXT),
         # Only the words before the match are context
         ("12 kwietnia to dzień wizyty", 0, 11, NO_YEAR_SCORE),
     ],
