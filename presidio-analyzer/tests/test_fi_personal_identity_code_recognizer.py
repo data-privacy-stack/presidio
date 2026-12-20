@@ -2,6 +2,7 @@ import pytest
 
 from tests import assert_result
 from presidio_analyzer.predefined_recognizers import FiPersonalIdentityCodeRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -170,6 +171,15 @@ def entities():
         # 1800 is not a leap year, so 29 Feb 1800 is not a real date. (strptime
         # alone reads the year as 2000, which IS a leap year, and accepts it.)
         ("290200+311B", 0, ()),
+        # A code glued to the word before it is still found by the weak pattern.
+        ("hetu131052-308T", 1, ((4, 15),)),
+        # Regression: a valid code inside a longer token is not a code. These
+        # embed 131052-308T or 010516A481A, which pass the checksum alone.
+        ("Viite 4471131052-308T", 0, ()),
+        ("131052-308T5", 0, ()),
+        ("131052-308TX", 0, ()),
+        ("Viite 0101131052-308T99", 0, ()),
+        ("sha256 9f2c010516a481ae04b7a", 0, ()),
     ],
 )
 def test_when_all_finnish_personal_identity_code_then_succeed(
@@ -180,3 +190,37 @@ def test_when_all_finnish_personal_identity_code_then_succeed(
     assert len(results) == expected_len
     for res, (st_pos, fn_pos) in zip(results, expected_positions):
         assert_result(res, entities[0], st_pos, fn_pos, max_score)
+
+
+def test_recognizer_loaded_from_yaml_skips_codes_inside_longer_tokens(
+    tmp_path, max_score
+):
+    """The recognizer users enable in YAML ignores codes inside longer tokens.
+
+    The recognizer supports only ``fi``, so the top-level
+    ``supported_languages`` must include ``fi`` or nothing loads.
+    """
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - fi
+recognizers:
+  - name: FiPersonalIdentityCodeRecognizer
+    supported_languages:
+      - fi
+    type: predefined
+    enabled: true
+    country_code: fi
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    [recognizer] = registry.get_recognizers(language="fi", all_fields=True)
+    entities = ["FI_PERSONAL_IDENTITY_CODE"]
+
+    results = recognizer.analyze("hetu 131052-308T", entities)
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 5, 16, max_score)
+
+    assert recognizer.analyze("Viite 4471131052-308T", entities) == []
