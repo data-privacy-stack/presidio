@@ -1,29 +1,20 @@
 """
 Tests for DeFuehrerscheinRecognizer (Führerscheinnummer).
 
-Post-2013 EU-harmonized format (FeV Anlage 8, EU Directive 2006/126/EC):
-  11 characters: 2 uppercase letters (Behördenkürzel, derived from the
-                  Kfz-Zulassungskürzel of the issuing Kreis/Stadt, e.g. HH for
-                  Hamburg, MU for Mühldorf/München, BO for Bochum, KO for Koblenz)
-                + 8 digits (3-digit authority number + 5-digit sequential number)
-                + 1 check character (uppercase letter or digit; algorithm not published)
+Card-format licence numbers have 11 characters: a 4-character authority key
+(state letter, two digits, office character), a 5-character serial number, a
+check digit (0-9 or X, modulo 11 with weights 9..1) and an issue number.
 
-Note: single-letter Kfz abbreviations (B Berlin, K Köln, M München as single chars)
-are always used in combination as 2-char authority codes in the Führerschein system
-(e.g. "BO", "MU", "KN").  Pure single-letter + digit combos like "B0" are NOT part
-of the 2-letter authority code and are out of scope for this strict pattern.
-
-Pre-2013 formats (locally defined, non-standardized) are out of scope.
-
-Fictitious examples following the 11-character structure:
-  BO12345678A  – issuing authority "BO" (Bochum), authority-nr 123, sequential 45678
-  MU12345678B  – issuing authority "MU" (Mühldorf), authority-nr 123, sequential 45678
-  HH98765432C  – issuing authority "HH" (Hamburg)
-  KO12345678X  – issuing authority "KO" (Koblenz)
+B072RRE2I55 is the specimen number printed by the Bundesdruckerei. The other
+valid numbers use real authority keys from the KBA list (A130 Ostalbkreis,
+M071 Vogtlandkreis Auerbach, P220 Altenburger Land, K270 Alzey-Worms,
+X020 Bundespolizei) with made-up serial numbers and a correct check digit.
 """
 import pytest
 
 from presidio_analyzer.predefined_recognizers import DeFuehrerscheinRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+from tests import assert_result
 
 
 @pytest.fixture(scope="module")
@@ -37,37 +28,77 @@ def entities():
 
 
 @pytest.mark.parametrize(
-    "text, expected_len",
+    "text, expected_len, expected_positions",
     [
         # fmt: off
-        # Valid post-2013 format: 2 letters + 8 digits + 1 alphanumeric
-        ("BO12345678A", 1),
-        ("MU12345678B", 1),
-        ("HH98765432C", 1),
-        ("KO12345678X", 1),
-        ("DO98765432Z", 1),
-        # Check character can be a digit too
-        ("GE123456780", 1),
-        ("MU123456785", 1),
-        # In running text
-        ("Führerscheinnummer: BO12345678A", 1),
-        ("Fahrerlaubnis MU12345678B wurde ausgestellt.", 1),
-        # Lowercase: Presidio uses global IGNORECASE → also matches
-        ("mu12345678b", 1),
-        # --- Should NOT match ---
-        # Too short: 10 chars (missing check character)
-        ("BO12345678",  0),
-        # Too long: 12 chars
-        ("BO12345678AB", 0),
-        # Starts with digit instead of two letters
-        ("12345678901", 0),
-        # Only one leading letter (3-letter forms are not part of strict pattern)
-        ("B12345678A",  0),
+        # Valid numbers
+        ("B072RRE2I55", 1, ((0, 11),)),
+        ("M07100042X1", 1, ((0, 11),)),  # check digit X (remainder 10)
+        ("P220ZZ03041", 1, ((0, 11),)),
+        ("K2700000A23", 1, ((0, 11),)),  # letter in the serial number
+        ("X0201234Z2A", 1, ((0, 11),)),  # federal authority, issue number A
+        # In running text, lowercase (Presidio matches case-insensitively)
+        ("Führerscheinnummer: B072RRE2I55", 1, ((20, 31),)),
+        ("Fahrerlaubnis m07100042x1 wurde ausgestellt.", 1, ((14, 25),)),
+        # Wrong check digit
+        ("B072RRE2I45", 0, ()),
+        ("P220ZZ03051", 0, ()),
+        # Layout of the previous pattern (2 letters + 8 digits + 1 character)
+        ("BO12345678A", 0, ()),
+        # Too short / too long
+        ("B072RRE2I5", 0, ()),
+        ("B072RRE2I551", 0, ()),
+        # Issue number 0 does not exist
+        ("A1300A1B2X0", 0, ()),
         # fmt: on
     ],
 )
 def test_when_all_de_fuehrerschein_numbers_then_succeed(
-    text, expected_len, recognizer, entities
+    text, expected_len, expected_positions, recognizer, entities, max_score
 ):
     results = recognizer.analyze(text, entities)
     assert len(results) == expected_len
+    for result, (start, end) in zip(results, expected_positions):
+        assert_result(result, entities[0], start, end, max_score)
+
+
+@pytest.mark.parametrize(
+    "number, expected",
+    [
+        ("B072RRE2I55", True),
+        ("b072rre2i55", True),
+        ("M07100042X1", True),
+        ("B072RRE2I45", False),
+        ("M0710004201", False),
+    ],
+)
+def test_validate_result(number, expected, recognizer):
+    assert recognizer.validate_result(number) is expected
+
+
+def test_recognizer_loaded_from_yaml_checks_the_check_digit(tmp_path, max_score):
+    """The recognizer users enable in YAML finds a valid licence number."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - de
+recognizers:
+  - name: DeFuehrerscheinRecognizer
+    supported_languages:
+      - de
+    type: predefined
+    enabled: true
+    country_code: de
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    [recognizer] = registry.get_recognizers(language="de", all_fields=True)
+    entities = ["DE_FUEHRERSCHEIN"]
+
+    results = recognizer.analyze("Führerschein B072RRE2I55", entities)
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 13, 24, max_score)
+
+    assert recognizer.analyze("Führerschein B072RRE2I45", entities) == []
