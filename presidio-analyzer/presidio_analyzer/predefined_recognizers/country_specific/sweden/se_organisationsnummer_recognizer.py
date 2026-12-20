@@ -25,9 +25,11 @@ class SeOrganisationsnummerRecognizer(PatternRecognizer):
             r"\b\d{6}[-]?\d{4}\b",
             0.6,
         ),
+        # The lookarounds reject 10 digits that are part of a longer number,
+        # while still matching a number glued to a letter ("orgnr5567037485").
         Pattern(
             "Swedish Organisationsnummer (Weak)",
-            r"\d{6}[-]?\d{4}",
+            r"(?<!\d)\d{6}[-]?\d{4}(?!\d)",
             0.2,
         ),
     ]
