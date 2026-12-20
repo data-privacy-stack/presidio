@@ -61,6 +61,29 @@ def test_when_postcode_in_text_then_all_found(
 
 
 @pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        ("Paczkę proszę wysłać na adres: ul. Krótka 7/2, 31-147 Kraków.", ["31-147"]),
+        (
+            "Mieszkam w Warszawie, kod 00-950, a pracuję w Gdańsku, kod 80-831.",
+            ["00-950", "80-831"],
+        ),
+        ("Jan Kowalski\nul. Długa 5\n00-950 Warszawa", ["00-950"]),
+        ("Proszę dzwonić pod numer 22-123-45-67 w godzinach 8-16.", []),
+        ("W latach 2020-2024 sprzedaliśmy 10 000 sztuk.", []),
+        ("Umowę z 2024-12-31 podpisano w dwóch egzemplarzach.", []),
+    ],
+)
+def test_when_postcode_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == SCORE for r in results)
+
+
+@pytest.mark.parametrize(
     "text, start, expected_score",
     [
         ("Numer 00-950", 6, SCORE),
