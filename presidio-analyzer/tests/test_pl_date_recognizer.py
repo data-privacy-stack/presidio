@@ -13,6 +13,7 @@ MONTH_YEAR_SCORE = 0.4
 # Context enhancer default: a context word adds 0.35
 SCORE_WITH_CONTEXT = pytest.approx(0.95)
 NO_YEAR_SCORE_WITH_CONTEXT = pytest.approx(0.55)
+MONTH_YEAR_SCORE_WITH_CONTEXT = pytest.approx(0.75)
 
 
 @pytest.fixture(scope="module")
@@ -45,6 +46,8 @@ def entities():
         ("dnia 12 kwietnia 1985r.", [(5, 21)], SCORE),
         ("12 kwietnia 2024roku", [(0, 16)], SCORE),
         ("12 kwietnia 2024r", [(0, 16)], SCORE),
+        ("12 kwietnia 2024 r", [(0, 16)], SCORE),
+        ("12 kwietnia 2024r, a potem", [(0, 16)], SCORE),
         # Not a year: only the day and the month are a date
         ("12 kwietnia 2024rabat", [(0, 11)], NO_YEAR_SCORE),
         ("12 kwietnia 20245", [(0, 11)], NO_YEAR_SCORE),
@@ -59,6 +62,7 @@ def entities():
         ("12.XII.1985", [(0, 11)], ROMAN_SCORE),
         ("z dnia 12.IV.1985r.", [(7, 17)], ROMAN_SCORE),
         ("12 IV 1985r.", [(0, 10)], ROMAN_SCORE),
+        ("12 IV 1985r", [(0, 10)], ROMAN_SCORE),
         ("strony 3 i 2005", [], None),
         ("12 XIII 1985", [], None),
         # No year
@@ -164,6 +168,8 @@ def test_when_any_month_then_date_found(month, recognizer, entities):
         ("za wrzesniem 2023", ["wrzesniem 2023"]),
         ("W maju 2024 r. sprzedaliśmy 12 samochodów.", ["maju 2024"]),
         ("w maju 2024r.", ["maju 2024"]),
+        ("w maju 2024r", ["maju 2024"]),
+        ("w maju 2024 r", ["maju 2024"]),
         # Without Polish letters
         ("we wrzesniu 2024", ["wrzesniu 2024"]),
         ("pazdziernik 2024", ["pazdziernik 2024"]),
@@ -206,6 +212,14 @@ def test_when_date_has_a_day_then_only_the_whole_date_found(
         # The Polish spaCy model has this lemma for "urodziła"
         ("Ona urodzić 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
         ("Wizyta dnia 12 kwietnia", 12, 23, NO_YEAR_SCORE_WITH_CONTEXT),
+        # "dn." and "dn" are short for "dnia"
+        ("z dn. 12 kwietnia", 6, 17, NO_YEAR_SCORE_WITH_CONTEXT),
+        ("z dn 12 kwietnia", 5, 16, NO_YEAR_SCORE_WITH_CONTEXT),
+        # "mies." and "mies" are short for "miesiąc" (month)
+        ("za mies. maj 2024", 9, 17, MONTH_YEAR_SCORE_WITH_CONTEXT),
+        ("za mies maj 2024", 8, 16, MONTH_YEAR_SCORE_WITH_CONTEXT),
+        ("Za miesiąc kwiecień 2024", 11, 24, MONTH_YEAR_SCORE_WITH_CONTEXT),
+        ("w miesiącu maju 2024", 11, 20, MONTH_YEAR_SCORE_WITH_CONTEXT),
         # Forms of "data" and "dzień" that a lemmatizer would turn into them
         ("Do daty 12 kwietnia", 8, 19, NO_YEAR_SCORE_WITH_CONTEXT),
         ("W dniu 12 kwietnia", 7, 18, NO_YEAR_SCORE_WITH_CONTEXT),

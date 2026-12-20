@@ -81,9 +81,22 @@ class PlDateRecognizer(PatternRecognizer):
     ]
 
     # By default context words match as substrings: "urodz" covers "urodzony",
-    # "urodzenia" and other forms of "born" and "birth". The forms of "data" and
-    # "dzień" are listed for an NLP engine without a Polish lemmatizer.
-    CONTEXT = ["data", "daty", "datą", "dacie", "dnia", "dniu", "dzień", "urodz"]
+    # "urodzenia" and other forms of "born" and "birth", "dn" covers "dnia", "dniu"
+    # and the abbreviation "dn.", and "mies" covers the forms of "miesiąc" (month)
+    # and the abbreviation "mies.". The forms of "data" and "dzień" are listed for
+    # an NLP engine without a Polish lemmatizer.
+    CONTEXT = [
+        "data",
+        "daty",
+        "datą",
+        "dacie",
+        "dn",
+        "dnia",
+        "dniu",
+        "dzień",
+        "mies",
+        "urodz",
+    ]
 
     def __init__(
         self,
