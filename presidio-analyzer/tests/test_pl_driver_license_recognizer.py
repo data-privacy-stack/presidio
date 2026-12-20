@@ -103,10 +103,14 @@ def test_when_driver_license_in_sentence_then_only_it_is_found(
     "text, start, end, expected_score",
     [
         ("Numer 00123/15/1465", 6, 19, SCORE),
-        ("Prawo jazdy 00123/15/1465", 12, 25, SCORE_WITH_CONTEXT),
-        ("Prawo jazdy 00123/15/14", 12, 23, SHORT_SCORE_WITH_CONTEXT),
+        # The Polish spaCy model has the lemma "jazda" for "jazdy"
+        ("Prawo jazda 00123/15/1465", 12, 25, SCORE_WITH_CONTEXT),
+        ("Prawo jazda 00123/15/14", 12, 23, SHORT_SCORE_WITH_CONTEXT),
+        # Words that are also found next to other numbers
+        ("Pojazdy 00123/12/24", 8, 19, SHORT_SCORE),
+        ("Kierowca, zlecenie 00123/12/24", 19, 30, SHORT_SCORE),
         # Only the words before the match are context
-        ("00123/15/1465 to prawo jazdy", 0, 13, SCORE),
+        ("00123/15/1465 to prawo jazda", 0, 13, SCORE),
     ],
 )
 def test_when_context_precedes_driver_license_then_score_is_higher(
@@ -124,6 +128,27 @@ def test_when_context_precedes_driver_license_then_score_is_higher(
 
     assert len(results) == 1
     assert_result(results[0], entities[0], start, end, expected_score)
+
+
+@pytest.mark.parametrize(
+    "context, expected_score",
+    [("prawo jazdy", SHORT_SCORE_WITH_CONTEXT), ("pojazdy", SHORT_SCORE)],
+)
+def test_when_caller_passes_context_then_only_driver_license_raises_score(
+    context, expected_score, spacy_nlp_engine, entities
+):
+    analyzer = AnalyzerEngine(nlp_engine=spacy_nlp_engine)
+
+    results = analyzer.analyze(
+        "Numer 00123/12/24",
+        language="en",
+        entities=entities,
+        context=[context],
+        ad_hoc_recognizers=[PlDriverLicenseRecognizer(supported_language="en")],
+    )
+
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 6, 17, expected_score)
 
 
 def test_when_enabled_in_yaml_then_driver_license_detected(tmp_path):

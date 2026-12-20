@@ -54,13 +54,10 @@ class PlDriverLicenseRecognizer(PatternRecognizer):
         ),
     ]
 
-    # "prawo" is left out: on its own it means "law" or "right"
-    CONTEXT = [
-        "jazda",
-        "jazdy",
-        "kierowca",
-        "kierowcy",
-    ]
+    # "jazda" is the lemma of "jazdy" in "prawo jazdy". By default context words
+    # match as substrings, and "jazdy" is in "pojazdy" (vehicles). "kierowca"
+    # (driver) is left out, as it is also found next to invoices and orders.
+    CONTEXT = ["jazda", "prawo jazdy"]
 
     def __init__(
         self,
