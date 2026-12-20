@@ -23,8 +23,10 @@ def entities():
         ("2123 45670 1", 1, ((0, 12),), ((1.0, 1.0),), ),
         ("2123456701", 1, ((0, 10),), ((1.0, 1.0),), ),
         # With the individual reference number (1-9) as the 11th digit.
-        ("32788511952", 1, ((0, 11),), ((1.0, 1.0),), ),
-        ("Card 3278 85119 52 on file", 1, ((5, 18),), ((1.0, 1.0),), ),
+        ("32788511952", 1, ((0, 11),), ((0.01, 0.01),), ),
+        ("Card 3278 85119 52 on file", 1, ((5, 18),), ((0.1, 0.1),), ),
+        # Valid ABN that also passes the Medicare checksum.
+        ("41011772522", 1, ((0, 11),), ((0.01, 0.01),), ),
         ("32788511950", 0, (), (),),
         # Australian mobile number in international format.
         ("61412345678", 0, (), (),),
@@ -82,8 +84,8 @@ recognizers:
         registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
     )
 
-    results = analyzer.analyze("Patient card 32788511952", language="en")
+    results = analyzer.analyze("Medicare card 32788511952", language="en")
 
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
-        ("AU_MEDICARE", 13, 24, 1.0)
+        ("AU_MEDICARE", 14, 25, 0.4)
     ]
