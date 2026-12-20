@@ -67,6 +67,35 @@ def test_when_polish_date_in_text_then_all_found(
 
 
 @pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        (
+            "Umowę podpisano w Krakowie dnia 12 kwietnia 2024 r. w dwóch egzemplarzach.",
+            ["12 kwietnia 2024"],
+        ),
+        (
+            "Pacjentka urodziła się 7 października 1990 roku w Gdańsku.",
+            ["7 października 1990"],
+        ),
+        (
+            "Urlop trwa od 1 lipca 2024 do 14 lipca 2024.",
+            ["1 lipca 2024", "14 lipca 2024"],
+        ),
+        ("Na stronach 3 i 2005 są błędy.", []),
+        ("W maju 2024 r. sprzedaliśmy 12 samochodów.", []),
+        ("Urząd jest w marcu czynny od 8 do 16.", []),
+    ],
+)
+def test_when_polish_date_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == SCORE for r in results)
+
+
+@pytest.mark.parametrize(
     "month",
     [
         "stycznia",
