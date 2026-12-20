@@ -458,7 +458,8 @@ def test_when_bidi_isolate_is_true_then_offsets_include_isolates():
 
     assert len(isolated.text) == len(default.text) + 4
     assert len(isolated.items) == 2
-    for item, entity_type in zip(isolated.items, ["PHONE_NUMBER", "EMAIL_ADDRESS"]):
+    items = sorted(isolated.items, key=lambda item: item.start)
+    for item, entity_type in zip(items, ["PHONE_NUMBER", "EMAIL_ADDRESS"]):
         assert item.text == f"{_FSI}<{entity_type}>{_PDI}"
         assert isolated.text[item.start : item.end] == item.text
 
