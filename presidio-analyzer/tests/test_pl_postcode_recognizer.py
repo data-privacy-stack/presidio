@@ -66,6 +66,9 @@ def test_when_postcode_in_text_then_all_found(
         ("Numer 00-950", 6, SCORE),
         ("Kod pocztowy 00-950", 13, SCORE_WITH_CONTEXT),
         ("Ulica Długa 5, 00-950 Warszawa", 15, SCORE_WITH_CONTEXT),
+        # The Polish spaCy model has these lemmas for "zamieszkania" and "zamieszkały"
+        ("Miejsce zamieszkanie 00-950", 21, SCORE_WITH_CONTEXT),
+        ("Jan zamieszkać 00-950", 15, SCORE_WITH_CONTEXT),
         # Only the words before the match are context
         ("00-950 to kod pocztowy", 0, SCORE),
     ],

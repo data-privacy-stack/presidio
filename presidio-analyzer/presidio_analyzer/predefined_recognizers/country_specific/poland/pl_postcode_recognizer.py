@@ -44,6 +44,8 @@ class PlPostcodeRecognizer(PatternRecognizer):
         "zamieszkały",
         "zamieszkała",
         "zamieszkania",
+        "zamieszkanie",
+        "zamieszkać",
         "siedziba",
         "siedzibą",
         "ulica",
