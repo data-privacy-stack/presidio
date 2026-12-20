@@ -79,6 +79,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
+|PL_DRIVER_LICENSE|Polish driver license number|Pattern match and context|
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
 
 ### Singapore
