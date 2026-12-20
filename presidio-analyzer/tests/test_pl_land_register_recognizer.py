@@ -59,6 +59,35 @@ def test_when_land_register_in_text_then_only_valid_ones_found(
 
 
 @pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        (
+            "Sąd prowadzi księgę wieczystą nr WA1M/99999999/2 dla lokalu przy ulicy Długiej.",
+            ["WA1M/99999999/2"],
+        ),
+        (
+            "Lokal ma księgę WA1M/99999999/2, a działka, na której stoi, KR1P/99999998/6.",
+            ["WA1M/99999999/2", "KR1P/99999998/6"],
+        ),
+        (
+            "Proszę o odpis księgi:\nWA1M/99999999/2\nZ poważaniem, Jan Kowalski",
+            ["WA1M/99999999/2"],
+        ),
+        ("Wyrok z 3 maja 2024 r. zapadł w sprawie II C 1234/23.", []),
+        ("Faktura FV1A/00012345/2024 została opłacona w terminie.", []),
+        ("Numer księgi WA1M/99999999/3 jest błędny.", []),
+    ],
+)
+def test_when_land_register_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == SCORE for r in results)
+
+
+@pytest.mark.parametrize(
     "text, start, expected_score",
     [
         ("Numer WA1M/99999999/2", 6, SCORE),
