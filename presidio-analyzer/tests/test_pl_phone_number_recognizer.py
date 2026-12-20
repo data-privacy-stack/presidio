@@ -74,6 +74,29 @@ def test_when_polish_phone_in_text_then_all_found(
         assert_result(result, entities[0], start, end, SCORE)
 
 
+@pytest.mark.parametrize(
+    "sentence, expected",
+    [
+        ("Zadzwoń do mnie po 18, mój numer to 512 345 678.", ["512 345 678"]),
+        (
+            "W razie pytań proszę o kontakt: tel. 22 123 45 67 lub +48 512 345 678.",
+            ["22 123 45 67", "+48 512 345 678"],
+        ),
+        ("Jan Kowalski\ntel. 512-345-678\nWarszawa", ["512-345-678"]),
+        ("Wartość umowy to 512 345,67 zł.", []),
+        ("Paczka o numerze 00359007738913296582 czeka w punkcie.", []),
+        ("Sprawa II K 123/24 dotyczy zdarzenia z 12.04.2024.", []),
+    ],
+)
+def test_when_polish_phone_in_sentence_then_only_it_is_found(
+    sentence, expected, recognizer, entities
+):
+    results = sorted(recognizer.analyze(sentence, entities), key=lambda r: r.start)
+
+    assert [sentence[r.start : r.end] for r in results] == expected
+    assert all(r.score == SCORE for r in results)
+
+
 def test_when_default_regions_then_national_format_is_not_found():
     recognizer = PhoneRecognizer()
 
