@@ -10,8 +10,10 @@ class PlBankAccountRecognizer(PatternRecognizer):
     The NRB (Numer Rachunku Bankowego) is the Polish IBAN without the leading
     "PL", the usual way to write an account number in Poland. Its 26 digits are
     2 check digits, the 8-digit sorting code of the bank and a 16-digit account
-    number, written together or as 61 1090 1014 0000 0712 1981 2874. A number
-    with "PL" attached is an IBAN and is left to IbanRecognizer.
+    number, written together or as 61 1090 1014 0000 0712 1981 2874.
+
+    A number with "PL" attached is an IBAN and is left to IbanRecognizer, except
+    in the forms it can miss: with no-break spaces or with lowercase letters.
 
     Two checks must pass:
 
@@ -40,8 +42,9 @@ class PlBankAccountRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Polish bank account (weak)",
-            # The groups are joined by the same separator, if any
-            r"(?<![A-Z0-9])[0-9]{2}([ \u00a0-]?)[0-9]{4}(?:\1[0-9]{4}){5}(?![A-Z0-9])",
+            # The lookahead skips the IBANs that IbanRecognizer matches
+            r"(?<![A-Z0-9])(?!(?-i:PL)[0-9]{2}(?:[ -]?[0-9]{4}){6})"
+            r"(?:PL)?[0-9]{2}(?:[ \u00a0-]?[0-9]{4}){6}(?![A-Z0-9])",
             0.1,
         ),
     ]

@@ -29,6 +29,10 @@ def entities():
         ("61 1090 1014 0000 0712 1981 2874", [(0, 32)]),
         ("61\u00a01090\u00a01014\u00a00000\u00a00712\u00a01981\u00a02874", [(0, 32)]),
         ("61-1090-1014-0000-0712-1981-2874", [(0, 32)]),
+        # Other groups: one no-break space, mixed separators, parts of the number
+        ("61 1090 1014 0000\u00a00712 1981 2874", [(0, 32)]),
+        ("61 1090-1014 0000-0712 1981-2874", [(0, 32)]),
+        ("61 10901014 0000071219812874", [(0, 28)]),
         # In text
         ("Nr rachunku:34999999991234567890123456.", [(12, 38)]),
         ("Wpłata na konto 20 9999 0000 0000 0000 0000 0001, tytuł: czynsz", [(16, 48)]),
@@ -38,6 +42,16 @@ def entities():
         # An IBAN is left to IbanRecognizer
         ("PL61109010140000071219812874", []),
         ("PL61 1090 1014 0000 0712 1981 2874", []),
+        ("PL61-1090-1014-0000-0712-1981-2874", []),
+        # IbanRecognizer misses no-break spaces and, by default, lowercase letters
+        ("PL61\u00a01090\u00a01014\u00a00000\u00a00712\u00a01981\u00a02874", [(0, 34)]),
+        ("PL61 1090 1014 0000\u00a00712 1981 2874", [(0, 34)]),
+        ("pl61109010140000071219812874", [(0, 28)]),
+        ("Pl61 1090 1014 0000 0712 1981 2874", [(0, 34)]),
+        ("pl62109010140000071219812874", []),
+        # Other letters attached
+        ("DE61109010140000071219812874", []),
+        ("XPL61109010140000071219812874", []),
         # Same shape, wrong account check digits
         ("62109010140000071219812874", []),
         # 99 leaves the same remainder as 02, but check digits end at 98
@@ -50,8 +64,7 @@ def entities():
         # Wrong length
         ("6110901014000007121981287", []),
         ("611090101400000712198128740", []),
-        # Mixed or irregular grouping
-        ("61 1090-1014 0000-0712 1981-2874", []),
+        # Digits that are not in groups of four after the check digits
         ("611 0901 0140 0000 7121 9812 874", []),
         # fmt: on
     ],
