@@ -41,6 +41,13 @@ def entities():
         ("1 wrzesnia 2024", [(0, 15)], SCORE),
         ("31 pazdziernika 1999", [(0, 20)], SCORE),
         ("12 kwiecien 1985", [(0, 16)], SCORE),
+        # "r." or "roku" (year) attached to the year
+        ("dnia 12 kwietnia 1985r.", [(5, 21)], SCORE),
+        ("12 kwietnia 2024roku", [(0, 16)], SCORE),
+        ("12 kwietnia 2024r", [(0, 16)], SCORE),
+        # Not a year: only the day and the month are a date
+        ("12 kwietnia 2024rabat", [(0, 11)], NO_YEAR_SCORE),
+        ("12 kwietnia 20245", [(0, 11)], NO_YEAR_SCORE),
         # Day with the ending of an ordinal number
         ("12-go maja 2024", [(0, 15)], SCORE),
         ("1-ego stycznia 2024", [(0, 19)], SCORE),
@@ -50,6 +57,8 @@ def entities():
         # Month in Roman numerals, which are always uppercase
         ("12 IV 1985", [(0, 10)], ROMAN_SCORE),
         ("12.XII.1985", [(0, 11)], ROMAN_SCORE),
+        ("z dnia 12.IV.1985r.", [(7, 17)], ROMAN_SCORE),
+        ("12 IV 1985r.", [(0, 10)], ROMAN_SCORE),
         ("strony 3 i 2005", [], None),
         ("12 XIII 1985", [], None),
         # No year
@@ -154,6 +163,7 @@ def test_when_any_month_then_date_found(month, recognizer, entities):
         ("z październikiem 2023", ["październikiem 2023"]),
         ("za wrzesniem 2023", ["wrzesniem 2023"]),
         ("W maju 2024 r. sprzedaliśmy 12 samochodów.", ["maju 2024"]),
+        ("w maju 2024r.", ["maju 2024"]),
         # Without Polish letters
         ("we wrzesniu 2024", ["wrzesniu 2024"]),
         ("pazdziernik 2024", ["pazdziernik 2024"]),

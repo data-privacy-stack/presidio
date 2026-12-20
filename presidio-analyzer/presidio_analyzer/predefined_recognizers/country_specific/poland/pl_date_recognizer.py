@@ -33,7 +33,8 @@ class PlDateRecognizer(PatternRecognizer):
 
     # The day may have the ending of an ordinal number, as in 12-go or 3-ciego
     _DAY = r"\b(?:0?[1-9]|[12][0-9]|3[01])(?:-(?:go|ego|tego|ciego))?"
-    _YEAR = r"(?:1[89]|20)[0-9]{2}\b"
+    # "r." or "roku" (year) may be attached, as in 1985r.
+    _YEAR = r"(?:1[89]|20)[0-9]{2}(?![0-9])(?=r(?:\.|ok|\b)|\W|\Z)"
     # Dates use the genitive, but the nominative is a common mistake. Letters such
     # as "ś" are often typed as "s".
     _MONTH = (
