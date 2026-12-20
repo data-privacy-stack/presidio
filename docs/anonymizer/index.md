@@ -310,7 +310,7 @@ print(result.text)
 
 A replacement such as `<PHONE_NUMBER>` is left-to-right text. Inside an Arabic or Hebrew sentence, the Unicode Bidirectional Algorithm can display that token out of place. Pass `bidi_isolate=True` to wrap each replacement in U+2068 (first strong isolate) and U+2069 (pop directional isolate). The default is `False`, and the output does not change.
 
-`keep` is not wrapped, because it returns the original text. Deanonymize does not add or remove isolates. To decrypt text that was anonymized with the flag on, strip U+2068 and U+2069 from each encrypted span first. With the flag on, each result span is two characters longer, and `text[start:end]` still equals `item.text`.
+`keep` is not wrapped, because it returns the original text. Deanonymize does not add or remove isolates. With the flag on, each replaced span is two characters longer, and `text[start:end]` still equals `item.text`. To decrypt such a result, pass each encrypted item to the deanonymizer with `start + 1` and `end - 1`, so the isolates are left out.
 
 ```python
 from presidio_anonymizer import AnonymizerEngine

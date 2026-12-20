@@ -450,25 +450,17 @@ def test_when_bidi_isolate_is_false_then_output_is_unchanged():
 
 
 def test_when_bidi_isolate_is_true_then_offsets_include_isolates():
-    """Each span includes the two isolates and still matches item.text."""
-    text = "Call 555-0100 today."
-    analyzer_results = [
-        RecognizerResult("PHONE_NUMBER", 5, 13, 1.0),
-    ]
+    """Each span includes the two isolates, also after an earlier wrapped item."""
     engine = AnonymizerEngine()
 
-    isolated = engine.anonymize(
-        text, analyzer_results, bidi_isolate=True
-    )
-    default = engine.anonymize(text, analyzer_results)
+    isolated = engine.anonymize(_ARABIC_TEXT, _ARABIC_RESULTS, bidi_isolate=True)
+    default = engine.anonymize(_ARABIC_TEXT, _ARABIC_RESULTS)
 
-    assert isolated.text == "Call \u2068<PHONE_NUMBER>\u2069 today."
-    assert default.text == "Call <PHONE_NUMBER> today."
-    assert len(isolated.text) == len(default.text) + 2
-    assert len(isolated.items) == 1
-    item = isolated.items[0]
-    assert isolated.text[item.start : item.end] == item.text
-    assert item.text == "\u2068<PHONE_NUMBER>\u2069"
+    assert len(isolated.text) == len(default.text) + 4
+    assert len(isolated.items) == 2
+    for item, entity_type in zip(isolated.items, ["PHONE_NUMBER", "EMAIL_ADDRESS"]):
+        assert item.text == f"{_FSI}<{entity_type}>{_PDI}"
+        assert isolated.text[item.start : item.end] == item.text
 
 
 def test_when_bidi_isolate_is_true_then_encrypt_wraps_ciphertext():
