@@ -38,8 +38,33 @@ def entities():
         ("my domains: microsoft.com google.co.il", 2, ((12, 25), (26, 38),), 0.5),
         ('"https://presidio.dataprivacystack.org/"', 1, ((0, 40),), 0.6),
         ("'https://presidio.dataprivacystack.org/'", 1, ((0, 40),), 0.6),
-        # URLs with credentials: the user and password are part of the URL
+        # Email domains are not URLs
+        ("user@example.com", 0, (), 0),
+        ("mailto:user@example.com", 0, (), 0),
+        ("osam.life@outlook.com", 0, (), 0),
+        ('"user@example.com"', 0, (), 0),
+        ("user@example.com and example.com", 1, ((21, 32),), 0.5),
+        ("请联系user@example.com", 0, (), 0),
+        # Domains touching non-ASCII letters still match: scripts
+        # written without spaces, and partial matches in IDN-like hosts
+        ("请访问www.example.com", 1, ((3, 18),), 0.5),
+        ("example.com的网站", 1, ((0, 11),), 0.5),
+        ("Besuchen Sie münchen-info.de", 1, ((15, 28),), 0.5),
+        ("http://exämple.com", 1, ((10, 18),), 0.5),
+        ("a_b.example.com", 1, ((2, 15),), 0.5),
+        # Scheme userinfo is part of the URL, credentials included
         ("https://user:pass@example.com/path", 1, ((0, 34),), 0.6),
+        ('"https://user:pass@example.com/path"', 1, ((0, 36),), 0.6),
+        ("ftp://user@example.com", 1, ((11, 22),), 0.5),
+        ("https://example.com/@user", 1, ((0, 25),), 0.6),
+        # Domain-like userinfo is part of the URL, not left behind
+        ("http://example.com@evil.com", 1, ((0, 27),), 0.6),
+        ("https://example.com@evil.com/path", 1, ((0, 33),), 0.6),
+        ('"http://example.com@evil.com"', 1, ((0, 29),), 0.6),
+        # Bare domains, ports, trailing punctuation
+        ("example.com:8080", 1, ((0, 11),), 0.5),
+        ("Visit example.com.", 1, ((6, 17),), 0.5),
+        # URLs with credentials: the user and password are part of the URL
         ("http://alice@proxy.example.net", 1, ((0, 30),), 0.6),
         ("db: https://admin:hunter2@db.internal.example.org/console", 1, ((4, 57),), 0.6),
         ("https://deploy:p%40ss!@git.example.com/team/repo.git", 1, ((0, 52),), 0.6),
@@ -49,12 +74,15 @@ def entities():
         ("https://a:b@example.com,https://c.example.com", 2, ((0, 23), (24, 45),), 0.6),
         # Quoted URLs with credentials include the quotes, same as without them.
         ("'https://u:p@example.com'", 1, ((0, 25),), 0.6),
-        ('"https://user:pass@example.com/path"', 1, ((0, 36),), 0.6),
 
         # Invalid URLs
         ("www.microsoft", 0, (), 0),
         ("http://microsoft", 0, (), 0),
         ("'www.microsoft'", 0, (), 0),
+        # TLD followed by a letter is a longer word, not a URL
+        ("os.system", 0, (), 0),
+        ("zeus.mtia.local", 0, (), 0),
+        ("loucia.cl\u00e9", 0, (), 0),
         # fmt: on
     ],
 )

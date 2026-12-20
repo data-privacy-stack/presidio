@@ -6,9 +6,9 @@ def test_given_image_then_text_entities_are_recognized_correctly(image_analyzer_
     # Image with PII entities
     image = get_resource_image("ocr_test.png")
     analyzer_results = image_analyzer_engine.analyze(image, score_threshold=0.4)
-    assert len(analyzer_results) == 7
+    assert len(analyzer_results) == 6
     results = __get_expected_ocr_test_image_analysis_results()
-    for i in range(7):
+    for i in range(6):
         assert analyzer_results[i] == results[i]
 
 
@@ -34,7 +34,5 @@ def __get_expected_ocr_test_image_analysis_results():
                               score=0.4, left=769, top=301, width=169, height=29),
         ImageRecognizerResult(entity_type="EMAIL_ADDRESS", start=749, end=771,
                               score=1.0, left=27, top=912, width=458, height=39),
-        ImageRecognizerResult(entity_type="URL", start=758, end=771,
-                              score=0.5, left=27, top=912, width=458, height=39),
     ]
     # fmt: on
