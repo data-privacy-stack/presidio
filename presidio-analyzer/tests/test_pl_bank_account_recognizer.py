@@ -1,0 +1,94 @@
+import pytest
+from presidio_analyzer import AnalyzerEngine, EntityRecognizer
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
+from presidio_analyzer.predefined_recognizers import PlBankAccountRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+
+from tests import assert_result
+
+# 61 1090 1014 ... is the Polish example of the SWIFT IBAN registry. The other
+# valid numbers are made up: they use sorting codes starting with 999.
+
+
+@pytest.fixture(scope="module")
+def recognizer():
+    return PlBankAccountRecognizer()
+
+
+@pytest.fixture(scope="module")
+def entities():
+    return ["PL_BANK_ACCOUNT"]
+
+
+@pytest.mark.parametrize(
+    "text, expected_positions",
+    [
+        # fmt: off
+        # Compact, grouped by spaces, no-break spaces or hyphens
+        ("61109010140000071219812874", [(0, 26)]),
+        ("61 1090 1014 0000 0712 1981 2874", [(0, 32)]),
+        ("61\u00a01090\u00a01014\u00a00000\u00a00712\u00a01981\u00a02874", [(0, 32)]),
+        ("61-1090-1014-0000-0712-1981-2874", [(0, 32)]),
+        # In text
+        ("Nr rachunku:34999999991234567890123456.", [(12, 38)]),
+        ("Wpłata na konto 20 9999 0000 0000 0000 0000 0001, tytuł: czynsz", [(16, 48)]),
+        # "PL" apart from the digits is not an IBAN for IbanRecognizer
+        ("PL 61 1090 1014 0000 0712 1981 2874", [(3, 35)]),
+        ("61109010140000071219812874, 34999999991234567890123456", [(0, 26), (28, 54)]),
+        # An IBAN is left to IbanRecognizer
+        ("PL61109010140000071219812874", []),
+        ("PL61 1090 1014 0000 0712 1981 2874", []),
+        # Same shape, wrong account check digits
+        ("62109010140000071219812874", []),
+        # 99 leaves the same remainder as 02, but check digits end at 98
+        ("02999999990000000000000023", [(0, 26)]),
+        ("99999999990000000000000023", []),
+        # Right account check digits, wrong check digit of the sorting code
+        ("65999999901234567890123456", []),
+        # Placeholder
+        ("00 0000 0000 0000 0000 0000 0000", []),
+        # Wrong length
+        ("6110901014000007121981287", []),
+        ("611090101400000712198128740", []),
+        # Mixed or irregular grouping
+        ("61 1090-1014 0000-0712 1981-2874", []),
+        ("611 0901 0140 0000 7121 9812 874", []),
+        # fmt: on
+    ],
+)
+def test_when_bank_account_in_text_then_only_valid_ones_found(
+    text, expected_positions, recognizer, entities
+):
+    results = sorted(recognizer.analyze(text, entities), key=lambda r: r.start)
+
+    assert len(results) == len(expected_positions)
+    for result, (start, end) in zip(results, expected_positions):
+        assert_result(result, entities[0], start, end, EntityRecognizer.MAX_SCORE)
+
+
+def test_when_enabled_in_yaml_then_bank_account_detected(tmp_path):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - pl
+recognizers:
+  - name: PlBankAccountRecognizer
+    supported_languages:
+      - pl
+    type: predefined
+    enabled: true
+    country_code: pl
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "pl", "model_name": "no_op"}]),
+        supported_languages=["pl"],
+    )
+
+    results = analyzer.analyze("Konto: 61 1090 1014 0000 0712 1981 2874", language="pl")
+
+    assert len(results) == 1
+    assert_result(results[0], "PL_BANK_ACCOUNT", 7, 39, EntityRecognizer.MAX_SCORE)
