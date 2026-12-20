@@ -202,4 +202,3 @@ Where:
 - [src/client_app/](src/client_app) - The demo client app, which enables users to engage in an anonymous chat with an LLM. The app utilizes the toolkit API to hide sensitive data from the LLM. It can be run either in a terminal or as a website.
 - [infrastructure/](infrastructure) - Bicep definition for Azure infrastructure required to support deployment to a Kubernetes (k8s) cluster.
 - [deployments/](deployments) - The manifests necessary to deploy the Toolkit API and the Demo to a k8s cluster.
-- [spikes/](spikes) - Experimental code, such as a Streamlit chat application that can interact with the toolkit API in a similar manner to the demo client app.
