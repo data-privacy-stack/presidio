@@ -36,7 +36,10 @@ def entities():
         # Diplomatic plates: mission codes are 1-80 plus the listed ones.
         ("98CD1234", 1, (0, 8), 1),
         ("The car with plate 141CC123 was parked outside", 1, (19, 27), 1),
+        ("45CD123", 1, (0, 7), 1),
+        ("85CD12", 1, (0, 6), 1),
         ("199UN123", 1, (0, 8), 0.4),
+        ("81CD12", 1, (0, 6), 0.4),
         # BH series: one letter, then two, never I or O.
         ("22BH6517A", 1, (0, 9), 0.85),
         ("22BH6517AB", 1, (0, 10), 0.85),
