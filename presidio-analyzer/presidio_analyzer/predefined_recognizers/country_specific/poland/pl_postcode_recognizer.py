@@ -30,8 +30,10 @@ class PlPostcodeRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Polish postcode (weak)",
-            # Not a part of a longer number with hyphens, such as a phone number
-            r"(?<!\w)(?<![0-9]-)[0-9]{2}-[0-9]{3}(?!-?\w)",
+            # Not a part of a longer number, such as the phone number 22-123-45-67
+            # or 22-123 45 67
+            r"(?<!\w)(?<![0-9]-)[0-9]{2}-[0-9]{3}(?!-?\w)"
+            r"(?![ .\u00a0][0-9]{2}[ .\u00a0-][0-9]{2}(?![0-9]))",
             0.1,
         ),
     ]

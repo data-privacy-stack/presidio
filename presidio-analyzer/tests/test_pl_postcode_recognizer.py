@@ -36,6 +36,13 @@ def entities():
         ("00-000", []),
         # Part of a phone number, a tax number or a date
         ("22-123-45-67", []),
+        ("tel. 22-123 45 67", []),
+        ("tel. 22-123.45.67", []),
+        ("tel. 22-123\u00a045\u00a067", []),
+        # Other digits after a postcode
+        ("00-950 12 osób", [(0, 6)]),
+        ("31-147 22 123 45 67", [(0, 6)]),
+        ("31-147 512 345 678", [(0, 6)]),
         ("123-45-678", []),
         ("2024-12-310", []),
         # Wrong length or separator
