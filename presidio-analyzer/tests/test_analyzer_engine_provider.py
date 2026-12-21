@@ -29,6 +29,9 @@ from presidio_analyzer.predefined_recognizers import (
     StanzaRecognizer,
 )
 
+# Imported so the configuration can look the class up by name.
+from tests.config_defaults_recognizer import ConfigDefaultsRecognizer  # noqa: F401
+
 def _has_module(name: str) -> bool:
     # find_spec imports the parent packages of a dotted name, so a missing
     # intermediate raises ModuleNotFoundError instead of returning None --
@@ -1188,3 +1191,21 @@ def test_when_text_normalizer_section_invalid_then_provider_raises(
 
     with pytest.raises(ValueError, match=message):
         AnalyzerEngineProvider(analyzer_yaml)
+
+
+def test_analyzer_provider_keeps_defaults_from_inline_registry_yaml(tmp_path):
+    configuration = {
+        "supported_languages": ["en"],
+        "nlp_configuration": {
+            "nlp_engine_name": "no_op",
+            "models": [{"lang_code": "en", "model_name": "no_op"}],
+        },
+        "recognizer_registry": {
+            "recognizers": [{"name": "ConfigDefaultsRecognizer"}],
+        },
+    }
+    path = tmp_path / "analyzer.yaml"
+    path.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+    analyzer = AnalyzerEngineProvider(analyzer_engine_conf_file=path).create_engine()
+    assert analyzer.registry.recognizers[0].score_thresholds == {"CONFIG_EXAMPLE": 0.7}
+    assert analyzer.analyze("Record REF1234.", language="en") == []

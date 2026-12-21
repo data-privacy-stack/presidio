@@ -201,11 +201,9 @@ Registry-level defaults, such as `global_regex_flags`, still apply.
 The explicit-null reset is specific to `score_thresholds`; null constructor
 options continue to use their existing default behavior.
 
-The [configuration workflow script](../samples/python/recognizer_config_workflows.py)
-demonstrates creating, editing, and reloading a YAML file, then checking detection
-with synthetic data. It needs no downloaded NLP model. From `presidio-analyzer`,
-run:
+## A configuration that loads no recognizers
 
-```bash
-uv run python ../docs/samples/python/recognizer_config_workflows.py
-```
+If the configuration leaves the registry empty, `AnalyzerEngine` raises an
+error instead of loading its default recognizers. This happens, for example,
+with `supported_languages: []`, or with a `supported_countries` filter that
+removes every listed recognizer.

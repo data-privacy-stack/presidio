@@ -393,6 +393,45 @@ def test_registry_config_rejects_uncoerced_invalid_score_thresholds(
         ConfigurationValidator.validate_recognizer_registry_configuration(config)
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "CreditCardRecognizer"},
+        {"name": "Titles", "supported_entity": "TITLE", "deny_list": ["Dr."]},
+        {
+            "name": "HuggingFaceNerRecognizer",
+            "model_name": "example/model",
+            "enabled": False,
+        },
+        {"name": "GLiNERRecognizer", "model_name": "example/model", "enabled": False},
+        {"name": "BasicLangExtractRecognizer", "enabled": False},
+    ],
+    ids=["predefined", "custom", "huggingface", "gliner", "langextract"],
+)
+@pytest.mark.parametrize(
+    "overrides,expected",
+    [
+        ({}, (False, None)),
+        ({"score_thresholds": None}, (True, None)),
+        ({"score_thresholds": {}}, (True, {})),
+        ({"score_thresholds": {"default": 0.5}}, (True, {"default": 0.5})),
+    ],
+    ids=["omitted", "null", "empty", "mapping"],
+)
+def test_validation_keeps_score_thresholds_only_when_the_entry_sets_it(
+    entry, overrides, expected
+):
+    """An omitted key stays omitted, so recognizers keep their own thresholds."""
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {"supported_languages": ["en"], "recognizers": [{**entry, **overrides}]}
+    )
+    recognizer = validated["recognizers"][0]
+    assert (
+        "score_thresholds" in recognizer,
+        recognizer.get("score_thresholds"),
+    ) == expected
+
+
 def test_analyzer_config_minimal():
     """Test minimal valid analyzer configuration."""
     valid_config = {

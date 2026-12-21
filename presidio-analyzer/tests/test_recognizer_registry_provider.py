@@ -2,13 +2,27 @@
 
 import pytest
 import re
+from copy import deepcopy
 from pathlib import Path
 from typing import List
 from inspect import signature
+
+import yaml
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.input_validation.yaml_recognizer_models import (
+    PredefinedRecognizerConfig,
+)
+from presidio_analyzer.nlp_engine import (
+    NerModelConfiguration,
+    NoOpNlpEngine,
+    SpacyNlpEngine,
+)
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import RecognizerConfigurationLoader
 from presidio_analyzer import RecognizerRegistry
+
+from tests.config_defaults_recognizer import ConfigDefaultsRecognizer
 
 
 def assert_default_configuration(
@@ -562,3 +576,153 @@ def test_recognizer_registry_config_rejects_invalid_supported_countries():
             recognizers=COUNTRY_FILTER_RECOGNIZERS,
             supported_countries=["  "],
         )
+
+
+THRESHOLD_TEST_PREDEFINED_ENTRY = {"name": "ConfigDefaultsRecognizer"}
+THRESHOLD_TEST_CUSTOM_ENTRY = {
+    "name": "ConfigExampleDenyList",
+    "supported_entity": "CONFIG_EXAMPLE",
+    "deny_list": ["REF1234"],
+    "deny_list_score": 0.65,
+}
+THRESHOLD_TEST_MATCH = [("CONFIG_EXAMPLE", 7, 14, 0.65)]
+
+
+@pytest.mark.parametrize(
+    "entry,overrides,expected_thresholds,expected_results",
+    [
+        (THRESHOLD_TEST_PREDEFINED_ENTRY, {}, {"CONFIG_EXAMPLE": 0.7}, []),
+        (
+            THRESHOLD_TEST_PREDEFINED_ENTRY,
+            {"score_thresholds": {}},
+            {},
+            THRESHOLD_TEST_MATCH,
+        ),
+        (
+            THRESHOLD_TEST_PREDEFINED_ENTRY,
+            {"score_thresholds": None},
+            {},
+            THRESHOLD_TEST_MATCH,
+        ),
+        (
+            THRESHOLD_TEST_PREDEFINED_ENTRY,
+            {"score_thresholds": {"CONFIG_EXAMPLE": 0.6}},
+            {"CONFIG_EXAMPLE": 0.6},
+            THRESHOLD_TEST_MATCH,
+        ),
+        (
+            THRESHOLD_TEST_PREDEFINED_ENTRY,
+            {"score_thresholds": {"CONFIG_EXAMPLE": 0.7}},
+            {"CONFIG_EXAMPLE": 0.7},
+            [],
+        ),
+        (THRESHOLD_TEST_CUSTOM_ENTRY, {}, {}, THRESHOLD_TEST_MATCH),
+        (
+            THRESHOLD_TEST_CUSTOM_ENTRY,
+            {"score_thresholds": None},
+            {},
+            THRESHOLD_TEST_MATCH,
+        ),
+        (
+            THRESHOLD_TEST_CUSTOM_ENTRY,
+            {"score_thresholds": {"CONFIG_EXAMPLE": 0.7}},
+            {"CONFIG_EXAMPLE": 0.7},
+            [],
+        ),
+    ],
+)
+@pytest.mark.parametrize("source", ["yaml", "dict"])
+def test_provider_preserves_omissions_and_applies_explicit_thresholds(
+    tmp_path, source, entry, overrides, expected_thresholds, expected_results
+):
+    configuration = {
+        "supported_languages": ["en"],
+        "recognizers": [{**entry, **overrides}],
+    }
+    original = deepcopy(configuration)
+    if source == "yaml":
+        path = tmp_path / "recognizers.yaml"
+        path.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+        provider = RecognizerRegistryProvider(conf_file=path)
+    else:
+        provider = RecognizerRegistryProvider(registry_configuration=configuration)
+
+    registry = provider.create_recognizer_registry()
+    assert len(registry.recognizers) == 1
+    assert registry.recognizers[0].score_thresholds == expected_thresholds
+    assert configuration == original
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+    results = analyzer.analyze("Record REF1234.", language="en")
+    assert [
+        (result.entity_type, result.start, result.end, result.score)
+        for result in results
+    ] == expected_results
+    assert analyzer.analyze("Record REF123X.", language="en") == []
+
+
+def test_provider_keeps_inferred_type_when_given_an_existing_config_model():
+    provider = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [
+                PredefinedRecognizerConfig(name="ConfigDefaultsRecognizer")
+            ],
+        }
+    )
+    recognizer = provider.create_recognizer_registry().recognizers[0]
+    assert isinstance(recognizer, ConfigDefaultsRecognizer)
+    assert recognizer.score_thresholds == {"CONFIG_EXAMPLE": 0.7}
+
+
+@pytest.fixture(scope="module")
+def patient_name_spacy_engine():
+    """A spaCy engine whose entity mapping renames PERSON to PATIENT_NAME."""
+    nlp_engine = SpacyNlpEngine(
+        models=[{"lang_code": "en", "model_name": "en_core_web_sm"}],
+        ner_model_configuration=NerModelConfiguration(
+            model_to_presidio_entity_mapping={
+                "PERSON": "PATIENT_NAME",
+                "GPE": "LOCATION",
+            }
+        ),
+    )
+    nlp_engine.load()
+    return nlp_engine
+
+
+@pytest.mark.parametrize(
+    "recognizers,expected_nlp_recognizers",
+    [
+        (["SpacyRecognizer"], [("SpacyRecognizer", ["LOCATION", "PATIENT_NAME"])]),
+        (["StanzaRecognizer"], [("SpacyRecognizer", ["LOCATION", "PATIENT_NAME"])]),
+        (
+            ["SpacyRecognizer", {"name": "SpacyRecognizer", "type": "predefined"}],
+            [("SpacyRecognizer", sorted(SpacyRecognizer().supported_entities))],
+        ),
+    ],
+)
+def test_bare_nlp_recognizer_name_is_provided_by_the_nlp_engine(
+    patient_name_spacy_engine, recognizers, expected_nlp_recognizers
+):
+    """A bare NLP recognizer name builds nothing; the NLP engine adds its own.
+
+    The engine's recognizer carries the entities its configuration maps, so a
+    bare name neither drops a mapped entity (PERSON -> PATIENT_NAME) nor counts
+    as a duplicate or mismatched NLP recognizer.
+    """
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "global_regex_flags": 26,
+            "recognizers": recognizers,
+        },
+        nlp_engine=patient_name_spacy_engine,
+    ).create_recognizer_registry()
+
+    assert [
+        (type(recognizer).__name__, sorted(recognizer.supported_entities))
+        for recognizer in registry.recognizers
+    ] == expected_nlp_recognizers

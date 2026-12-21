@@ -4,6 +4,7 @@
 from unittest.mock import patch
 
 import pytest
+import yaml
 from app import create_app
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
@@ -77,3 +78,61 @@ def test_given_unsupported_language_for_supported_entities_then_return_500(clien
     assert response.get_json() == {
         "error": "No matching recognizers were found to serve the request."
     }
+
+
+def test_analyzer_conf_file_recognizer_thresholds_apply_to_single_and_batch_requests(
+    tmp_path, monkeypatch
+):
+    analyzer_conf_file = tmp_path / "analyzer.yaml"
+    analyzer_conf_file.write_text(
+        yaml.safe_dump(
+            {
+                "supported_languages": ["en"],
+                "nlp_configuration": {
+                    "nlp_engine_name": "no_op",
+                    "models": [{"lang_code": "en", "model_name": "no_op"}],
+                },
+                "recognizer_registry": {
+                    "supported_languages": ["en"],
+                    "recognizers": [
+                        {
+                            "name": "Ticket",
+                            "supported_entity": "TICKET",
+                            "deny_list": ["TCK-1"],
+                            "deny_list_score": 0.6,
+                            "score_thresholds": {"TICKET": 0.7},
+                        },
+                        {
+                            "name": "Badge",
+                            "supported_entity": "BADGE",
+                            "deny_list": ["BDG-1"],
+                            "deny_list_score": 0.6,
+                            "score_thresholds": {"BADGE": 0.5},
+                        },
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ANALYZER_CONF_FILE", str(analyzer_conf_file))
+    monkeypatch.delenv("NLP_CONF_FILE", raising=False)
+    monkeypatch.delenv("RECOGNIZER_REGISTRY_CONF_FILE", raising=False)
+    app = create_app()
+    app.testing = True
+    client = app.test_client()
+
+    single = client.post("/analyze", json={"text": "TCK-1 BDG-1", "language": "en"})
+    batch = client.post(
+        "/analyze", json={"text": ["TCK-1 BDG-1", "BDG-1 TCK-1"], "language": "en"}
+    )
+
+    assert single.status_code == 200
+    assert single.get_json() == [
+        {"entity_type": "BADGE", "start": 6, "end": 11, "score": 0.6, "analysis_explanation": None}
+    ]
+    assert batch.status_code == 200
+    assert batch.get_json() == [
+        [{"entity_type": "BADGE", "start": 6, "end": 11, "score": 0.6, "analysis_explanation": None}],
+        [{"entity_type": "BADGE", "start": 0, "end": 5, "score": 0.6, "analysis_explanation": None}],
+    ]

@@ -731,6 +731,82 @@ def test_competing_threshold_sources_resolve_in_precedence_order(
     assert {result.entity_type: result.score for result in results} == expected
 
 
+@pytest.mark.parametrize(
+    "request_score_threshold, expected",
+    [
+        (None, {"CREDIT_CARD": 0.65, "URL": 0.75, "DATE_TIME": 0.9}),
+        (
+            0.5,
+            {"PERSON": 0.55, "CREDIT_CARD": 0.65, "URL": 0.75, "DATE_TIME": 0.9},
+        ),
+        (0.7, {"URL": 0.75, "DATE_TIME": 0.9}),
+    ],
+    ids=["recognizer_thresholds", "request_below_them", "request_above_them"],
+)
+def test_request_score_threshold_bypasses_recognizer_thresholds_in_both_directions(
+    request_score_threshold, expected
+):
+    """A request threshold replaces recognizer thresholds for that request.
+
+    Below them, it returns a result the recognizer's PERSON threshold drops;
+    above them, it drops a result the recognizer's default threshold keeps.
+    """
+    analyzer_engine = _build_threshold_analyzer(
+        {"PERSON": 0.6, "default": 0.5}, default_score_threshold=0.0
+    )
+
+    results = analyzer_engine.analyze(
+        text="Threshold config",
+        language="en",
+        entities=["PERSON", "CREDIT_CARD", "URL", "DATE_TIME"],
+        score_threshold=request_score_threshold,
+    )
+
+    assert {result.entity_type: result.score for result in results} == expected
+
+
+@pytest.mark.parametrize(
+    "registry_configuration",
+    [
+        {
+            "supported_languages": [],
+            "recognizers": [{"name": "CreditCardRecognizer", "type": "predefined"}],
+        },
+        {
+            "global_regex_flags": 26,
+            "supported_countries": ["uk"],
+            "recognizers": [{"name": "UsSsnRecognizer", "type": "predefined"}],
+        },
+        {
+            "supported_languages": ["en"],
+            "recognizers": [{"name": "CreditCardRecognizer", "enabled": False}],
+        },
+    ],
+    ids=["empty_languages", "country_filter_without_languages", "all_disabled"],
+)
+def test_configured_registry_without_recognizers_raises_instead_of_loading_defaults(
+    registry_configuration,
+):
+    registry = RecognizerRegistryProvider(
+        registry_configuration=registry_configuration
+    ).create_recognizer_registry()
+
+    with pytest.raises(ValueError) as exc_info:
+        AnalyzerEngine(
+            registry=registry,
+            nlp_engine=NoOpNlpEngine(
+                models=[{"lang_code": "en", "model_name": "no_op"}]
+            ),
+        )
+
+    assert str(exc_info.value) == (
+        "The recognizer registry configuration loaded no recognizers. Check that "
+        "its 'supported_languages' lists the languages to analyze, that "
+        "'supported_countries', if set, includes the countries of the recognizers "
+        "you need, and that at least one recognizer is enabled."
+    )
+
+
 def test_duplicate_results_keep_recognizers_that_meet_their_thresholds():
     """Threshold filtering should run before duplicate collapse."""
     registry = RecognizerRegistry()

@@ -32,13 +32,22 @@ class RecognizerRegistry:
     """
     Detect, register and hold all recognizers to be used by the analyzer.
 
+    A registry built from a configuration (for example by
+    ``RecognizerRegistryProvider``) has ``loaded_from_configuration`` set to
+    True. ``AnalyzerEngine`` then treats an empty registry as a configuration
+    error instead of loading the predefined recognizers into it.
+
     :param recognizers: An optional list of recognizers,
     that will be available instead of the predefined recognizers
     :param global_regex_flags: regex flags to be used in regex matching,
     including deny-lists
     :param supported_languages: List of languages supported by this registry.
+    Defaults to ``["en"]``; an empty list is kept as is.
 
     """
+
+    #: Set on the class so subclasses that override __init__ still have it.
+    loaded_from_configuration: bool = False
 
     def __init__(
         self,
@@ -52,7 +61,7 @@ class RecognizerRegistry:
             self.recognizers = []
         self.global_regex_flags = global_regex_flags
         self.supported_languages = (
-            supported_languages if supported_languages else ["en"]
+            supported_languages if supported_languages is not None else ["en"]
         )
 
     def validate_nlp_engine_compatibility(

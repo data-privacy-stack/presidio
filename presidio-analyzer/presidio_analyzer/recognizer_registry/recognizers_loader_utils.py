@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import ItemsView
+from collections.abc import ItemsView, Mapping
 from pathlib import Path
 from typing import (
     Any,
@@ -86,29 +86,56 @@ class RecognizerListLoader:
         every step after this one indexes the entry as a mapping: left as a
         string it matches neither list and the recognizer is never built.
 
+        A bare string naming an NLP recognizer (``- SpacyRecognizer``) is not
+        built: the NLP engine provides that recognizer, with the entities its
+        configuration maps.
+
         :param recognizers_conf: The recognizers' configuration
+        :raises TypeError: If an entry is neither a mapping nor a recognizer name.
         """
 
-        normalized = [
-            {"name": recognizer_conf, "type": "predefined"}
-            if isinstance(recognizer_conf, str)
-            else recognizer_conf
-            for recognizer_conf in recognizers_conf
-        ]
+        normalized = []
+        for recognizer_conf in recognizers_conf:
+            if isinstance(recognizer_conf, str):
+                if RecognizerListLoader._is_nlp_recognizer_name(recognizer_conf):
+                    logger.debug(
+                        "Not building %s from its bare entry; the NLP engine "
+                        "provides the NLP recognizer.",
+                        recognizer_conf,
+                    )
+                    continue
+                recognizer_conf = {"name": recognizer_conf, "type": "predefined"}
+            elif not isinstance(recognizer_conf, Mapping):
+                raise TypeError(
+                    "Each recognizer entry must be a mapping or a recognizer "
+                    f"class name, got {type(recognizer_conf).__name__}."
+                )
+            normalized.append(recognizer_conf)
 
         predefined = [
             recognizer_conf
             for recognizer_conf in normalized
-            if isinstance(recognizer_conf, dict)
-            and ("type" in recognizer_conf and recognizer_conf["type"] == "predefined")
+            if "type" in recognizer_conf and recognizer_conf["type"] == "predefined"
         ]
         custom = [
             recognizer_conf
             for recognizer_conf in normalized
-            if isinstance(recognizer_conf, dict)
-            and ("type" not in recognizer_conf or recognizer_conf["type"] == "custom")
+            if "type" not in recognizer_conf or recognizer_conf["type"] == "custom"
         ]
         return predefined, custom
+
+    @staticmethod
+    def _is_nlp_recognizer_name(recognizer_name: str) -> bool:
+        """Return True if the name resolves to an NLP engine recognizer class."""
+        from presidio_analyzer.predefined_recognizers import SpacyRecognizer
+
+        try:
+            recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
+                recognizer_name
+            )
+        except PredefinedRecognizerNotFoundError:
+            return False
+        return issubclass(recognizer_cls, SpacyRecognizer)
 
     @staticmethod
     def _get_recognizer_languages(
@@ -427,7 +454,9 @@ class RecognizerListLoader:
         # 3. Filter: Remove keys that are NOT in the signature
 
         # For supported_entities (plural):
-        # If not explicitly accepted, remove unless **kwargs is present (compat).
+        # If not explicitly accepted, remove unless **kwargs is present (compat):
+        # the class may use the key itself. If its constructor rejects the key
+        # instead, _instantiate_recognizer builds it without the key.
         if not accepts_supported_entities and not has_var_kw:
             kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES, None)
 
@@ -437,6 +466,49 @@ class RecognizerListLoader:
             kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITY, None)
 
         return kwargs
+
+    @staticmethod
+    def _instantiate_recognizer(
+        recognizer_cls: Type[EntityRecognizer], kwargs: Dict[str, Any]
+    ) -> EntityRecognizer:
+        """Construct a predefined recognizer from its prepared kwargs.
+
+        An entity key that the class's own constructor does not declare reaches
+        it only through ``**kwargs``. The class may use the key, or forward it
+        to a parent that declares it. It may also pass its own entity to that
+        parent, or forward to a parent that accepts no entity key; then the
+        configured key raises ``TypeError``. In that case the class is built
+        without the configured entity key, keeping its own entities, and a
+        warning names the class. If that also fails, its error is raised.
+
+        :param recognizer_cls: The recognizer class to construct.
+        :param kwargs: The prepared constructor kwargs.
+        """
+        try:
+            return recognizer_cls(**kwargs)
+        except TypeError:
+            entity_keys = (
+                RecognizerListLoader.SUPPORTED_ENTITY,
+                RecognizerListLoader.SUPPORTED_ENTITIES,
+            )
+            if not any(key in kwargs for key in entity_keys):
+                raise
+            declared = inspect.signature(recognizer_cls.__init__).parameters
+            forwarded = [
+                key for key in entity_keys if key in kwargs and key not in declared
+            ]
+            if not forwarded:
+                raise
+            recognizer = recognizer_cls(
+                **{k: v for k, v in kwargs.items() if k not in forwarded}
+            )
+            logger.warning(
+                "%s does not take %s from its configuration; it keeps its own "
+                "supported entities.",
+                recognizer_cls.__name__,
+                " and ".join(forwarded),
+            )
+            return recognizer
 
     @staticmethod
     def get(
@@ -463,6 +535,7 @@ class RecognizerListLoader:
             attribute) are kept only when their code is in this set.
             Locale-agnostic recognizers (``COUNTRY_CODE`` unset / ``None``)
             are always kept. Pass ``None`` (the default) to skip the filter.
+        :raises TypeError: If an entry is neither a mapping nor a recognizer name.
         """
         recognizer_instances = []
         predefined, custom = RecognizerListLoader._split_recognizers(recognizers)
@@ -519,7 +592,9 @@ class RecognizerListLoader:
                         new_conf, language_conf, recognizer_cls
                     )
 
-                    recognizer = recognizer_cls(**kwargs)
+                    recognizer = RecognizerListLoader._instantiate_recognizer(
+                        recognizer_cls, kwargs
+                    )
                     if has_score_thresholds:
                         recognizer.score_thresholds = score_thresholds
                     recognizer_instances.append(recognizer)
@@ -649,7 +724,7 @@ class RecognizerListLoader:
         :param recognizer_name: The name used in the YAML, included in
             error messages for actionability.
         """
-        if not isinstance(recognizer_conf, dict):
+        if not isinstance(recognizer_conf, Mapping):
             return
         yaml_country = recognizer_conf.get("country_code")
         if yaml_country is None:

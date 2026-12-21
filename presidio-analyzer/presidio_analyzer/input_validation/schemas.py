@@ -10,6 +10,7 @@ from presidio_analyzer.score_thresholds import (
 
 from . import validate_language_codes
 from .yaml_recognizer_models import (
+    BaseRecognizerConfig,
     ContextAwareEnhancerConfig,
     RecognizerRegistryConfig,
     TextNormalizerConfig,
@@ -101,24 +102,32 @@ class ConfigurationValidator:
     def _dump_recognizer_registry_configuration(
         validated_config: RecognizerRegistryConfig,
     ) -> Dict[str, Any]:
-        """Keep registry defaults without materializing omitted recognizer settings."""
+        """Dump registry config while preserving recognizer-specific dump rules."""
         dumped_config = validated_config.model_dump(
             exclude_unset=False, exclude={"recognizers"}
         )
-        dumped_config["recognizers"] = []
-        for recognizer in validated_config.recognizers:
-            if isinstance(recognizer, str):
-                dumped_config["recognizers"].append(recognizer)
-                continue
-            entry = {
-                "type": recognizer.type,
-                "enabled": recognizer.enabled,
-                **recognizer.model_dump(exclude_unset=True),
-            }
-            if "score_thresholds" in recognizer.model_fields_set:
-                entry["score_thresholds"] = recognizer.score_thresholds
-            dumped_config["recognizers"].append(entry)
+        dumped_config["recognizers"] = [
+            recognizer
+            if isinstance(recognizer, str)
+            else ConfigurationValidator._dump_recognizer_entry(recognizer)
+            for recognizer in validated_config.recognizers
+        ]
         return dumped_config
+
+    @staticmethod
+    def _dump_recognizer_entry(recognizer: BaseRecognizerConfig) -> Dict[str, Any]:
+        """Dump one recognizer entry, keeping score_thresholds only when it was set.
+
+        An omitted score_thresholds keeps the recognizer's own thresholds, while
+        an explicit value, including null, replaces them. Recognizer-specific
+        dump rules drop None values, so an explicit null is restored here.
+        """
+        entry = recognizer.model_dump()
+        if "score_thresholds" in recognizer.model_fields_set:
+            entry["score_thresholds"] = recognizer.score_thresholds
+        else:
+            entry.pop("score_thresholds", None)
+        return entry
 
     @staticmethod
     def validate_context_aware_enhancer_configuration(

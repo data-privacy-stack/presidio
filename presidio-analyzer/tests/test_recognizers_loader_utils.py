@@ -4,7 +4,9 @@ import copy
 import functools
 import inspect
 import re
+from collections import UserDict
 from pathlib import Path
+from types import MappingProxyType
 from typing import Dict, List
 
 import presidio_analyzer.predefined_recognizers as predefined
@@ -509,6 +511,7 @@ def test_explicit_empty_supported_languages_is_not_coerced_to_en():
     registry = provider.create_recognizer_registry()
 
     assert registry.recognizers == []
+    assert registry.supported_languages == []
 
 
 # ---------------------------------------------------------------------------
@@ -797,6 +800,147 @@ def test_convert_supported_entities_to_entity_uses_first_item():
 
     assert "supported_entities" not in conf
     assert conf["supported_entity"] == "ENT1"
+
+
+# ---------------------------------------------------------------------------
+# Entity keys that reach a class only through **kwargs
+# ---------------------------------------------------------------------------
+
+
+class FixedEntityParentRecognizer(PatternRecognizer):
+    """Sets its own entity and takes neither entity key."""
+
+    def __init__(
+        self,
+        entity_label="PARENT_ENTITY",
+        supported_language="en",
+        name=None,
+        context=None,
+    ):
+        super().__init__(
+            supported_entity=entity_label,
+            patterns=[Pattern("fixed", r"\bFIX\d{4}\b", 0.5)],
+            supported_language=supported_language,
+            name=name,
+            context=context,
+        )
+
+
+class ForwardsKwargsToFixedEntityParent(FixedEntityParentRecognizer):
+    """Forwards every keyword to a parent that takes no entity key."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class OwnEntityForwardsKwargsRecognizer(PatternRecognizer):
+    """Sets its own entity and forwards the other keywords to its parent."""
+
+    def __init__(self, supported_language="en", **kwargs):
+        super().__init__(
+            supported_entity="OWN_ENTITY",
+            patterns=[Pattern("own", r"\bFIX\d{4}\b", 0.5)],
+            supported_language=supported_language,
+            **kwargs,
+        )
+
+
+class EntitiesFromKwargsRecognizer(FixedEntityParentRecognizer):
+    """Reads ``supported_entities`` from its keywords instead of forwarding it."""
+
+    def __init__(self, **kwargs):
+        entities = kwargs.pop("supported_entities", ["PARENT_ENTITY"])
+        super().__init__(entity_label=entities[0], **kwargs)
+
+
+@pytest.mark.parametrize(
+    "entity_key,expected_entity",
+    [
+        (
+            {
+                "name": "ForwardsKwargsToFixedEntityParent",
+                "supported_entities": ["CONFIGURED"],
+            },
+            "PARENT_ENTITY",
+        ),
+        (
+            {"name": "OwnEntityForwardsKwargsRecognizer", "supported_entity": "CONFIGURED"},
+            "OWN_ENTITY",
+        ),
+        (
+            {
+                "name": "OwnEntityForwardsKwargsRecognizer",
+                "supported_entities": ["CONFIGURED"],
+            },
+            "OWN_ENTITY",
+        ),
+    ],
+)
+def test_class_rejecting_the_configured_entity_key_loads_with_its_own_entity(
+    entity_key, expected_entity
+):
+    """The entity key reaches these classes only through **kwargs, and their
+    constructors reject it: one sets its own entity, the other forwards to a
+    parent that takes no entity key. Each still loads, keeping its own entity.
+    """
+    recognizers = _build_registry([{**entity_key, "type": "predefined"}])
+
+    assert [recognizer.supported_entities for recognizer in recognizers] == [
+        [expected_entity]
+    ]
+    results = recognizers[0].analyze("Code FIX1234.", entities=[expected_entity])
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        (expected_entity, 5, 12, 0.5)
+    ]
+
+
+def test_class_reading_entities_from_its_kwargs_gets_the_configured_entity():
+    """No constructor in the chain declares supported_entities, but the class
+    reads the key from its own **kwargs, so the configured entity applies.
+    """
+    recognizers = _build_registry(
+        [
+            {
+                "name": "EntitiesFromKwargsRecognizer",
+                "type": "predefined",
+                "supported_entities": ["CONFIGURED"],
+            }
+        ]
+    )
+
+    assert [recognizer.supported_entities for recognizer in recognizers] == [
+        ["CONFIGURED"]
+    ]
+
+
+def test_loader_builds_mapping_entries_that_are_not_dicts():
+    """Any mapping is a valid entry when the loader is called directly."""
+    custom = {
+        "name": "Zip",
+        "supported_entity": "ZIP",
+        "patterns": [{"name": "zip", "regex": r"\b\d{5}\b", "score": 0.4}],
+    }
+    predefined = {"name": "CreditCardRecognizer", "type": "predefined"}
+
+    recognizers = RecognizerListLoader.get(
+        [UserDict(custom), MappingProxyType(predefined)], ["en"], GLOBAL_REGEX_FLAGS
+    )
+
+    assert sorted((type(r).__name__, r.name) for r in recognizers) == [
+        ("CreditCardRecognizer", "CreditCardRecognizer"),
+        ("PatternRecognizer", "Zip"),
+    ]
+
+
+@pytest.mark.parametrize("entry,type_name", [(42, "int"), (["Zip"], "list")])
+def test_loader_rejects_entries_that_are_neither_mappings_nor_names(entry, type_name):
+    with pytest.raises(TypeError) as exc_info:
+        RecognizerListLoader.get([entry], ["en"], GLOBAL_REGEX_FLAGS)
+
+    assert str(exc_info.value) == (
+        "Each recognizer entry must be a mapping or a recognizer class name, "
+        f"got {type_name}."
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -4,9 +4,15 @@ import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import (
     HuggingFaceNerRecognizer,
 )
+from presidio_analyzer.predefined_recognizers.ner import (
+    huggingface_ner_recognizer as hf_ner_module,
+)
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
@@ -723,3 +729,61 @@ def test_hf_recognizer_resolves_deferred_tokenizer_chunker(mock_pipeline):
     assert chunker.tokenizer is mock_tokenizer
     assert chunker.max_tokens == 128
     assert chunker.overlap_tokens == 16
+
+
+class _CustomLabelNerPipeline:
+    """Stand-in token-classification pipeline that tags one known name.
+
+    It reports the name under a model-specific label, CUSTOM_PER, which the
+    recognizer's default label mapping does not know.
+    """
+
+    tokenizer = None
+    name = "Taewoong Kim"
+
+    def __call__(self, text):
+        start = text.find(self.name)
+        if start == -1:
+            return []
+        return [
+            {
+                "entity_group": "CUSTOM_PER",
+                "start": start,
+                "end": start + len(self.name),
+                "score": 0.9,
+            }
+        ]
+
+
+@pytest.mark.usefixtures("mock_torch_installed")
+def test_yaml_label_mapping_maps_model_labels_to_presidio_entities(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        hf_ner_module, "hf_pipeline", lambda *args, **kwargs: _CustomLabelNerPipeline()
+    )
+    conf_file = tmp_path / "recognizers.yaml"
+    conf_file.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: HuggingFaceNerRecognizer
+    type: predefined
+    model_name: example/model
+    label_mapping:
+      CUSTOM_PER: PERSON
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf_file).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+
+    results = analyzer.analyze("Taewoong Kim is here", language="en")
+
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PERSON", 0, 12, 0.9)
+    ]

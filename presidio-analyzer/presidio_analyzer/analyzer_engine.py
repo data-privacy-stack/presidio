@@ -46,7 +46,10 @@ class AnalyzerEngine:
 
     Orchestrating the detection of PII entities and all related logic.
 
-    :param registry: instance of type RecognizerRegistry
+    :param registry: instance of type RecognizerRegistry. An empty registry is
+    filled with the predefined recognizers, unless it was loaded from a
+    configuration (for example by RecognizerRegistryProvider): then a ValueError
+    is raised, since the configuration loaded no recognizers.
     :param nlp_engine: instance of type NlpEngine
     (for example SpacyNlpEngine)
     :param app_tracer: instance of type AppTracer, used to trace the logic
@@ -105,6 +108,14 @@ class AnalyzerEngine:
             registry = provider.create_recognizer_registry()
             registry.add_nlp_recognizer(nlp_engine=self.nlp_engine)
         else:
+            if registry.loaded_from_configuration and not registry.recognizers:
+                raise ValueError(
+                    "The recognizer registry configuration loaded no recognizers. "
+                    "Check that its 'supported_languages' lists the languages to "
+                    "analyze, that 'supported_countries', if set, includes the "
+                    "countries of the recognizers you need, and that at least one "
+                    "recognizer is enabled."
+                )
             if Counter(registry.supported_languages) != Counter(
                 self.supported_languages
             ):
