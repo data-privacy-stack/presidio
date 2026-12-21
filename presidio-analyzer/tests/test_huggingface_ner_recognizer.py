@@ -1074,8 +1074,8 @@ def test_hf_trust_remote_code_warns_and_reaches_the_pipeline(hf_library, source)
     ] == [
         "HuggingFaceNerRecognizer: trust_remote_code is on, so transformers can run "
         "code from the model repository 'example/model' on this machine. Turn it "
-        "on only for a repository you trust, and pin its revision and "
-        "code_revision in model_kwargs."
+        "on only for a repository you trust, and pin its revision in model_kwargs; "
+        "code it loads from other repositories isn't pinned."
     ]
     assert hf_library.call_args.kwargs["trust_remote_code"] is True
 

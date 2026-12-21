@@ -180,8 +180,8 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             repository on this machine; this also allows option-block settings
             that run repository code, such as ``weights_only: False``. Off by
             default; a warning is issued when it's on. Turn it on only for a
-            repository you trust, and pin its ``revision`` and ``code_revision``
-            in ``model_kwargs``.
+            repository you trust, and pin its ``revision`` in ``model_kwargs``;
+            code that the model loads from other repositories isn't pinned.
         :param kwargs: Deprecated. Ignored, with a warning; use ``model_kwargs``
             or ``predict_kwargs`` instead.
         :raises ImportError: If transformers or torch libraries are not installed.
@@ -243,8 +243,8 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             message = (
                 f"{name}: trust_remote_code is on, so transformers can run code "
                 f"from the model repository {model_name!r} on this machine. Turn "
-                "it on only for a repository you trust, and pin its revision and "
-                "code_revision in model_kwargs."
+                "it on only for a repository you trust, and pin its revision in "
+                "model_kwargs; code it loads from other repositories isn't pinned."
             )
             warnings.warn(message, UserWarning, stacklevel=2)
             logger.warning(message)
