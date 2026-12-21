@@ -63,6 +63,24 @@ def test_when_masking_char_is_bad_typed_then_ipe_raised():
         Mask().validate(params)
 
 
+@pytest.mark.parametrize(
+    "masking_char, actual_type",
+    [(0, "number"), (False, "boolean")],
+)
+def test_when_masking_char_is_a_falsy_non_string_then_ipe_raised(
+    masking_char, actual_type
+):
+    params = _get_default_mask_parameters()
+    params["masking_char"] = masking_char
+
+    with pytest.raises(
+        InvalidParamError,
+        match="Invalid parameter value for masking_char. "
+        f"Expecting 'string', but got '{actual_type}'.",
+    ):
+        Mask().validate(params)
+
+
 def test_when_masking_char_length_is_greater_than_one_then_ipe_raised():
     params = _get_default_mask_parameters()
     params["masking_char"] = "string_not_character"
@@ -109,6 +127,18 @@ def test_when_from_end_is_bad_typed_then_ipe_raised():
         InvalidParamError,
         match="Invalid parameter value for from_end. "
         "Expecting 'boolean', but got 'string'.",
+    ):
+        Mask().validate(params)
+
+
+def test_when_from_end_is_a_falsy_non_boolean_then_ipe_raised():
+    params = _get_default_mask_parameters()
+    params["from_end"] = 0
+
+    with pytest.raises(
+        InvalidParamError,
+        match="Invalid parameter value for from_end. "
+        "Expecting 'boolean', but got 'number'.",
     ):
         Mask().validate(params)
 
