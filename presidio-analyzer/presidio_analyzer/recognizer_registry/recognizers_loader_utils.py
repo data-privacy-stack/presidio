@@ -612,6 +612,14 @@ class RecognizerListLoader:
             a validated configuration can be passed as keyword arguments.
         :raises TypeError: If an entry is neither a mapping nor a recognizer name.
         """
+        # Imported here: the configuration layer builds on this module.
+        from presidio_analyzer.input_validation.recognizer_identity import (
+            DEFAULT_NAME,
+            DERIVED_NAME,
+            GIVEN_NAME,
+            derived_name,
+        )
+
         recognizer_instances = []
         predefined, custom = RecognizerListLoader._split_recognizers(recognizers)
 
@@ -664,6 +672,12 @@ class RecognizerListLoader:
                 new_conf = RecognizerListLoader._filter_recognizer_fields(
                     recognizer_conf, to_exclude=predefined_to_exclude
                 )
+                # An entry that selects its class with class_name and sets no
+                # name gets one derived from the class and the model.
+                name_source = GIVEN_NAME
+                if new_conf.get("name") is None:
+                    new_conf["name"] = derived_name(recognizer_cls, new_conf)
+                    name_source = DERIVED_NAME
 
                 kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
                     new_conf, language_conf, recognizer_cls
@@ -672,6 +686,7 @@ class RecognizerListLoader:
                 recognizer = RecognizerListLoader._instantiate_recognizer(
                     recognizer_cls, kwargs
                 )
+                recognizer.name_source = name_source
                 if has_score_thresholds:
                     recognizer.score_thresholds = score_thresholds
                 RecognizerListLoader._apply_global_regex_flags(
@@ -693,6 +708,9 @@ class RecognizerListLoader:
                     supported_languages=supported_languages,
                 )
                 for recognizer in custom_recognizers:
+                    recognizer.name_source = (
+                        GIVEN_NAME if new_conf.get("name") is not None else DEFAULT_NAME
+                    )
                     if has_score_thresholds:
                         recognizer.score_thresholds = score_thresholds
                     RecognizerListLoader._apply_global_regex_flags(

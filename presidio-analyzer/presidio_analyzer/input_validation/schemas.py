@@ -123,7 +123,8 @@ class ConfigurationValidator:
         validate_recognizer_entry). An omitted score_thresholds keeps the
         recognizer's own thresholds, while an explicit value, including null,
         replaces them. Recognizer-specific dump rules drop None values, so an
-        explicit null is put back.
+        explicit null is put back. An entry without a name is dumped without
+        one (see PredefinedRecognizerConfig), so the registry derives it again.
         """
         unset = set(type(recognizer).recognizer_parameters) - (
             recognizer.model_fields_set

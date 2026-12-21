@@ -109,6 +109,9 @@ class BaseRecognizerConfig(BaseModel):
     """Base validation for all recognizer configuration types.
 
     :param name: Instance name used in analysis results. Defaults to class name.
+    An entry that selects its class with ``class_name`` may leave it out: the
+    registry derives it from the class and, for a class that takes
+    ``model_name``, the model.
     :param class_name: Python class name for lookup. If not provided, uses 'name'.
     :param enabled: Whether the recognizer is enabled
     :param type: Type of recognizer (predefined/custom)
@@ -214,8 +217,9 @@ class BaseRecognizerConfig(BaseModel):
         )
 
         if user_provided_both:
+            name = self.name if self.name is not None else self.class_name
             raise ValueError(
-                f"Recognizer {self.name} has both "
+                f"Recognizer {name} has both "
                 "'supported_entity' and 'supported_entities' specified."
             )
 
@@ -401,10 +405,29 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
     """Configuration for predefined recognizers.
 
     A recognizer's entries are validated by its subclass of this model, which
-    ``derive_config_model`` builds from the recognizer's constructor.
+    ``derive_config_model`` builds from the recognizer's constructor. There, an
+    entry that selects its class with ``class_name`` may leave ``name`` out.
     """
 
     type: str = Field(default="predefined", description="Type of recognizer")
+
+    @model_serializer(mode="wrap")
+    def drop_missing_name(self, handler: SerializerFunctionWrapHandler):
+        """Leave out a name the entry doesn't set, so it's derived again."""
+        data = handler(self)
+        if isinstance(data, dict) and data.get("name") is None:
+            data.pop("name", None)
+        return data
+
+    @model_validator(mode="after")
+    def validate_name_or_class_name(self):
+        """Require the class an entry without a name derives its name from."""
+        if self.name is None and self.class_name is None:
+            raise ValueError(
+                "A predefined recognizer entry needs a 'name', or a 'class_name' "
+                "to derive its name from."
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_predefined_recognizer_exists(self):

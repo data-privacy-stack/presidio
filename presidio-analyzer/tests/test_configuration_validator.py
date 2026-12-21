@@ -16,6 +16,8 @@ from presidio_analyzer.input_validation import (
     LemmaContextAwareEnhancerConfig,
     PhraseContextAwareEnhancerConfig,
 )
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+from tests.identity_model_recognizer import IdentityModelRecognizer  # noqa: F401
 
 # ========== Language Code Validation Tests ==========
 
@@ -874,3 +876,33 @@ def test_validated_text_chunker_has_only_the_parameters_it_sets():
         "chunker_type": "character",
         "chunk_size": 200,
     }
+
+
+def test_validated_dump_keeps_a_derived_name_derived():
+    """Validated again, an entry without a name still has no name of its own.
+
+    So two recognizers of one model, one of them without a name, are reported
+    as they were before the dump.
+    """
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": [
+                {"class_name": "IdentityModelRecognizer"},
+                {"class_name": "IdentityModelRecognizer", "name": "second"},
+            ],
+        }
+    )
+
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistryProvider(
+            registry_configuration=validated
+        ).create_recognizer_registry()
+
+    assert str(error.value) == (
+        "Recognizers are identified by their name and language: 2 "
+        "IdentityModelRecognizer recognizers run the same model in one language, "
+        "and not every one of them has a name of its own. Give each recognizer its "
+        "own name, and list each language once."
+    )

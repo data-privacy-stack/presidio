@@ -20,6 +20,9 @@ from presidio_analyzer.context_aware_enhancers import (
     LemmaContextAwareEnhancer,
     PhraseContextAwareEnhancer,
 )
+from presidio_analyzer.input_validation.recognizer_identity import (
+    check_recognizer_identities,
+)
 from presidio_analyzer.nlp_engine import (
     NlpArtifacts,
     NlpEngine,
@@ -208,13 +211,19 @@ class AnalyzerEngine:
             languages,
         )
         registry = copy.copy(registry)
-        registry.recognizers = list(registry.recognizers) + [
+        nlp_recognizers = [
             nlp_recognizer_cls(
                 supported_language=language,
                 supported_entities=self.nlp_engine.get_supported_entities(),
             )
             for language in languages
         ]
+        check_recognizer_identities(
+            nlp_recognizers,
+            existing=registry.recognizers,
+            strict=getattr(registry, "strict", False),
+        )
+        registry.recognizers = list(registry.recognizers) + nlp_recognizers
         registry.nlp_recognizer_from_engine = None
         return registry
 

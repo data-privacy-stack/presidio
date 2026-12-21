@@ -1,0 +1,25 @@
+"""A synthetic recognizer that runs a named model, for tests of recognizer names."""
+
+from presidio_analyzer import PatternRecognizer
+
+
+class IdentityModelRecognizer(PatternRecognizer):
+    """Detect ``REF1234`` as a recognizer of the model ``model_name`` would.
+
+    It stands for a recognizer that wraps a model library, such as
+    GLiNERRecognizer, without loading a model.
+    """
+
+    def __init__(
+        self,
+        model_name="example/default",
+        name=None,
+        supported_language="en",
+    ):
+        self.model_name = model_name
+        super().__init__(
+            name=name,
+            supported_entity="IDENTITY_REFERENCE",
+            supported_language=supported_language,
+            deny_list=["REF1234"],
+        )

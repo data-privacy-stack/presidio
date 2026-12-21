@@ -70,6 +70,22 @@ constructor. When reviewing:
   that is text: an entry can hold a secret, such as a token in `model_kwargs`.
   Keep `hide_input_in_errors` on every model.
 
+## Recognizer names
+
+- A predefined entry with `class_name` and no `name` gets a name derived from
+  the class and its `model_name` (`recognizer_identity.derived_name`); an
+  explicit `null` name stays an error. Keep the derived name out of dumps of
+  the entry (they leave `name` out), so validating a dump derives it again
+  instead of reading it as a name the user chose.
+- Two recognizers that share a name in one language, or that run the same
+  model in one language without a name of their own each, warn by default
+  and fail with `strict: true`, through `report_identity_problems` only. The
+  check runs on what actually loads, and every way of adding recognizers to a
+  registry goes through it; flag a new one that appends to
+  `registry.recognizers` directly. Only an unnamed custom `PatternRecognizer`
+  is exempt, keeping its default name.
+- A message never repeats a derived name: it holds the model.
+
 ## `extra` must be a deliberate choice
 
 - `extra="forbid"` for closed configs (`TextChunkerConfig`,

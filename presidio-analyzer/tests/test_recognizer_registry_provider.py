@@ -919,3 +919,74 @@ def test_registry_validation_error_does_not_repeat_configured_values():
         RecognizerRegistryProvider(registry_configuration=configuration)
 
     assert "hf_secret_value" not in f"{error.value} {error.value.__cause__}"
+
+
+def _provider_registry(recognizers, nlp_engine, **settings):
+    return RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "global_regex_flags": 26,
+            "recognizers": recognizers,
+            **settings,
+        },
+        nlp_engine=nlp_engine,
+    ).create_recognizer_registry()
+
+
+def test_disabled_entry_removes_only_the_recognizer_it_names(en_es_spacy_engine):
+    """Another instance of the disabled entry's class stays."""
+    registry = _provider_registry(
+        [
+            {"name": "CreditCardRecognizer", "enabled": False},
+            {"name": "MyCards", "class_name": "CreditCardRecognizer"},
+        ],
+        en_es_spacy_engine,
+    )
+
+    assert sorted(
+        (type(recognizer).__name__, recognizer.name, recognizer.supported_language)
+        for recognizer in registry.recognizers
+    ) == [
+        ("CreditCardRecognizer", "MyCards", "en"),
+        ("SpacyRecognizer", "SpacyRecognizer", "en"),
+        ("SpacyRecognizer", "SpacyRecognizer", "es"),
+    ]
+
+
+def test_disabled_nlp_entry_with_its_own_name_keeps_the_engine_recognizer_out(
+    en_es_spacy_engine,
+):
+    registry = _provider_registry(
+        [
+            "EmailRecognizer",
+            {
+                "name": "spacy_off",
+                "class_name": "SpacyRecognizer",
+                "supported_language": "en",
+                "enabled": False,
+            },
+        ],
+        en_es_spacy_engine,
+    )
+
+    assert sorted(
+        (type(recognizer).__name__, recognizer.supported_language)
+        for recognizer in registry.recognizers
+    ) == [("EmailRecognizer", "en"), ("SpacyRecognizer", "es")]
+
+
+def test_nlp_recognizer_the_provider_adds_is_checked_with_the_others(
+    en_es_spacy_engine,
+):
+    with pytest.raises(ValueError) as error:
+        _provider_registry(
+            [{"name": "SpacyRecognizer", "class_name": "CreditCardRecognizer"}],
+            en_es_spacy_engine,
+            strict=True,
+        )
+
+    assert str(error.value) == (
+        "Recognizers are identified by their name and language: 2 recognizers are "
+        "named 'SpacyRecognizer' in one language. Give each recognizer its own "
+        "name, and list each language once."
+    )

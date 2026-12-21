@@ -36,6 +36,7 @@ from typing import (
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     StrictBool,
     TypeAdapter,
     ValidationError,
@@ -197,19 +198,23 @@ def validate_recognizer_entry(
     kept unless it's null. A null setting whose parameter doesn't accept None
     keeps the constructor default, as before; a null one that accepts None is
     passed on as None. An enabled entry has to set the settings, and the
-    entity, that the recognizer's own constructor requires. Messages name
-    keys, never their values.
+    entity, that the recognizer's own constructor requires. An enabled entry
+    with an empty name is reported as a recognizer that can't be told apart
+    (see ``recognizer_identity``): a strict registry rejects it, and otherwise
+    a warning names the problem. Messages name keys, never their values.
 
     :param model: The model of the entry's recognizer, from
         :func:`derive_config_model` or :func:`custom_config_model`.
     :param entry: The entry as configured, with its type.
-    :param strict: Whether the registry rejects unknown keys.
+    :param strict: Whether the registry rejects unknown keys, and entries with
+        an empty name.
     :param reject_set_unknown_keys: Whether to reject an enabled entry's unknown
         keys that aren't null, unless the recognizer passes them through, as
         its constructor did when they reached it.
     :return: The validated entry.
     :raises ValueError: If a key isn't text, if a strict registry's entry has
-        an unknown key, or if the entry isn't valid for its model.
+        an unknown key or an empty name, or if the entry isn't valid for its
+        model.
     """
     _reject_keys_that_are_not_text(entry)
     entry = dict(entry)
@@ -233,6 +238,16 @@ def validate_recognizer_entry(
     for key in unknown:
         if not passes_through or entry[key] is None:
             del entry[key]
+
+    name = entry.get("name")
+    if isinstance(name, str) and not name.strip() and _enabled(entry):
+        # Imported here: recognizer_identity builds on this module.
+        from .recognizer_identity import report_identity_problems
+
+        report_identity_problems(
+            [f"An entry of {model.recognizer_class.__name__} has an empty name."],
+            strict,
+        )
 
     parameters = model.recognizer_parameters
     for name, parameter in parameters.items():
@@ -327,6 +342,16 @@ def _derive_model(
             field_type = Optional[field_type]
         annotations[name] = field_type
         namespace[name] = _yaml_default(parameter, field_type)
+    if base is PredefinedRecognizerConfig:
+        # An entry that selects its class with class_name may leave its name
+        # out, and the registry derives one (see recognizer_identity). A name
+        # that is set has to be text, as before: the None default only marks
+        # an entry without one, and isn't validated. A dump leaves it out (see
+        # PredefinedRecognizerConfig), so validating the dump derives it again.
+        annotations["name"] = str
+        namespace["name"] = Field(
+            default=None, description="Instance name for the recognizer"
+        )
     namespace["__annotations__"] = annotations
 
     bases = (base,) if rules is None else (base, rules)
@@ -385,8 +410,8 @@ def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfi
     if entry.enabled and missing:
         recognizer = model.recognizer_class.__name__
         raise ValueError(
-            f"{recognizer} entry '{entry.name}' doesn't set {missing}, which "
-            f"{recognizer} requires."
+            f"{_entry_subject(model, {'name': entry.name})} doesn't set {missing}, "
+            f"which {recognizer} requires."
         )
     return entry
 

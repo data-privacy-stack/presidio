@@ -112,8 +112,9 @@ creating the analyzer, change `analyzer.registry`.
 
   - `supported_languages`: A list of supported languages that the analyzer will support. In case this field is missing, a recognizer will be created for each supported language provided to the `AnalyzerEngine`. 
   In addition to the language code, this field also contains a list of context words, which increases confidence in the detection in case it is found in the surroundings of a detected entity (as seen in the credit card example above).
-  - `type`: this could be either predefined or custom. As this is optional, if not stated otherwise, the default type is custom.
-  - `name`: Different per the type of the recognizer. For predefined recognizers, this is the class name as defined in presidio, while for custom recognizers, it will be set as the name of the recognizer.
+  - `type`: either predefined or custom. When omitted, an entry with `patterns` or `deny_list` is custom, and any other entry is predefined.
+  - `class_name`: the predefined recognizer class to create. When omitted, `name` selects the class.
+  - `name`: the name of the recognizer, which appears in its results. A predefined entry with `class_name` can leave it out (see [Recognizer names](#recognizer-names)); a custom entry needs one.
   - `patterns`: a list of objects of type `Pattern` that contains a name, score and regex that define matching patterns.
   - `enabled`: enables or disables the recognizer.
   - `supported_entity`: the detected entity associated by the recognizer.
@@ -255,6 +256,45 @@ recognizers:
       - ["-", ""]
       - [" ", ""]
 ```
+
+## Recognizer names
+
+A recognizer is identified by its name and language: the name appears in every
+result the recognizer returns. A predefined entry that selects its class with
+`class_name` can leave `name` out. Its name is then the class name, followed by
+the model for a recognizer that runs one, such as
+`GLiNERRecognizer:urchade/gliner_multi_pii-v1`. The model is kept as
+configured, so a model loaded from a local path puts that path in the results;
+set `name` to keep it out. An entry that sets `name` keeps it.
+
+Two recognizers shouldn't share a name in one language, and recognizers of one
+class that run the same model in one language each need a name of their own:
+
+```yaml
+supported_languages: [en]
+recognizers:
+  - class_name: GLiNERRecognizer
+    model_name: urchade/gliner_multi_pii-v1
+    name: gliner_sensitive
+    threshold: 0.3
+  - class_name: GLiNERRecognizer
+    model_name: urchade/gliner_multi_pii-v1
+    name: gliner_conservative
+    threshold: 0.7
+```
+
+A configuration that breaks these rules, or that gives an entry an empty name,
+still loads, with a warning that names the problem. The next major release will
+reject it; `strict: true` rejects it now. Only the recognizers that load count:
+a disabled entry, or a language or country the registry doesn't load, can't
+collide. Recognizers added to the registry later, in Python, are checked against
+the ones it holds, and a registry loaded with `strict: true` rejects them too. A
+custom `PatternRecognizer` added without a name keeps its default name, as
+before, and isn't checked for a shared name. A recognizer built in Python has a
+name of its own when it isn't its class's default name.
+
+A disabled entry removes only the recognizer it names, in its languages: other
+instances of its class stay.
 
 ## Using a custom registry file with the Presidio Analyzer server
 

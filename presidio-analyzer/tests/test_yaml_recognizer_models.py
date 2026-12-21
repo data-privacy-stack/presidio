@@ -5,6 +5,7 @@ import pytest
 from presidio_analyzer.input_validation import derive_config_model
 from presidio_analyzer.predefined_recognizers import (
     AzureOpenAILangExtractRecognizer,
+    EmailRecognizer,
     GLiNERRecognizer,
     HuggingFaceNerRecognizer,
 )
@@ -1186,3 +1187,61 @@ def test_registry_entry_must_name_an_existing_predefined_class(entry, expected):
         RecognizerRegistryConfig(recognizers=[entry])
 
     assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [expected]
+
+
+IDENTITY_PROBLEM = (
+    "Recognizers are identified by their name and language: An entry of "
+    "EmailRecognizer has an empty name. Give each recognizer its own name, and "
+    "list each language once."
+)
+
+
+def test_registry_entry_with_an_empty_name_loads_with_a_warning():
+    with pytest.warns(DeprecationWarning) as record:
+        config = RecognizerRegistryConfig(
+            recognizers=[{"class_name": "EmailRecognizer", "name": " "}]
+        )
+
+    assert [
+        str(w.message)
+        for w in record
+        if str(w.message).startswith("Recognizers are identified")
+    ] == [
+        IDENTITY_PROBLEM
+        + " This will be rejected in the next major release; set strict: true in "
+        "the registry configuration to reject it now."
+    ]
+    assert config.recognizers[0].name == " "
+
+
+def test_strict_registry_rejects_an_entry_with_an_empty_name():
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(
+            strict=True, recognizers=[{"class_name": "EmailRecognizer", "name": ""}]
+        )
+
+    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [
+        (("recognizers",), f"Value error, {IDENTITY_PROBLEM}")
+    ]
+
+
+def test_entry_name_set_to_null_is_still_rejected():
+    """Only an entry that leaves its name out gets a derived one."""
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(
+            recognizers=[{"class_name": "EmailRecognizer", "name": None}]
+        )
+
+    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [
+        (("recognizers", "name"), "Input should be a valid string")
+    ]
+
+
+def test_entry_built_from_a_recognizer_model_needs_a_name_or_a_class_name():
+    with pytest.raises(ValidationError) as error:
+        derive_config_model(EmailRecognizer)()
+
+    assert [e["msg"] for e in error.value.errors()] == [
+        "Value error, A predefined recognizer entry needs a 'name', or a "
+        "'class_name' to derive its name from."
+    ]

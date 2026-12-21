@@ -98,6 +98,10 @@ touching the layer**. The short version:
   an error into a warning. Presence drives application: an omitted setting
   keeps the constructor default, and an explicit `null` reaches the
   constructor only where the parameter accepts `None`.
+- Recognizers must be told apart by name and language: an entry with
+  `class_name` and no `name` gets one derived from the class and model, and
+  shared names or repeated models without names of their own warn by default
+  and fail with `strict: true`.
 - Validate at parse time with actionable messages, and never break existing
   YAML — legacy singular fields, bare-string entries, and inferred `type` all
   stay supported.

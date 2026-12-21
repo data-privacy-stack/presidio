@@ -1,5 +1,6 @@
 # ruff: noqa: D103,D205,E501,F841,I001
 
+import warnings
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer, UsSsnRecognizer
+from tests.identity_model_recognizer import IdentityModelRecognizer
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
@@ -1071,3 +1073,101 @@ def test_deprecated_kr_alias_still_loads_its_recognizers():
     # The three entries that only declare ``ko`` are built and then dropped,
     # so nothing survives under a language the registry never asked for.
     assert {rec.supported_language for rec in registry.recognizers} == {"kr"}
+
+
+IDENTITY_PREFIX = "Recognizers are identified by their name and language: "
+
+
+def _added_with_identity_warnings(registry, add):
+    """Run ``add`` on the registry; return the identity warnings it raised."""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        add(registry)
+    return [
+        str(w.message) for w in record if str(w.message).startswith(IDENTITY_PREFIX)
+    ]
+
+
+def test_adding_a_named_recognizer_of_a_model_already_loaded_without_a_name_warns():
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [{"class_name": "IdentityModelRecognizer"}],
+        }
+    ).create_recognizer_registry()
+
+    messages = _added_with_identity_warnings(
+        registry,
+        lambda r: r.add_recognizer(IdentityModelRecognizer(name="second")),
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "2 IdentityModelRecognizer recognizers run the same model in one "
+        "language, and not every one of them has a name of its own. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
+    assert [r.name for r in registry.recognizers] == [
+        "IdentityModelRecognizer:example/default",
+        "second",
+    ]
+
+
+def test_custom_pattern_recognizers_added_without_names_keep_them_without_warning():
+    registry = RecognizerRegistry()
+
+    def add(r):
+        r.add_recognizer(PatternRecognizer(supported_entity="X", deny_list=["a"]))
+        for entity, word in (("TITLE", "Mr."), ("HONORIFIC", "Sir")):
+            r.add_pattern_recognizer_from_dict(
+                {"supported_entity": entity, "supported_language": "en", "deny_list": [word]}
+            )
+
+    assert _added_with_identity_warnings(registry, add) == []
+    assert [r.name for r in registry.recognizers] == ["PatternRecognizer"] * 3
+
+
+def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():
+    zip_dict = {
+        "name": "Zip code Recognizer",
+        "supported_entity": "ZIP",
+        "supported_language": "en",
+        "deny_list": ["98052"],
+    }
+    registry = RecognizerRegistry()
+    registry.add_pattern_recognizer_from_dict(dict(zip_dict))
+
+    messages = _added_with_identity_warnings(
+        registry, lambda r: r.add_pattern_recognizer_from_dict(dict(zip_dict))
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'Zip code Recognizer' in one language. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
+    assert [r.name for r in registry.recognizers] == ["Zip code Recognizer"] * 2
+
+
+def test_strict_registry_rejects_an_addition_it_cant_tell_apart():
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": ["UsSsnRecognizer"],
+        }
+    ).create_recognizer_registry()
+
+    with pytest.raises(ValueError) as error:
+        registry.add_recognizer(UsSsnRecognizer())
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'UsSsnRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once."
+    )
+    assert [type(r).__name__ for r in registry.recognizers] == ["UsSsnRecognizer"]

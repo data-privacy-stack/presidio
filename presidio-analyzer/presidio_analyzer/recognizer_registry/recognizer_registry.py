@@ -46,6 +46,13 @@ class RecognizerRegistry:
     disabled there. It adds them to its own copy of the registry, so this
     registry is not changed.
 
+    A recognizer added to the registry is checked against the ones it holds: a
+    deprecation warning names two recognizers that share a name in one
+    language, or that run the same model in one language without a name of
+    their own each (see ``recognizer_identity``). ``strict``, which a registry
+    loaded from a configuration takes from the configuration's ``strict`` key,
+    makes such an addition raise a ValueError instead.
+
     :param recognizers: An optional list of recognizers,
     that will be available instead of the predefined recognizers
     :param global_regex_flags: regex flags to be used in regex matching,
@@ -58,6 +65,7 @@ class RecognizerRegistry:
     #: Set on the class so subclasses that override __init__ still have them.
     loaded_from_configuration: bool = False
     nlp_recognizer_from_engine: Optional[Dict[str, List[str]]] = None
+    strict: bool = False
 
     def __init__(
         self,
@@ -124,7 +132,7 @@ class RecognizerRegistry:
         else:
             supported_languages = nlp_engine.get_supported_languages()
 
-        self.recognizers.extend(
+        self._add_checked(
             [
                 self._create_nlp_recognizer(
                     nlp_engine=nlp_engine, supported_language=supported_language
@@ -178,7 +186,7 @@ class RecognizerRegistry:
         )
         recognizers = RecognizerListLoader.get(**configuration)
 
-        self.recognizers.extend(recognizers)
+        self._add_checked(list(recognizers))
         self.add_nlp_recognizer(nlp_engine=nlp_engine)
 
     @staticmethod
@@ -312,12 +320,30 @@ class RecognizerRegistry:
         """
         Add a new recognizer to the list of recognizers.
 
+        The recognizer is checked against the ones the registry holds (see the
+        class description). A custom ``PatternRecognizer`` added without a name
+        keeps its default name and isn't checked for a shared name, as before.
+
         :param recognizer: Recognizer to add
+        :raises ValueError: If the registry is ``strict`` and the recognizer
+            can't be told apart from one it holds.
         """
         if not isinstance(recognizer, EntityRecognizer):
             raise ValueError("Input is not of type EntityRecognizer")
 
-        self.recognizers.append(recognizer)
+        self._add_checked([recognizer])
+
+    def _add_checked(self, recognizers: List[EntityRecognizer]) -> None:
+        """Add recognizers after checking that they can be told apart."""
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation.recognizer_identity import (
+            check_recognizer_identities,
+        )
+
+        check_recognizer_identities(
+            recognizers, existing=self.recognizers, strict=self.strict
+        )
+        self.recognizers.extend(recognizers)
 
     def remove_recognizer(
         self, recognizer_name: str, language: Optional[str] = None
@@ -369,6 +395,11 @@ class RecognizerRegistry:
         >>> recognizer = { "name": "Titles Recognizer", "supported_language": "en","supported_entity": "TITLE", "deny_list": ["Mr.","Mrs."]}
         >>> registry.add_pattern_recognizer_from_dict(recognizer)
         """  # noqa: E501
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation.recognizer_identity import (
+            DEFAULT_NAME,
+            GIVEN_NAME,
+        )
 
         recognizer_config = recognizer_dict.copy()
         has_score_thresholds = "score_thresholds" in recognizer_config
@@ -376,6 +407,9 @@ class RecognizerRegistry:
             recognizer_config.pop("score_thresholds", None)
         )
         recognizer = PatternRecognizer.from_dict(recognizer_config)
+        recognizer.name_source = (
+            GIVEN_NAME if recognizer_config.get("name") is not None else DEFAULT_NAME
+        )
         if has_score_thresholds:
             recognizer.score_thresholds = score_thresholds
         self.add_recognizer(recognizer)
