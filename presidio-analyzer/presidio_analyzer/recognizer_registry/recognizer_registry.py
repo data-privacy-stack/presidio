@@ -7,6 +7,7 @@ import regex as re
 import yaml
 
 from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer.file_utils import read_utf8_file
 from presidio_analyzer.nlp_engine import (
     NlpEngine,
     NoOpNlpEngine,
@@ -374,8 +375,7 @@ class RecognizerRegistry:
         """
 
         try:
-            with open(yml_path) as stream:
-                yaml_recognizers = yaml.safe_load(stream)
+            yaml_recognizers = yaml.safe_load(read_utf8_file(yml_path))
 
             for yaml_recognizer in yaml_recognizers["recognizers"]:
                 self.add_pattern_recognizer_from_dict(yaml_recognizer)
