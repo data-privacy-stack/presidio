@@ -77,9 +77,7 @@ class RecognizerResult(PIIEntity):
 
         :return: int
         """
-        return hash(
-            f"{str(self.start)} {str(self.end)} {str(self.score)} {self.entity_type}"
-        )
+        return hash((self.start, self.end, self.score, str(self.entity_type)))
 
     def __str__(self) -> str:
         """Return a string representation of the instance."""

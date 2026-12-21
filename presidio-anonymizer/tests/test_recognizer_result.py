@@ -109,11 +109,12 @@ def test_given_different_recognizer_result_then_they_are_not_equal(
     assert first != second
 
 
-def test_given_recognizer_result_then_their_hash_is_equal():
-    first = create_recognizer_result("entity", 0, 0, 10)
-    second = create_recognizer_result("entity", 0, 0, 10)
+def test_equal_scores_from_json_deduplicate_in_sets():
+    first = create_recognizer_result("PERSON", 1, 0, 10)
+    second = create_recognizer_result("PERSON", 1.0, 0, 10)
 
-    assert first.__hash__() == second.__hash__()
+    assert first == second
+    assert len({first, second}) == 1
 
 
 @pytest.mark.parametrize(
