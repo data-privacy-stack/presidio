@@ -74,6 +74,9 @@ class RecognizerRegistry:
         global_regex_flags: Optional[int] = re.DOTALL | re.MULTILINE | re.IGNORECASE,
         supported_languages: Optional[List[str]] = None,
     ):
+        if recognizers is not None and iter(recognizers) is recognizers:
+            # Read once below, so keep what a one-shot iterator holds.
+            recognizers = list(recognizers)
         if recognizers:
             self.recognizers = recognizers
         else:

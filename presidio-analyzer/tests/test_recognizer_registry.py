@@ -1196,6 +1196,17 @@ def test_registry_created_with_recognizers_it_cant_tell_apart_warns():
     ]
 
 
+def test_registry_created_from_an_iterator_keeps_its_recognizers():
+    registry = RecognizerRegistry(
+        recognizers=iter([UsSsnRecognizer(), PatternRecognizer("X", deny_list=["a"])])
+    )
+
+    assert [r.name for r in registry.recognizers] == [
+        "UsSsnRecognizer",
+        "PatternRecognizer",
+    ]
+
+
 def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():
     zip_dict = {
         "name": "Zip code Recognizer",
