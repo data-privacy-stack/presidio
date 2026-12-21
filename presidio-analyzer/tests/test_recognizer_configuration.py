@@ -707,3 +707,20 @@ def test_unknown_key_in_a_mapping_that_is_not_a_dict_is_rejected():
 
 def test_variadic_entities_parameter_is_not_required():
     assert _build({"name": "VariadicEntitiesRecognizer"}).supported_entities == []
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "DerivedOptionRecognizer", "custom_optino": None},
+        {"name": "DerivedOptionRecognizer", "custom_optino": "v", "enabled": False},
+        {"name": "zip", "supported_entity": "ZIP", "deny_list": ["1"], "label": "v"},
+    ],
+    ids=["null", "disabled", "custom"],
+)
+def test_mapping_keys_that_never_reached_a_constructor_are_ignored(entry):
+    with pytest.warns(DeprecationWarning):
+        RecognizerRegistryProvider(
+            registry_configuration=_configuration(MappingProxyType(entry))
+        )
+

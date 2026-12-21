@@ -887,8 +887,9 @@ class RecognizerRegistryConfig(BaseModel):
                 parsed_recognizers.append(recognizer)
                 continue
 
-            # Another mapping than a dict used to pass its unknown keys to the
-            # constructor, which rejected them, so they stay an error.
+            # Another mapping than a dict used to pass the unknown keys of an
+            # enabled predefined entry to the constructor, which rejected those
+            # that aren't null, so they stay an error.
             not_a_dict = isinstance(recognizer, Mapping) and not isinstance(
                 recognizer, dict
             )
@@ -956,12 +957,14 @@ class RecognizerRegistryConfig(BaseModel):
                         f"Invalid recognizer type: {recognizer_type}. "
                         f"Must be 'predefined' or 'custom'."
                     )
-                passes_through = model.model_config.get("extra") == "allow"
                 parsed_recognizers.append(
                     validate_recognizer_entry(
                         model,
                         recognizer,
-                        strict=strict or (not_a_dict and not passes_through),
+                        strict=strict,
+                        reject_set_unknown_keys=(
+                            not_a_dict and recognizer_type == "predefined"
+                        ),
                     )
                 )
                 continue

@@ -184,7 +184,10 @@ def custom_config_model() -> Type[CustomRecognizerConfig]:
 
 
 def validate_recognizer_entry(
-    model: Type[BaseRecognizerConfig], entry: Mapping[str, Any], strict: bool
+    model: Type[BaseRecognizerConfig],
+    entry: Mapping[str, Any],
+    strict: bool,
+    reject_set_unknown_keys: bool = False,
 ) -> BaseRecognizerConfig:
     """Validate a registry entry with the model derived for its recognizer.
 
@@ -201,6 +204,9 @@ def validate_recognizer_entry(
         :func:`derive_config_model` or :func:`custom_config_model`.
     :param entry: The entry as configured, with its type.
     :param strict: Whether the registry rejects unknown keys.
+    :param reject_set_unknown_keys: Whether to reject an enabled entry's unknown
+        keys that aren't null, unless the recognizer passes them through, as
+        its constructor did when they reached it.
     :return: The validated entry.
     :raises ValueError: If a key isn't text, if a strict registry's entry has
         an unknown key, or if the entry isn't valid for its model.
@@ -211,6 +217,10 @@ def validate_recognizer_entry(
     if unknown and strict:
         raise ValueError(_unknown_keys_message(model, entry, unknown))
     passes_through = model.model_config.get("extra") == "allow"
+    if unknown and reject_set_unknown_keys and not passes_through and _enabled(entry):
+        set_keys = [key for key in unknown if entry[key] is not None]
+        if set_keys:
+            raise ValueError(_unknown_keys_message(model, entry, set_keys))
     if unknown and not passes_through:
         message = (
             f"{_unknown_keys_message(model, entry, unknown)} These keys are "
@@ -230,6 +240,17 @@ def validate_recognizer_entry(
             del entry[name]
 
     return model.model_validate(entry)
+
+
+def _enabled(entry: Mapping[str, Any]) -> bool:
+    """Return whether an entry as configured is enabled, as its model reads it.
+
+    A value the model rejects counts as enabled; the model reports it.
+    """
+    try:
+        return TypeAdapter(bool).validate_python(entry.get("enabled", True))
+    except ValidationError:
+        return True
 
 
 def _cached_model(
