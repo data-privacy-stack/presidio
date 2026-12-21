@@ -1630,3 +1630,46 @@ def test_yaml_entry_can_be_renamed_via_class_name():
     ).create_recognizer_registry()
 
     assert [r.name for r in registry.recognizers] == ["MyRenamedSsnRecognizer"]
+
+
+def test_loader_takes_a_validated_configuration_as_keyword_arguments():
+    from presidio_analyzer.input_validation import ConfigurationValidator
+
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": ["CreditCardRecognizer"],
+        }
+    )
+
+    recognizers = RecognizerListLoader.get(**validated)
+
+    assert [type(recognizer).__name__ for recognizer in recognizers] == [
+        "CreditCardRecognizer"
+    ]
+
+
+def test_custom_entry_keeps_its_own_regex_flags():
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "global_regex_flags": GLOBAL_REGEX_FLAGS,
+            "recognizers": [
+                {
+                    "name": "CaseSensitiveReference",
+                    "supported_entity": "REFERENCE",
+                    "deny_list": ["REF1234"],
+                    "global_regex_flags": re.DOTALL,
+                }
+            ],
+        }
+    ).create_recognizer_registry()
+
+    (recognizer,) = registry.recognizers
+    assert recognizer.global_regex_flags == re.DOTALL
+    assert recognizer.analyze("ref1234", entities=["REFERENCE"]) == []
+    assert [
+        (result.start, result.end, result.score)
+        for result in recognizer.analyze("REF1234", entities=["REFERENCE"])
+    ] == [(0, 7, 1.0)]

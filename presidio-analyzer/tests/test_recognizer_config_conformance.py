@@ -26,12 +26,13 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import re
+import warnings
 from typing import Any, Dict, List, Set, Tuple, Type
 
 import pytest
 from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer.input_validation import ConfigurationValidator
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
-    CONFIG_MODEL_MAP,
     BaseRecognizerConfig,
     CustomRecognizerConfig,
     PredefinedRecognizerConfig,
@@ -360,6 +361,23 @@ def test_shipped_entry_fields_reach_constructed_recognizer(
             assert instance.score_thresholds == expected_thresholds
 
 
+def test_shipped_registry_validates_in_strict_mode():
+    """Every key of every shipped entry is a registry key or a setting.
+
+    A strict registry rejects any other key while the configuration is
+    validated, before any recognizer is built.
+    """
+    configuration = dict(DEFAULT_CONF_DATA, strict=True)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+            configuration
+        )
+
+    assert len(validated["recognizers"]) == len(DEFAULT_CONF_DATA["recognizers"])
+
+
 # ---------------------------------------------------------------------------
 # Story 4: per-class round-trip and no-silent-drop tests
 # ---------------------------------------------------------------------------
@@ -379,39 +397,33 @@ REQUIRED_KWARGS: Dict[str, Dict[str, Any]] = {
     # strictly required for construction to succeed -- supplied anyway for a
     # realistic entry, per this dict's own purpose.
     "HuggingFaceNerRecognizer": {"model_name": "dslim/bert-base-NER"},
+    # A base class for ZaMobileNumberRecognizer and ZaTelephoneNumberRecognizer,
+    # whose constructor has no default for either setting.
+    "ZaPhoneNumberRecognizer": {
+        "supported_entity": "ZA_PHONE_NUMBER",
+        "target_classification": "mobile",
+    },
 }
 
 # Environment variables a class's constructor reads directly (not via a
 # registry YAML kwarg) and needs set to construct without real credentials.
 REQUIRED_ENV: Dict[str, Dict[str, str]] = {
     # AzureHealthDeidRecognizer needs either a `client` instance or these two
-    # env vars to build its default Azure client. `client` cannot be
-    # supplied through a registry entry -- the schema
-    # (`PredefinedRecognizerConfig`) has no `client` field and silently
-    # drops unknown keys -- so the env-var path is the only one reachable
-    # from configuration, and the only one this test can exercise.
+    # env vars to build its default Azure client. YAML can't express a
+    # `client` instance, so the env-var path is the only one reachable from
+    # configuration, and the only one this test can exercise.
     "AzureHealthDeidRecognizer": {
         "AHDS_ENDPOINT": "https://fake.endpoint.example",
         "ENV": "development",
     },
-    # Same shape as AzureHealthDeidRecognizer above: azure_ai_key /
-    # azure_ai_endpoint are real constructor parameters, but
-    # AzureAILanguageRecognizer also has no dedicated entry in
-    # CONFIG_MODEL_MAP, so PredefinedRecognizerConfig's default
-    # extra="ignore" drops them if passed as registry kwargs. The
-    # constructor's own env-var fallback is the only reachable path.
+    # AzureAILanguageRecognizer falls back to these env vars when its
+    # azure_ai_key / azure_ai_endpoint settings are omitted; the env vars keep
+    # fake credentials out of the entry.
     "AzureAILanguageRecognizer": {
         "AZURE_AI_KEY": "fake-key",
         "AZURE_AI_ENDPOINT": "https://fake.endpoint.example",
     },
 }
-
-# Classes whose constructor accepts `context` but do not apply it to the
-# constructed instance -- see BasicLangExtractRecognizer's own docstring
-# ("context ... optional, currently not used by LLM recognizers"). Like a class
-# that does not accept `context` at all, such a class logs a WARNING naming
-# itself and the key, and the instance keeps the base-class default, ``[]``.
-CONTEXT_NOT_APPLIED = {"BasicLangExtractRecognizer"}
 
 # Classes that cannot be constructed through a `type: predefined` registry
 # entry at all, even with REQUIRED_KWARGS -- not a config-layer gap, but a
@@ -429,12 +441,6 @@ NOT_LOADABLE_AS_PREDEFINED_ENTRY = {
     # ("... is marked as 'predefined' but contains 'patterns' or
     # 'deny_list' ..."), so no predefined entry can ever supply them.
     "PatternRecognizer",
-    # Requires `target_classification` positionally, with no default and no
-    # schema field to set it from (base `PredefinedRecognizerConfig` has
-    # none, and no CONFIG_MODEL_MAP entry adds one) -- a base class for
-    # subclassing (ZaMobileNumberRecognizer, ZaTelephoneNumberRecognizer),
-    # never meant to be named directly in configuration.
-    "ZaPhoneNumberRecognizer",
 }
 
 
@@ -464,15 +470,13 @@ def test_not_loadable_as_predefined_entry_names_only_real_classes():
 
 # The specific error each class in NOT_LOADABLE_AS_PREDEFINED_ENTRY raises
 # when actually named in a ``type: predefined`` entry -- not "abstract" in
-# the ``inspect.isabstract`` sense (none of these three are: each one
-# defines concrete, if trivial, ``analyze``/``load`` and can be instantiated
-# directly in Python), but structurally unreachable from a predefined
-# registry entry, as proven below rather than only documented in the
-# set's own comment.
+# the ``inspect.isabstract`` sense (neither is: each one defines concrete, if
+# trivial, ``analyze``/``load`` and can be instantiated directly in Python),
+# but structurally unreachable from a predefined registry entry, as proven
+# below rather than only documented in the set's own comment.
 NOT_LOADABLE_AS_PREDEFINED_ENTRY_ERRORS: Dict[str, Tuple[Type[Exception], str]] = {
     "LocalRecognizer": (TypeError, "supported_entities"),
     "PatternRecognizer": (ValueError, "patterns or with deny list"),
-    "ZaPhoneNumberRecognizer": (TypeError, "target_classification"),
 }
 
 
@@ -528,8 +532,8 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
     For a class that does not accept ``context`` (a multi-entity recognizer),
     the entry must still load: the loader drops the key, logs a WARNING
     naming the class, and the instance keeps the base-class default ``[]``.
-    A class in ``CONTEXT_NOT_APPLIED`` accepts the key but logs the same kind
-    of WARNING itself.
+    A class whose ``APPLIES_CONTEXT`` is False accepts the key but logs the
+    same kind of WARNING itself.
     """
     _skip_if_optional_dependency_missing(cls)
     for name, value in REQUIRED_ENV.get(cls.__name__, {}).items():
@@ -569,7 +573,7 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
         and cls.__name__ in r.getMessage()
         and "'context'" in r.getMessage()
     ]
-    if not accepts_context or cls.__name__ in CONTEXT_NOT_APPLIED:
+    if not accepts_context or not cls.APPLIES_CONTEXT:
         assert instance.context == [], (
             f"{cls.__name__}: does not apply context, so the instance must "
             f"keep the base-class default"
@@ -586,12 +590,6 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
             f"{cls.__name__}: context did not reach the constructed instance"
         )
     assert instance.score_thresholds == {"default": 0.42}
-
-
-def test_context_not_applied_names_only_real_classes():
-    """Guard ``CONTEXT_NOT_APPLIED`` against stale entries."""
-    names = {cls.__name__ for cls in CONCRETE_RECOGNIZER_CLASSES}
-    assert CONTEXT_NOT_APPLIED <= names
 
 
 def test_entry_context_is_dropped_for_bare_language_list():
@@ -642,19 +640,12 @@ def test_entry_context_is_dropped_for_bare_language_list():
     )
 
 
-@pytest.mark.xfail(strict=True, reason="flipped in turn 06 (derived schema)")
 def test_unknown_key_is_not_silent(caplog):
     """An unknown registry key must never be silently dropped.
 
-    Today it is: ``PredefinedRecognizerConfig`` (the schema
-    ``CreditCardRecognizer`` and most predefined recognizers validate
-    against) leaves pydantic's default ``extra="ignore"``, so an
-    unrecognized key such as ``no_such_key`` disappears at parse time with
-    no error and no log line -- exactly the silent-drop failure mode this
-    whole suite exists to catch. Turn 06 (derived schema) is expected to
-    make this fail loudly instead; ``xfail(strict=True)`` means this test
-    starts *failing* the moment that happens, forcing the xfail marker to be
-    removed rather than silently masking the fix forever.
+    The model derived from the recognizer's constructor reports it: a
+    registry that isn't strict warns, naming the key, and a strict one
+    rejects the entry.
     """
     configuration = {
         "global_regex_flags": GLOBAL_REGEX_FLAGS,
@@ -738,14 +729,10 @@ def _constructor_default(cls: type, param_name: str) -> Any:
 
 
 # Config model paired with the recognizer class it validates entries for.
-# CONFIG_MODEL_MAP covers the per-class models; CustomRecognizerConfig is the
-# schema for a ``type: custom`` entry, which always builds a PatternRecognizer.
-MODEL_CLASS_PAIRS = [
-    (CustomRecognizerConfig, PatternRecognizer),
-] + [
-    (model, RecognizerListLoader.get_existing_recognizer_cls(class_name))
-    for class_name, model in sorted(CONFIG_MODEL_MAP.items())
-]
+# CustomRecognizerConfig is the schema for a ``type: custom`` entry, which
+# always builds a PatternRecognizer; its defaults are written by hand. The
+# models derive_config_model builds take theirs from the constructors.
+MODEL_CLASS_PAIRS = [(CustomRecognizerConfig, PatternRecognizer)]
 
 
 def _default_drift_cases() -> List[Tuple[type, type, str]]:
@@ -777,17 +764,15 @@ DEFAULT_DRIFT_CASES = _default_drift_cases()
 def test_schema_default_matches_constructor_default(model, cls, field_name):
     """A schema default that reaches a constructor must match its default.
 
-    A field whose schema default is not None survives the loader's
-    ``exclude_none`` dump, so it is passed to the constructor even when the
-    YAML entry omits the key -- overriding the class default with whatever the
+    A registry key of a custom entry, such as ``deny_list_score``, is dumped
+    with its schema default even when the YAML entry omits it, so it is passed
+    to the constructor -- overriding the class default with whatever the
     schema happens to say. The two defaults live in different files with
     nothing tying them together, so they drift silently: ``deny_list_score``
     defaulted to 0.0 in the schema against 1.0 on ``PatternRecognizer``, which
-    made every YAML-defined deny list score 0.0 and detect nothing.
-
-    Until presence rather than value drives application, the only thing
-    keeping the two in step is that they hold the same literal. This asserts
-    it.
+    made every YAML-defined deny list score 0.0 and detect nothing. A setting
+    derived from a constructor is passed only when the entry sets it, and its
+    schema default must still describe the constructor's.
     """
     schema_default = model.model_fields[field_name].get_default(
         call_default_factory=False
@@ -796,9 +781,8 @@ def test_schema_default_matches_constructor_default(model, cls, field_name):
 
     assert schema_default == constructor_default, (
         f"{model.__name__}.{field_name} defaults to {schema_default!r} but "
-        f"{cls.__name__}.__init__ defaults it to {constructor_default!r}. An "
-        f"entry omitting '{field_name}' is built with the schema's value, so "
-        f"these must match until application becomes presence-aware"
+        f"{cls.__name__}.__init__ defaults it to {constructor_default!r}; "
+        f"they must match"
     )
 
 

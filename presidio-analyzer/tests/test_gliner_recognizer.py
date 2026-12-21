@@ -615,6 +615,46 @@ def test_gliner_flat_option_warns_with_typo_suggestion_and_still_reaches_library
     assert gliner_library.from_pretrained.call_args.kwargs[option] == "sentinel"
 
 
+@pytest.mark.usefixtures("gliner_must_not_load")
+def test_gliner_flat_option_is_rejected_in_a_strict_registry():
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "strict": True,
+                "recognizers": [
+                    {
+                        "name": "GLiNERRecognizer",
+                        "model_name": "example/model",
+                        "local_files_only": True,
+                    }
+                ],
+            }
+        )
+
+    message = error.value.__cause__.errors()[0]["msg"].removeprefix("Value error, ")
+    assert message.startswith(
+        "GLiNERRecognizer entry 'GLiNERRecognizer' doesn't take "
+        "['local_files_only']. Accepted keys: ["
+    )
+    assert "'model_kwargs'" in message
+
+
+def test_gliner_singular_entity_next_to_entity_mapping_is_ignored(gliner_library):
+    # GLiNERRecognizer takes supported_entities only, so the registry drops the
+    # singular key and entity_mapping decides, as before.
+    (recognizer,) = _build_gliner(
+        "yaml",
+        {
+            "model_name": "example/model",
+            "supported_entity": "LOCATION",
+            "entity_mapping": {"person": "PERSON"},
+        },
+    )
+
+    assert recognizer.supported_entities == ["PERSON"]
+    assert recognizer.gliner_labels == ["person"]
+
+
 def test_gliner_subclass_flat_option_typo_suggests_a_gliner_parameter(
     gliner_library,
 ):

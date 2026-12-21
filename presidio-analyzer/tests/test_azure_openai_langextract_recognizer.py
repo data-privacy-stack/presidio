@@ -10,6 +10,7 @@ except ImportError:
 
 import openai
 from presidio_analyzer.predefined_recognizers import AzureOpenAILangExtractRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.predefined_recognizers.third_party.azure_openai_provider import AzureOpenAILanguageModel
 
 
@@ -500,3 +501,38 @@ class TestAzureOpenAILangExtractRecognizerParameterConfiguration:
             assert call_kwargs["language_model_params"]["azure_deployment"] == "gpt-4o"
             assert call_kwargs["language_model_params"]["api_key"] == "test-key"
 
+
+def test_registry_entry_unknown_key_still_fails_and_strict_rejects_it_while_parsing():
+    """Registry entries always passed every key to this constructor.
+
+    So an unknown key keeps failing when the recognizer is built, as before,
+    and a strict registry rejects it while the configuration is parsed.
+    """
+    entry = {"name": "AzureOpenAILangExtractRecognizer", "no_such_key": 1}
+
+    provider = RecognizerRegistryProvider(
+        registry_configuration={"supported_languages": ["en"], "recognizers": [entry]}
+    )
+    with pytest.raises(TypeError) as build_error:
+        provider.create_recognizer_registry()
+    with pytest.raises(ValueError) as parse_error:
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "strict": True,
+                "recognizers": [entry],
+            }
+        )
+
+    assert str(build_error.value) == (
+        "AzureOpenAILangExtractRecognizer.__init__() got an unexpected keyword "
+        "argument 'no_such_key'"
+    )
+    assert (
+        parse_error.value.__cause__.errors()[0]["msg"]
+        .removeprefix("Value error, ")
+        .startswith(
+            "AzureOpenAILangExtractRecognizer entry 'AzureOpenAILangExtractRecognizer'"
+            " doesn't take ['no_such_key']."
+        )
+    )

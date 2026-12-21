@@ -432,6 +432,20 @@ def test_validation_keeps_score_thresholds_only_when_the_entry_sets_it(
     ) == expected
 
 
+def test_validated_entry_has_only_the_settings_the_entry_sets():
+    """Omitted settings stay omitted, so recognizers keep their own defaults."""
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {
+            "supported_languages": ["en"],
+            "recognizers": [{"name": "GLiNERRecognizer", "threshold": 0.4}],
+        }
+    )
+
+    recognizer = validated["recognizers"][0]
+    assert recognizer["threshold"] == 0.4
+    assert {"flat_ner", "model_name", "text_chunker"}.isdisjoint(recognizer)
+
+
 def test_analyzer_config_minimal():
     """Test minimal valid analyzer configuration."""
     valid_config = {

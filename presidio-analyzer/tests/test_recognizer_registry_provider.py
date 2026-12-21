@@ -659,6 +659,52 @@ def test_provider_preserves_omissions_and_applies_explicit_thresholds(
     assert analyzer.analyze("Record REF123X.", language="en") == []
 
 
+def test_strict_registry_applies_score_thresholds_to_a_class_without_that_parameter():
+    # ConfigDefaultsRecognizer's constructor has no score_thresholds parameter:
+    # the registry key is applied after construction, and isn't unknown.
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": [
+                {
+                    "name": "ConfigDefaultsRecognizer",
+                    "score_thresholds": {"CONFIG_EXAMPLE": 0.6},
+                }
+            ],
+        }
+    ).create_recognizer_registry()
+
+    assert registry.recognizers[0].score_thresholds == {"CONFIG_EXAMPLE": 0.6}
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+    results = analyzer.analyze("Record REF1234.", language="en")
+    assert [
+        (result.entity_type, result.start, result.end, result.score)
+        for result in results
+    ] == THRESHOLD_TEST_MATCH
+
+
+def test_predefined_entry_country_code_must_match_the_class():
+    provider = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [{"name": "UsSsnRecognizer", "country_code": "uk"}],
+        }
+    )
+
+    with pytest.raises(ValueError) as error:
+        provider.create_recognizer_registry()
+
+    assert str(error.value) == (
+        "Recognizer 'UsSsnRecognizer': YAML ``country_code: 'uk'`` disagrees with "
+        "class-level ``UsSsnRecognizer.COUNTRY_CODE = 'us'``. The class attribute "
+        "is the source of truth — update one to match the other."
+    )
+
+
 def test_provider_keeps_inferred_type_when_given_an_existing_config_model():
     provider = RecognizerRegistryProvider(
         registry_configuration={

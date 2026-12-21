@@ -1,6 +1,7 @@
 import pytest
 
 from presidio_analyzer.predefined_recognizers.generic.phone_recognizer import PhoneRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from tests import assert_result, assert_result_with_textual_explanation
 
 
@@ -157,3 +158,73 @@ def test_get_supported_entities():
     configured_phone_recognizer = PhoneRecognizer(supported_entity=entity_name)
     configured_supported_entities = configured_phone_recognizer.get_supported_entities()
     assert configured_supported_entities == [entity_name]
+
+
+def _phone_registry(entry, languages=("en",), strict=False):
+    return RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": list(languages),
+            "strict": strict,
+            "recognizers": [{"type": "predefined", **entry}],
+        }
+    )
+
+
+def _rejection(entry, strict=False):
+    with pytest.raises(ValueError) as error:
+        _phone_registry(entry, strict=strict)
+    return error.value.__cause__.errors()[0]["msg"].removeprefix("Value error, ")
+
+
+def test_yaml_regions_and_leniency_reach_the_recognizer_and_find_national_numbers():
+    registry = _phone_registry(
+        {
+            "name": "PhoneRecognizer",
+            "supported_languages": ["es"],
+            "supported_regions": ["es"],
+            "leniency": 2,
+        },
+        languages=["es"],
+    ).create_recognizer_registry()
+
+    (recognizer,) = registry.recognizers
+    assert (recognizer.supported_regions, recognizer.leniency) == (["ES"], 2)
+    results = recognizer.analyze("Teléfono: 912 345 678", ["PHONE_NUMBER"])
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PHONE_NUMBER", 10, 21, 0.4)
+    ]
+
+
+@pytest.mark.parametrize(
+    "settings,message",
+    [
+        (
+            {"supported_regions": ["UK"]},
+            "'supported_regions' has codes that aren't phone regions, at index [0]. "
+            "Use ISO 3166-1 alpha-2 codes, for example 'GB' for the United Kingdom "
+            "or 'ES' for Spain.",
+        ),
+        (
+            {"supported_regions": []},
+            "'supported_regions' is empty, so the recognizer would never match. List "
+            "at least one region, for example [ES], or remove the key to use the "
+            "default regions.",
+        ),
+        ({"leniency": 4}, "'leniency' must be from 0 (most lenient) to 3 (strictest)."),
+    ],
+)
+def test_invalid_yaml_regions_or_leniency_are_rejected(settings, message):
+    assert _rejection({"name": "PhoneRecognizer", **settings}) == message
+
+
+def test_phone_rules_check_only_the_settings_a_subclass_takes():
+    # ZaMobileNumberRecognizer takes leniency but not supported_regions.
+    za_mobile = {"name": "ZaMobileNumberRecognizer", "supported_languages": ["en"]}
+
+    assert _rejection({**za_mobile, "leniency": 7}) == (
+        "'leniency' must be from 0 (most lenient) to 3 (strictest)."
+    )
+    assert _rejection({**za_mobile, "supported_regions": ["ZA"]}, strict=True).startswith(
+        "ZaMobileNumberRecognizer entry 'ZaMobileNumberRecognizer' doesn't take "
+        "['supported_regions']."
+    )

@@ -2,6 +2,12 @@
 # ruff: noqa: D103,E501,F841,I001
 
 import pytest
+from presidio_analyzer.input_validation import derive_config_model
+from presidio_analyzer.predefined_recognizers import (
+    AzureOpenAILangExtractRecognizer,
+    GLiNERRecognizer,
+    HuggingFaceNerRecognizer,
+)
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
     BaseRecognizerConfig,
     CustomRecognizerConfig,
@@ -354,7 +360,10 @@ def test_langextract_config_selected_via_class_name():
 
 
 def test_langextract_config_azure_variant_selected():
-    """AzureOpenAILangExtractRecognizer also maps to the LangExtract config model."""
+    """An AzureOpenAILangExtractRecognizer entry keeps ``config_path``.
+
+    It's validated by the model derived from that class's constructor.
+    """
     config = RecognizerRegistryConfig(
         supported_languages=["en"],
         recognizers=[
@@ -367,7 +376,9 @@ def test_langextract_config_azure_variant_selected():
         ],
     )
     recognizer = config.recognizers[0]
-    assert isinstance(recognizer, LangExtractRecognizerConfig)
+    assert isinstance(
+        recognizer, derive_config_model(AzureOpenAILangExtractRecognizer)
+    )
     assert recognizer.config_path == "/path/to/azure_config.yml"
 
 
@@ -824,7 +835,6 @@ def test_custom_recognizer_with_language_no_global_languages():
 def test_recognizer_registry_config_custom_name_with_hf_class():
     """Test that class_name takes priority over name for config selection."""
     from presidio_analyzer.input_validation.yaml_recognizer_models import (
-        HuggingFaceRecognizerConfig,
         RecognizerRegistryConfig,
     )
 
@@ -844,7 +854,7 @@ def test_recognizer_registry_config_custom_name_with_hf_class():
     config = RecognizerRegistryConfig(**registry_config)
     recognizer = config.recognizers[0]
 
-    assert isinstance(recognizer, HuggingFaceRecognizerConfig)
+    assert isinstance(recognizer, derive_config_model(HuggingFaceNerRecognizer))
     assert recognizer.name == "CustomKoreanWorker"
     assert recognizer.class_name == "HuggingFaceNerRecognizer"
     assert recognizer.model_name == "TestModel/Ner"
@@ -853,7 +863,6 @@ def test_recognizer_registry_config_custom_name_with_hf_class():
 def test_gliner_recognizer_config_model_name():
     """Test that GLiNERRecognizer model_name is preserved through config validation."""
     from presidio_analyzer.input_validation.yaml_recognizer_models import (
-        GLiNERRecognizerConfig,
         RecognizerRegistryConfig,
     )
 
@@ -874,7 +883,7 @@ def test_gliner_recognizer_config_model_name():
     config = RecognizerRegistryConfig(**registry_config)
     recognizer = config.recognizers[0]
 
-    assert isinstance(recognizer, GLiNERRecognizerConfig)
+    assert isinstance(recognizer, derive_config_model(GLiNERRecognizer))
     assert recognizer.model_name == "custom/gliner-model"
     assert recognizer.threshold == 0.5
     assert recognizer.flat_ner is False
@@ -1050,3 +1059,53 @@ def test_recognizer_config_error_does_not_repeat_configured_values():
         )
 
     assert "hf_secret_value" not in str(error.value)
+
+
+def test_gliner_entry_settings_are_converted_to_their_constructor_types():
+    from presidio_analyzer.input_validation import ConfigurationValidator
+
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": [
+                {
+                    "name": "GLiNERRecognizer",
+                    "flat_ner": "false",
+                    "load_onnx_model": "0",
+                    "threshold": "0.5",
+                }
+            ],
+        }
+    )["recognizers"][0]
+
+    assert validated["flat_ner"] is False
+    assert validated["load_onnx_model"] is False
+    assert validated["threshold"] == 0.5
+    assert type(validated["threshold"]) is float
+
+
+def test_hf_label_mapping_must_map_labels_to_entity_names():
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(
+            recognizers=[
+                {
+                    "name": "HuggingFaceNerRecognizer",
+                    "model_name": "example/model",
+                    "label_mapping": {"PER": 1},
+                }
+            ]
+        )
+
+    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [
+        (("recognizers", "label_mapping", "PER"), "Input should be a valid string")
+    ]
+
+
+def test_config_model_map_is_deprecated():
+    with pytest.warns(DeprecationWarning, match="CONFIG_MODEL_MAP is deprecated"):
+        from presidio_analyzer.input_validation.yaml_recognizer_models import (
+            CONFIG_MODEL_MAP,
+        )
+
+    assert CONFIG_MODEL_MAP["BasicLangExtractRecognizer"] is LangExtractRecognizerConfig
