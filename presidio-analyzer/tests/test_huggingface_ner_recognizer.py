@@ -1224,3 +1224,14 @@ def test_hf_malformed_access_token_is_rejected_without_repeating_it(
         "whitespace or control characters. Remove them: the library would repeat "
         "such a token in its error messages."
     )
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize("token", ["hf_example", True])
+def test_hf_well_formed_access_token_reaches_the_pipeline(hf_library, source, token):
+    _build_hf(
+        source,
+        {"model_name": "example/model", "device": "cpu", "model_kwargs": {"token": token}},
+    )
+
+    assert hf_library.call_args.kwargs["token"] == token

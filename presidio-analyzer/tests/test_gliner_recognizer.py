@@ -823,3 +823,21 @@ def test_gliner_malformed_access_token_is_rejected_without_repeating_it(
         "characters. Remove them: the library would repeat such a token in its "
         "error messages."
     )
+
+
+@pytest.mark.filterwarnings("ignore:GLiNERRecognizer received flat options")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "options,token",
+    [
+        ({"token": "hf_example"}, "hf_example"),
+        ({"model_kwargs": {"token": "hf_example"}}, "hf_example"),
+        ({"model_kwargs": {"token": True}}, True),
+    ],
+)
+def test_gliner_well_formed_access_token_reaches_from_pretrained(
+    gliner_library, source, options, token
+):
+    _build_gliner(source, {"model_name": "example/model", **options})
+
+    assert gliner_library.from_pretrained.call_args.kwargs["token"] == token
