@@ -108,7 +108,7 @@ def test_gstin_validation(text, expected_len, recognizer, entities):
         ("27ABCDE1234F1Y5", False),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", False),   # Missing checksum
         ("27ABCDE1234F1Z0", True),   # Valid
-        ("27ABCDE1234F1Z0", True),   # Valid with different case
+        ("07pqrst6789K1Zy", True),   # Valid with different case, letter check character
         ("27AAPFU0939F1ZV", True),   # Valid, check character V
         ("27AAPFU0939F1ZA", False),  # Wrong check character
         ("27ABCDE1234F1Z5", False),  # Wrong check character
