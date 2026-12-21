@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from presidio_analyzer import PatternRecognizer
 
-from .recognizer_configuration import constructor_parameters
+from .recognizer_configuration import constructor_parameters, nullable_settings
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -31,7 +31,8 @@ def model_identity(recognizer_cls: type, settings: Mapping[str, Any]) -> Optiona
     """Return the model that a registry entry runs, without loading it.
 
     It's the entry's ``model_name``, or the constructor's default when the
-    entry doesn't set one.
+    entry doesn't set one. A ``null`` reaches the constructor, and so means no
+    model, only where the parameter accepts None, as the registry applies it.
 
     :param recognizer_cls: The recognizer class of the entry.
     :param settings: The entry's settings.
@@ -42,6 +43,9 @@ def model_identity(recognizer_cls: type, settings: Mapping[str, Any]) -> Optiona
     if parameter is None:
         return None
     model = settings.get("model_name")
+    explicit_null = "model_name" in settings and model is None
+    if explicit_null and "model_name" in nullable_settings(recognizer_cls):
+        return None
     if model is None and parameter.default is not inspect.Parameter.empty:
         model = parameter.default
     return model if isinstance(model, str) and model.strip() else None
@@ -66,10 +70,10 @@ def derived_name(recognizer_cls: type, settings: Mapping[str, Any]) -> str:
 def name_source(recognizer: Any) -> str:
     """Return how a recognizer got its name: given, derived or by default.
 
-    A recognizer built from a registry entry or a dictionary records it. A
-    recognizer built in Python counts as given a name unless its name is its
-    class's default: the default of its constructor's ``name`` parameter, or
-    else the class name.
+    It's what the recognizer recorded (see ``EntityRecognizer.name_source``).
+    One that recorded nothing, because its constructor passed on a name of its
+    own, counts as given a name unless that name is its class's default: the
+    default of its constructor's ``name`` parameter, or else the class name.
 
     :param recognizer: The recognizer.
     :return: GIVEN_NAME, DERIVED_NAME or DEFAULT_NAME.
@@ -91,13 +95,15 @@ def check_recognizer_identities(
 ) -> None:
     """Report recognizers that can't be told apart by their name and language.
 
-    Two recognizers can't share a name in one language, unless one of them is
-    a custom ``PatternRecognizer`` that was given no name (see
-    :func:`name_source`): such legacy additions keep their default name, as
-    before. Recognizers of one class that run the same model in one language
+    A recognizer needs a name that isn't empty, and two recognizers can't
+    share a name in one language, unless one of them is a custom
+    ``PatternRecognizer`` that was given no name (see :func:`name_source`):
+    such legacy additions keep their default name, as before. Recognizers of
+    one class that run the same model (their ``model_name``) in one language
     each need a name of their own: one that wasn't derived or left at the
     class's default. Only the problems that involve ``recognizers`` are
     reported, so a registry can check what it adds against what it holds.
+    Names and languages that aren't text aren't compared.
 
     :param recognizers: The recognizers to check.
     :param existing: The recognizers already in the registry.
@@ -109,13 +115,22 @@ def check_recognizer_identities(
     if not new:
         return
     new_ids = {id(recognizer) for recognizer in new}
-    candidates = list(existing) + new
 
-    by_name: Dict[Tuple[Any, Any], List[Any]] = defaultdict(list)
-    by_model: Dict[Tuple[type, str, Any], List[Any]] = defaultdict(list)
-    for recognizer in candidates:
-        language = recognizer.supported_language
-        by_name[(recognizer.name, language)].append(recognizer)
+    problems = []
+    by_name: Dict[Tuple[str, str], List[Any]] = defaultdict(list)
+    by_model: Dict[Tuple[type, str, str], List[Any]] = defaultdict(list)
+    for recognizer in list(existing) + new:
+        name = getattr(recognizer, "name", None)
+        language = getattr(recognizer, "supported_language", None)
+        if not isinstance(language, str):
+            continue
+        if isinstance(name, str) and not name.strip():
+            if id(recognizer) in new_ids:
+                problems.append(
+                    f"A recognizer of {type(recognizer).__name__} has an empty name."
+                )
+        elif isinstance(name, str):
+            by_name[(name, language)].append(recognizer)
         model = getattr(recognizer, "model_name", None)
         if isinstance(model, str) and model.strip():
             by_model[(type(recognizer), model, language)].append(recognizer)
@@ -132,19 +147,22 @@ def check_recognizer_identities(
     def involves_new(group: List[Any]) -> bool:
         return len(group) > 1 and any(id(r) in new_ids for r in group)
 
-    problems = []
     for (name, _), group in by_name.items():
         if not involves_new(group):
             continue
+        # A custom pattern recognizer that recorded getting no name.
         checked = [
             r
             for r in group
-            if not (type(r) is PatternRecognizer and source(r) == DEFAULT_NAME)
+            if not (
+                type(r) is PatternRecognizer
+                and getattr(r, "name_source", None) == DEFAULT_NAME
+            )
         ]
         if not involves_new(checked):
             continue
-        if any(source(r) == DERIVED_NAME for r in checked):
-            # A derived name holds the model, which a message doesn't repeat.
+        if any(source(r) == DERIVED_NAME and name != type(r).__name__ for r in checked):
+            # A name derived with a model holds it; a message doesn't repeat it.
             classes = sorted({type(r).__name__ for r in checked})
             problems.append(
                 f"{len(checked)} recognizers ({', '.join(classes)}) share a name "
@@ -155,11 +173,15 @@ def check_recognizer_identities(
                 f"{len(checked)} recognizers are named '{name}' in one language."
             )
     for (recognizer_cls, _, _), group in by_model.items():
+        names = {
+            r.name if isinstance(getattr(r, "name", None), str) else id(r)
+            for r in group
+        }
         if (
             not involves_new(group)
             or all(source(r) == GIVEN_NAME for r in group)
             # Reported above: they share a name.
-            or len({r.name for r in group}) == 1
+            or len(names) == 1
         ):
             continue
         problems.append(

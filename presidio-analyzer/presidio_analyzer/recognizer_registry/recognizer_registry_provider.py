@@ -114,13 +114,16 @@ class RecognizerRegistryProvider:
         recognizers = list(recognizers)
 
         self.__update_based_on_nlp_recognizer_conf(
-            recognizers, recognizers_conf, supported_languages
+            recognizers, recognizers_conf, supported_languages, bare_nlp_names
         )
 
-        # Checked on what the registry ends up with: disabled entries, and the
-        # languages and countries it doesn't load, can't collide.
+        # Checked on what the registry ends up with, so disabled entries, and
+        # the languages and countries it doesn't load, can't collide. The
+        # registry warns about recognizers it can't tell apart; a strict
+        # configuration rejects them before it's built.
         strict = self.configuration.get("strict", False)
-        check_recognizer_identities(recognizers, strict=strict)
+        if strict:
+            check_recognizer_identities(recognizers, strict=True)
 
         registry = RecognizerRegistry(
             recognizers=recognizers,
@@ -131,7 +134,9 @@ class RecognizerRegistryProvider:
         registry.strict = strict
         if self.nlp_engine is None and bare_nlp_names:
             registry.nlp_recognizer_from_engine = {
-                language: self.__disabled_recognizer_names(recognizers_conf, language)
+                language: self.__names_keeping_nlp_recognizer_out(
+                    recognizers_conf, language, bare_nlp_names
+                )
                 for language in supported_languages
             }
         registry.validate_nlp_engine_compatibility(self.nlp_engine)
@@ -154,6 +159,7 @@ class RecognizerRegistryProvider:
         recognizers: List[EntityRecognizer],
         recognizers_conf: Optional[Dict],
         supported_languages: List[str],
+        bare_nlp_names: List[str],
     ) -> None:
         """Update the list of recognizers based on the NLP recognizer configuration.
 
@@ -168,6 +174,7 @@ class RecognizerRegistryProvider:
         :param recognizers: List of recognizers to update.
         :param recognizers_conf: Configuration of the recognizers from the YAML file
         :param supported_languages: List of supported languages.
+        :param bare_nlp_names: The entries that list an NLP recognizer by name.
 
         :raises ValueError: If there are multiple enabled NLP recognizers
         in the configuration.
@@ -191,8 +198,8 @@ class RecognizerRegistryProvider:
                 recognizers=recognizers,
                 nlp_engine=nlp_engine,
                 language=language,
-                disabled_names=self.__disabled_recognizer_names(
-                    recognizers_conf, language
+                disabled_names=self.__names_keeping_nlp_recognizer_out(
+                    recognizers_conf, language, bare_nlp_names
                 ),
             )
             self.__remove_disabled_nlp_recognizers(
@@ -213,7 +220,8 @@ class RecognizerRegistryProvider:
 
         Update based on the NLP recognizer configuration for a specific language.
         The engine's NLP recognizer isn't added for a language where the
-        configuration disables its class (``disabled_names``).
+        configuration keeps its class out (``disabled_names``, see
+        ``__names_keeping_nlp_recognizer_out``).
         """
 
         nlp_recognizers = [
@@ -224,8 +232,6 @@ class RecognizerRegistryProvider:
 
         # Case 1: NLP recognizer is not in the list of recognizers
         if not nlp_recognizers:
-            # A configuration that disables the engine's recognizer class for
-            # this language keeps it out, as AnalyzerEngine does.
             nlp_recognizer_cls = RecognizerRegistry.get_nlp_recognizer(
                 nlp_engine=nlp_engine
             )
@@ -301,19 +307,49 @@ class RecognizerRegistryProvider:
         ]
 
     @staticmethod
+    def __names_keeping_nlp_recognizer_out(
+        recognizers_conf: List[Union[Dict[str, Any], str]],
+        language: str,
+        bare_nlp_names: List[str],
+    ) -> List[str]:
+        """Return the classes whose NLP recognizer stays out of the language.
+
+        Without a bare NLP recognizer name, the provider adds the engine's
+        recognizer unless an entry disabled for the language has its class, as
+        before. A bare name asks for the engine's recognizer, which is named
+        after its class, so only an entry disabled for the language with that
+        name keeps it out.
+        """
+        if not bare_nlp_names:
+            return RecognizerRegistryProvider.__disabled_recognizer_names(
+                recognizers_conf, language
+            )
+        return [
+            class_name
+            for class_name, name in RecognizerRegistryProvider.__disabled_identities(
+                recognizers_conf, language
+            )
+            if name == class_name
+        ]
+
+    @staticmethod
     def __disabled_identities(
         recognizers_conf: List[Union[Dict[str, Any], str]], language: str
     ) -> Set[Tuple[str, str]]:
         """Return the class name and name of each entry disabled for the language.
 
-        An entry without a name has the one the registry derives for it.
+        An entry without a name has the one the registry derives for it. A
+        custom entry builds a PatternRecognizer, whatever its ``class_name``,
+        and isn't taken: a disabled one builds nothing, as before.
         """
         identities = set()
         for rec_conf in recognizers_conf:
-            if RecognizerListLoader.is_recognizer_enabled(
-                rec_conf
-            ) or not RecognizerRegistryProvider.__applies_to_language(
-                rec_conf, language
+            if (
+                RecognizerListLoader.is_recognizer_enabled(rec_conf)
+                or rec_conf.get("type") != "predefined"
+                or not RecognizerRegistryProvider.__applies_to_language(
+                    rec_conf, language
+                )
             ):
                 continue
             class_name = RecognizerListLoader.get_recognizer_name(rec_conf)

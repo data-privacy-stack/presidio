@@ -269,7 +269,8 @@ which results and the analyzer server's API show; set `name` to keep it out.
 An entry that sets `name` keeps it.
 
 Two recognizers shouldn't share a name in one language, and recognizers of one
-class that run the same model in one language each need a name of their own:
+class that run the same model (`model_name`) in one language each need a name
+of their own:
 
 ```yaml
 supported_languages: [en]
@@ -288,14 +289,17 @@ A configuration that breaks these rules, or that gives an entry an empty name,
 still loads, with a warning that names the problem. The next major release will
 reject it; `strict: true` rejects it now. Only the recognizers that load count:
 a disabled entry, or a language or country the registry doesn't load, can't
-collide. Recognizers added to the registry later, in Python, are checked against
-the ones it holds, and a registry loaded with `strict: true` rejects them too. A
-custom `PatternRecognizer` added without a name keeps its default name, as
-before, and isn't checked for a shared name. A recognizer built in Python has a
-name of its own when it isn't its class's default name.
+collide. A registry created in Python checks the recognizers it's given, and
+recognizers added to a registry later are checked against the ones it holds; a
+registry loaded with `strict: true` rejects them. A custom `PatternRecognizer`
+added without a name keeps its default name, as before, and isn't checked for a
+shared name. A recognizer built in Python has a name of its own when it isn't
+its class's default name.
 
 A disabled entry removes only the recognizer it names, in its languages: other
-instances of its class stay.
+instances of its class stay. An NLP recognizer listed by its class name alone,
+such as `- SpacyRecognizer`, is kept out of a language only by a disabled entry
+with that name.
 
 ## Using a custom registry file with the Presidio Analyzer server
 

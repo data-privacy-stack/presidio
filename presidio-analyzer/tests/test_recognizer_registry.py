@@ -13,6 +13,7 @@ from presidio_analyzer import (
     PatternRecognizer,
     RecognizerRegistry,
 )
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
@@ -1084,7 +1085,10 @@ def _added_with_identity_warnings(registry, add):
         warnings.simplefilter("always")
         add(registry)
     return [
-        str(w.message) for w in record if str(w.message).startswith(IDENTITY_PREFIX)
+        str(w.message)
+        for w in record
+        if issubclass(w.category, DeprecationWarning)
+        and str(w.message).startswith(IDENTITY_PREFIX)
     ]
 
 
@@ -1122,11 +1126,74 @@ def test_custom_pattern_recognizers_added_without_names_keep_them_without_warnin
         r.add_recognizer(PatternRecognizer(supported_entity="X", deny_list=["a"]))
         for entity, word in (("TITLE", "Mr."), ("HONORIFIC", "Sir")):
             r.add_pattern_recognizer_from_dict(
-                {"supported_entity": entity, "supported_language": "en", "deny_list": [word]}
+                {
+                    "supported_entity": entity,
+                    "supported_language": "en",
+                    "deny_list": [word],
+                }
             )
 
     assert _added_with_identity_warnings(registry, add) == []
     assert [r.name for r in registry.recognizers] == ["PatternRecognizer"] * 3
+
+
+def test_custom_pattern_recognizers_given_the_default_name_are_checked():
+    registry = RecognizerRegistry()
+
+    def add(r):
+        for _ in range(2):
+            r.add_recognizer(
+                PatternRecognizer(
+                    supported_entity="X", deny_list=["a"], name="PatternRecognizer"
+                )
+            )
+
+    assert _added_with_identity_warnings(registry, add) == [
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'PatternRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [
+        {"name": ["deny"]},
+        {"name": b"deny"},
+        {"name": "deny", "supported_language": ["en"]},
+    ],
+    ids=["list-name", "bytes-name", "list-language"],
+)
+def test_recognizers_whose_name_or_language_isnt_text_are_added_unchecked(setting):
+    registry = RecognizerRegistry()
+
+    def add(r):
+        for _ in range(2):
+            r.add_recognizer(
+                PatternRecognizer(supported_entity="X", deny_list=["a"], **setting)
+            )
+
+    assert _added_with_identity_warnings(registry, add) == []
+    assert len(registry.recognizers) == 2
+
+
+def test_registry_created_with_recognizers_it_cant_tell_apart_warns():
+    messages = _added_with_identity_warnings(
+        None,
+        lambda _: RecognizerRegistry(
+            recognizers=[UsSsnRecognizer(), UsSsnRecognizer()]
+        ),
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'UsSsnRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
 
 
 def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():
@@ -1171,3 +1238,43 @@ def test_strict_registry_rejects_an_addition_it_cant_tell_apart():
         "recognizer its own name, and list each language once."
     )
     assert [type(r).__name__ for r in registry.recognizers] == ["UsSsnRecognizer"]
+
+
+def test_strict_registry_that_rejects_predefined_recognizers_is_unchanged():
+    """The NLP recognizer is checked with the predefined ones, before any is added."""
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": [
+                {"name": "SpacyRecognizer", "class_name": "CreditCardRecognizer"}
+            ],
+        }
+    ).create_recognizer_registry()
+
+    with pytest.raises(ValueError) as error:
+        registry.load_predefined_recognizers()
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'SpacyRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once."
+    )
+    assert [(type(r).__name__, r.name) for r in registry.recognizers] == [
+        ("CreditCardRecognizer", "SpacyRecognizer")
+    ]
+
+
+def test_predefined_recognizers_loaded_for_the_no_op_engine_get_no_nlp_recognizer():
+    with_no_op_engine = RecognizerRegistry()
+    with_no_op_engine.load_predefined_recognizers(
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
+    )
+    with_default_engine = RecognizerRegistry()
+    with_default_engine.load_predefined_recognizers()
+
+    assert [r.name for r in with_no_op_engine.recognizers] == [
+        r.name
+        for r in with_default_engine.recognizers
+        if not isinstance(r, SpacyRecognizer)
+    ]

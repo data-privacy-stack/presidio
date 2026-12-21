@@ -948,6 +948,31 @@ def test_bare_nlp_recognizer_name_gets_the_nlp_engine_recognizer_of_the_analyzer
     )
 
 
+def test_nlp_recognizer_an_analyzer_adds_is_checked_against_a_strict_registry(
+    spacy_nlp_engine,
+):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "global_regex_flags": 26,
+            "strict": True,
+            "recognizers": [
+                "SpacyRecognizer",
+                {"name": "SpacyRecognizer", "class_name": "CreditCardRecognizer"},
+            ],
+        }
+    ).create_recognizer_registry()
+
+    with pytest.raises(ValueError) as error:
+        AnalyzerEngine(registry=registry, nlp_engine=spacy_nlp_engine)
+
+    assert str(error.value) == (
+        "Recognizers are identified by their name and language: 2 recognizers are "
+        "named 'SpacyRecognizer' in one language. Give each recognizer its own "
+        "name, and list each language once."
+    )
+
+
 def test_registry_with_a_bare_nlp_recognizer_name_is_not_changed_by_analyzers(
     patient_name_spacy_engine, spacy_nlp_engine, no_op_nlp_engine
 ):

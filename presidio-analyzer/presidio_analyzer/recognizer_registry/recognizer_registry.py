@@ -46,12 +46,13 @@ class RecognizerRegistry:
     disabled there. It adds them to its own copy of the registry, so this
     registry is not changed.
 
-    A recognizer added to the registry is checked against the ones it holds: a
-    deprecation warning names two recognizers that share a name in one
-    language, or that run the same model in one language without a name of
-    their own each (see ``recognizer_identity``). ``strict``, which a registry
-    loaded from a configuration takes from the configuration's ``strict`` key,
-    makes such an addition raise a ValueError instead.
+    The recognizers a registry is created with are checked, and so is each one
+    added later, against the ones it holds: a deprecation warning names two
+    recognizers that share a name in one language, or that run the same model
+    in one language without a name of their own each (see
+    ``recognizer_identity``). ``strict``, which a registry loaded from a
+    configuration takes from the configuration's ``strict`` key, makes such an
+    addition raise a ValueError instead.
 
     :param recognizers: An optional list of recognizers,
     that will be available instead of the predefined recognizers
@@ -81,6 +82,12 @@ class RecognizerRegistry:
         self.supported_languages = (
             supported_languages if supported_languages is not None else ["en"]
         )
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation.recognizer_identity import (
+            check_recognizer_identities,
+        )
+
+        check_recognizer_identities(list(self.recognizers), strict=self.strict)
 
     def validate_nlp_engine_compatibility(
         self, nlp_engine: Optional[NlpEngine]
@@ -127,19 +134,23 @@ class RecognizerRegistry:
             logger.info("Skipping NLP recognizer registration for no-op NLP engine.")
             return
 
+        self._add_checked(self._nlp_recognizers(nlp_engine))
+
+    def _nlp_recognizers(
+        self, nlp_engine: Optional[NlpEngine]
+    ) -> List[SpacyRecognizer]:
+        """Create the NLP recognizer for each language of the engine."""
         if not nlp_engine:
             supported_languages = self.supported_languages
         else:
             supported_languages = nlp_engine.get_supported_languages()
 
-        self._add_checked(
-            [
-                self._create_nlp_recognizer(
-                    nlp_engine=nlp_engine, supported_language=supported_language
-                )
-                for supported_language in supported_languages
-            ]
-        )
+        return [
+            self._create_nlp_recognizer(
+                nlp_engine=nlp_engine, supported_language=supported_language
+            )
+            for supported_language in supported_languages
+        ]
 
     def load_predefined_recognizers(
         self,
@@ -184,10 +195,14 @@ class RecognizerRegistry:
         configuration = RecognizerConfigurationLoader.get(
             registry_configuration=registry_configuration
         )
-        recognizers = RecognizerListLoader.get(**configuration)
+        recognizers = list(RecognizerListLoader.get(**configuration))
 
-        self._add_checked(list(recognizers))
-        self.add_nlp_recognizer(nlp_engine=nlp_engine)
+        if isinstance(nlp_engine, NoOpNlpEngine):
+            self._add_checked(recognizers)
+            self.add_nlp_recognizer(nlp_engine=nlp_engine)
+            return
+        # Checked together, so a strict registry that rejects them is unchanged.
+        self._add_checked(recognizers + self._nlp_recognizers(nlp_engine))
 
     @staticmethod
     def get_nlp_recognizer(

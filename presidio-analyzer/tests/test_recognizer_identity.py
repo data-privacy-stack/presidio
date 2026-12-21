@@ -21,10 +21,13 @@ SAME_MODEL = (
 SAME_NAME = "2 recognizers are named 'IdentityModelRecognizer' in one language."
 
 AMBIGUOUS = [
-    pytest.param([{"name": "IdentityModelRecognizer"}] * 2, SAME_NAME, id="same-name"),
+    pytest.param(
+        [{"name": "IdentityModelRecognizer"}] * 2, SAME_NAME, 2, id="same-name"
+    ),
     pytest.param(
         ["IdentityModelRecognizer", {"name": "IdentityModelRecognizer"}],
         SAME_NAME,
+        2,
         id="bare-and-mapping",
     ),
     pytest.param(
@@ -33,6 +36,7 @@ AMBIGUOUS = [
             {"class_name": "IdentityModelRecognizer", "name": "explicit"},
         ],
         SAME_MODEL,
+        2,
         id="same-model-derived-and-given-names",
     ),
     pytest.param(
@@ -42,12 +46,26 @@ AMBIGUOUS = [
         ],
         "2 recognizers (IdentityModelRecognizer) share a name derived from their "
         "class and model in one language.",
+        2,
         id="same-derived-name",
+    ),
+    pytest.param(
+        ["CreditCardRecognizer", {"class_name": "CreditCardRecognizer"}],
+        "2 recognizers are named 'CreditCardRecognizer' in one language.",
+        2,
+        id="derived-name-without-a-model",
     ),
     pytest.param(
         [{"name": "IdentityModelRecognizer", "supported_languages": ["en", "en"]}],
         SAME_NAME,
+        2,
         id="language-listed-twice",
+    ),
+    pytest.param(
+        [{"class_name": "IdentityModelRecognizer", "name": " "}],
+        "A recognizer of IdentityModelRecognizer has an empty name.",
+        1,
+        id="empty-name",
     ),
 ]
 
@@ -66,7 +84,12 @@ def build_registry_recording_identity_warnings(*entries, **kwargs):
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter("always")
         registry = build_registry(*entries, **kwargs)
-    messages = [str(w.message) for w in record if str(w.message).startswith(PREFIX)]
+    messages = [
+        str(w.message)
+        for w in record
+        if issubclass(w.category, DeprecationWarning)
+        and str(w.message).startswith(PREFIX)
+    ]
     return registry, messages
 
 
@@ -81,6 +104,10 @@ def build_registry_recording_identity_warnings(*entries, **kwargs):
         (
             {"class_name": "IdentityModelRecognizer", "model_name": "example/other"},
             "IdentityModelRecognizer:example/other",
+        ),
+        (
+            {"class_name": "IdentityModelRecognizer", "model_name": None},
+            "IdentityModelRecognizer",
         ),
         ({"class_name": "IdentityModelRecognizer", "name": "my-model"}, "my-model"),
         ({"name": "IdentityModelRecognizer"}, "IdentityModelRecognizer"),
@@ -115,17 +142,19 @@ def test_recognizers_of_different_models_get_distinct_names_and_detect():
     ]
 
 
-@pytest.mark.parametrize("entries,problem", AMBIGUOUS)
-def test_recognizers_that_cant_be_told_apart_load_with_a_warning(entries, problem):
+@pytest.mark.parametrize("entries,problem,loaded", AMBIGUOUS)
+def test_recognizers_that_cant_be_told_apart_load_with_a_warning(
+    entries, problem, loaded
+):
     registry, messages = build_registry_recording_identity_warnings(*entries)
 
     assert messages == [PREFIX + problem + SUFFIX + WARNING_TAIL]
-    assert len(registry.recognizers) == 2
+    assert len(registry.recognizers) == loaded
 
 
-@pytest.mark.parametrize("entries,problem", AMBIGUOUS)
+@pytest.mark.parametrize("entries,problem,loaded", AMBIGUOUS)
 def test_strict_registry_rejects_recognizers_that_cant_be_told_apart(
-    entries, problem
+    entries, problem, loaded
 ):
     with pytest.raises(ValueError) as error:
         build_registry(*entries, strict=True)
@@ -173,7 +202,10 @@ def test_one_name_in_different_languages_loads_without_warning():
         (
             [
                 {"class_name": "IdentityModelRecognizer"},
-                {"class_name": "IdentityModelRecognizer", "supported_languages": ["es"]},
+                {
+                    "class_name": "IdentityModelRecognizer",
+                    "supported_languages": ["es"],
+                },
             ],
             {},
             [("IdentityModelRecognizer:example/default", "en")],

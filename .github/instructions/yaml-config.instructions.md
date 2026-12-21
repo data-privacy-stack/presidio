@@ -80,10 +80,12 @@ constructor. When reviewing:
 - Two recognizers that share a name in one language, or that run the same
   model in one language without a name of their own each, warn by default
   and fail with `strict: true`, through `report_identity_problems` only. The
-  check runs on what actually loads, and every way of adding recognizers to a
-  registry goes through it; flag a new one that appends to
+  check runs on what actually loads, and creating a registry and every way of
+  adding recognizers to one go through it; flag a new one that appends to
   `registry.recognizers` directly. Only an unnamed custom `PatternRecognizer`
   is exempt, keeping its default name.
+- A disabled entry removes the recognizer with its class, name and language,
+  never every instance of its class.
 - A recognizer's identity warnings and errors name it only by a name the user
   chose, never by a derived one: a derived name holds the model.
 

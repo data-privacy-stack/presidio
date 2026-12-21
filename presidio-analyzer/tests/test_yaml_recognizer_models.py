@@ -1177,7 +1177,11 @@ def test_config_model_map_is_deprecated():
         ),
         (
             {"type": "predefined", "supported_language": "en"},
-            (("recognizers", "name"), "Field required"),
+            (
+                ("recognizers",),
+                "Value error, A predefined recognizer entry needs a 'name', or a "
+                "'class_name' to derive its name from.",
+            ),
         ),
     ],
     ids=["unknown-class", "no-name"],
@@ -1187,42 +1191,6 @@ def test_registry_entry_must_name_an_existing_predefined_class(entry, expected):
         RecognizerRegistryConfig(recognizers=[entry])
 
     assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [expected]
-
-
-IDENTITY_PROBLEM = (
-    "Recognizers are identified by their name and language: An entry of "
-    "EmailRecognizer has an empty name. Give each recognizer its own name, and "
-    "list each language once."
-)
-
-
-def test_registry_entry_with_an_empty_name_loads_with_a_warning():
-    with pytest.warns(DeprecationWarning) as record:
-        config = RecognizerRegistryConfig(
-            recognizers=[{"class_name": "EmailRecognizer", "name": " "}]
-        )
-
-    assert [
-        str(w.message)
-        for w in record
-        if str(w.message).startswith("Recognizers are identified")
-    ] == [
-        IDENTITY_PROBLEM
-        + " This will be rejected in the next major release; set strict: true in "
-        "the registry configuration to reject it now."
-    ]
-    assert config.recognizers[0].name == " "
-
-
-def test_strict_registry_rejects_an_entry_with_an_empty_name():
-    with pytest.raises(ValidationError) as error:
-        RecognizerRegistryConfig(
-            strict=True, recognizers=[{"class_name": "EmailRecognizer", "name": ""}]
-        )
-
-    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [
-        (("recognizers",), f"Value error, {IDENTITY_PROBLEM}")
-    ]
 
 
 def test_entry_name_set_to_null_is_still_rejected():

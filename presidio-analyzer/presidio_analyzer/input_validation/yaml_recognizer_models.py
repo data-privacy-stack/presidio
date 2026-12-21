@@ -405,10 +405,18 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
     """Configuration for predefined recognizers.
 
     A recognizer's entries are validated by its subclass of this model, which
-    ``derive_config_model`` builds from the recognizer's constructor. There, an
-    entry that selects its class with ``class_name`` may leave ``name`` out.
+    ``derive_config_model`` builds from the recognizer's constructor. An entry
+    that selects its class with ``class_name`` may leave ``name`` out, and the
+    registry derives one (see ``recognizer_identity``).
     """
 
+    # A name that is set has to be text, as before: the None default only
+    # marks an entry without one, and isn't validated.
+    name: str = Field(
+        default=None,
+        validate_default=False,
+        description="Instance name for the recognizer",
+    )
     type: str = Field(default="predefined", description="Type of recognizer")
 
     @model_serializer(mode="wrap")
@@ -422,7 +430,7 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
     @model_validator(mode="after")
     def validate_name_or_class_name(self):
         """Require the class an entry without a name derives its name from."""
-        if self.name is None and self.class_name is None:
+        if self.name is None and not self.class_name:
             raise ValueError(
                 "A predefined recognizer entry needs a 'name', or a 'class_name' "
                 "to derive its name from."
@@ -774,7 +782,8 @@ class RecognizerRegistryConfig(BaseModel):
     """Complete validation for the recognizer registry.
 
     :param strict: Reject a recognizer entry key that is neither a registry key
-        nor a setting of the recognizer, instead of ignoring it with a warning.
+        nor a setting of the recognizer, and recognizers that can't be told
+        apart by their name and language, instead of warning about them.
     """
 
     supported_languages: Optional[List[str]] = Field(
@@ -792,7 +801,11 @@ class RecognizerRegistryConfig(BaseModel):
     global_regex_flags: int = Field(default=26, description="Global regex flags")
     # Declared before recognizers, which are validated with it.
     strict: bool = Field(
-        default=False, description="Reject unknown keys in recognizer entries"
+        default=False,
+        description=(
+            "Reject unknown keys in recognizer entries, and recognizers that "
+            "can't be told apart by their name and language"
+        ),
     )
     # Each entry is an instance of its recognizer's derived model, so it's
     # serialized with that model's fields.
