@@ -4,7 +4,7 @@ import enum
 import logging
 import pickle
 from types import MappingProxyType
-from typing import Dict, Literal, Optional, Set, Tuple, Union
+from typing import Dict, FrozenSet, List, Literal, Optional, Set, Tuple, Union
 
 import pytest
 import yaml
@@ -86,12 +86,14 @@ class AnnotatedOptionsRecognizer(DerivedOptionRecognizer):
         self,
         pairs: Tuple[str, ...] = (),
         labels: Set[str] = frozenset(),
+        frozen: FrozenSet[str] = frozenset(),
         speed: Speed = Speed.FAST,
         unresolved: "NotImportedAtRuntime" = None,  # noqa: F821
         **kwargs,
     ):
         self.pairs = pairs
         self.labels = labels
+        self.frozen = frozen
         self.speed = speed
         self.unresolved = unresolved
         super().__init__(**kwargs)
@@ -199,6 +201,49 @@ class ChunkerMapRecognizer(DerivedOptionRecognizer):
         super().__init__(**kwargs)
 
 
+class TextChunkerMapRecognizer(DerivedOptionRecognizer):
+    """Names a mapping of chunkers text_chunker."""
+
+    def __init__(
+        self, text_chunker: Optional[Dict[str, BaseTextChunker]] = None, **kwargs
+    ):
+        self.chunkers = text_chunker
+        super().__init__(**kwargs)
+
+
+class ChunkerOrMapRecognizer(DerivedOptionRecognizer):
+    """Takes a chunker or a mapping of chunkers."""
+
+    def __init__(
+        self,
+        chunkers: Union[BaseTextChunker, Dict[str, BaseTextChunker], None] = None,
+        **kwargs,
+    ):
+        self.chunkers = chunkers
+        super().__init__(**kwargs)
+
+
+class BothEntityKeysRecognizer(LocalRecognizer):
+    """Requires the singular entity key and takes the plural one too."""
+
+    def __init__(
+        self,
+        supported_entity: str,
+        supported_entities: Optional[List[str]] = None,
+        **kwargs,
+    ):
+        super().__init__(
+            supported_entities=supported_entities or [supported_entity], **kwargs
+        )
+
+    def load(self):
+        """Load nothing."""
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        """Find nothing."""
+        return []
+
+
 class ChunkerOptionRecognizer(DerivedOptionRecognizer):
     """Takes a text chunker under another name than text_chunker."""
 
@@ -290,6 +335,7 @@ def test_yaml_values_are_converted_to_the_annotated_types():
             "name": "AnnotatedOptionsRecognizer",
             "pairs": ["a", "b"],
             "labels": ["x", "x"],
+            "frozen": ["y"],
             "speed": "slow",
             "unresolved": {"kept": "as is"},
         },
@@ -298,6 +344,7 @@ def test_yaml_values_are_converted_to_the_annotated_types():
 
     assert recognizer.pairs == ("a", "b")
     assert recognizer.labels == {"x"}
+    assert (type(recognizer.frozen), recognizer.frozen) == (frozenset, {"y"})
     assert recognizer.speed is Speed.SLOW
     assert recognizer.unresolved == {"kept": "as is"}
 
@@ -581,9 +628,27 @@ def test_derived_model_requires_the_settings_of_an_enabled_entry():
     )
 
 
-def test_container_of_chunkers_takes_the_value_as_configured():
+@pytest.mark.parametrize(
+    "class_name, setting",
+    [
+        ("ChunkerMapRecognizer", "chunkers"),
+        ("TextChunkerMapRecognizer", "text_chunker"),
+        ("ChunkerOrMapRecognizer", "chunkers"),
+    ],
+)
+def test_container_of_chunkers_takes_the_value_as_configured(class_name, setting):
     chunkers = {"en": {"chunker_type": "character", "chunk_size": 100}}
 
-    assert _build({"name": "ChunkerMapRecognizer", "chunkers": chunkers}).chunkers == (
-        chunkers
+    assert _build({"name": class_name, setting: chunkers}).chunkers == chunkers
+
+
+def test_plural_entity_sets_the_singular_only_where_the_registry_converts_it():
+    entry = {"name": "BothEntityKeysRecognizer"}
+
+    assert _build({**entry, "supported_entity": "X"}).supported_entities == ["X"]
+    # The constructor takes supported_entities, so it isn't turned into
+    # supported_entity.
+    assert _rejection({**entry, "supported_entities": ["X"]}) == (
+        "BothEntityKeysRecognizer entry 'BothEntityKeysRecognizer' doesn't set "
+        "['supported_entity'], which BothEntityKeysRecognizer requires."
     )

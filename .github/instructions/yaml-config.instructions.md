@@ -34,7 +34,7 @@ constructor. When reviewing:
   parameter's annotation in pydantic's lax mode, where YAML can express the
   type: class-typed parts become `Any`, and a parameter annotated with a
   `BaseTextChunker` class, or an optional one, takes the chunker's settings (a
-  container of chunkers takes its YAML value). Flag an annotation that lies, such as `Optional[...]`
+  container of chunkers, or a union with another type, takes its YAML value). Flag an annotation that lies, such as `Optional[...]`
   on a parameter that fails on `None`, or a missing annotation on a parameter
   whose values need checking. `trust_remote_code` takes only a YAML boolean,
   whatever its annotation.

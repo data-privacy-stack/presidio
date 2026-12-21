@@ -21,6 +21,7 @@ from typing import (
     Any,
     ClassVar,
     Dict,
+    FrozenSet,
     Iterator,
     List,
     Literal,
@@ -71,7 +72,7 @@ _SEQUENCES = (
     collections.abc.Collection,
     collections.abc.Iterable,
 )
-_SETS = (set, frozenset, collections.abc.Set, collections.abc.MutableSet)
+_SETS = (set, collections.abc.Set, collections.abc.MutableSet)
 _MAPPINGS = (dict, collections.abc.Mapping, collections.abc.MutableMapping)
 _SCALARS = (str, int, float, bool, type(None), list, dict, tuple, set, frozenset)
 
@@ -129,17 +130,23 @@ def chunker_settings(recognizer_cls: type) -> Set[str]:
     """Return the settings of a class that take a text chunker's settings.
 
     They're the constructor parameters (see :func:`constructor_parameters`)
-    annotated with a text chunker class, which an entry configures with the
-    chunker's settings.
+    annotated with a text chunker class, or an optional one, which an entry
+    configures with the chunker's settings. ``text_chunker`` is one as well,
+    as before, unless its annotation says otherwise.
 
     :param recognizer_cls: The recognizer class.
     :return: The names of the settings.
     """
-    return {
+    parameters = constructor_parameters(recognizer_cls)
+    names = {
         name
-        for name, parameter in constructor_parameters(recognizer_cls).items()
+        for name, parameter in parameters.items()
         if _takes_chunker(parameter.annotation)
     }
+    text_chunker = parameters.get("text_chunker")
+    if text_chunker is None or _yaml_type(text_chunker.annotation) is Any:
+        names.add("text_chunker")
+    return names
 
 
 def derive_config_model(recognizer_cls: type) -> Type[PredefinedRecognizerConfig]:
@@ -330,9 +337,24 @@ def _restore_entry(
 
 
 def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfig:
-    """Reject an enabled entry that doesn't set what its recognizer requires."""
+    """Reject an enabled entry that doesn't set what its recognizer requires.
+
+    That's the settings and the entity without a default in the nearest
+    constructor. A parent's parameter isn't checked: the constructor that
+    passes ``**kwargs`` on to the parent may set it. Other registry keys are
+    checked when the recognizer is built: the registry passes the name and
+    language, and context can come with each language.
+    """
     model = type(entry)
-    missing = [name for name in _required_settings(model) if not _sets(entry, name)]
+    nearest = next(_constructor_chain(model.recognizer_class), None)
+    parameters = {} if nearest is None else nearest[2].parameters
+    missing = [
+        name
+        for name, parameter in parameters.items()
+        if (name in model.recognizer_parameters or name in _ENTITY_KEYS)
+        and parameter.default is inspect.Parameter.empty
+        and not _sets(entry, name, parameters)
+    ]
     if entry.enabled and missing:
         recognizer = model.recognizer_class.__name__
         raise ValueError(
@@ -342,35 +364,20 @@ def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfi
     return entry
 
 
-def _required_settings(model: Type[BaseRecognizerConfig]) -> List[str]:
-    """Return the keys that an enabled entry of the model has to set.
-
-    They're the settings and entity keys without a default in the nearest
-    constructor. A parent's parameter isn't one: the constructor that passes
-    ``**kwargs`` on to the parent may set it. Other registry keys are checked
-    when the recognizer is built: the registry passes the name and language,
-    and context can come with each language.
-    """
-    nearest = next(_constructor_chain(model.recognizer_class), None)
-    if nearest is None:
-        return []
-    return [
-        name
-        for name, parameter in nearest[2].parameters.items()
-        if (name in model.recognizer_parameters or name in _ENTITY_KEYS)
-        and parameter.default is inspect.Parameter.empty
-    ]
-
-
-def _sets(entry: BaseRecognizerConfig, name: str) -> bool:
-    """Return True if a validated entry sets a required key.
+def _sets(
+    entry: BaseRecognizerConfig, name: str, parameters: Mapping[str, Any]
+) -> bool:
+    """Return True if a validated entry sets a required key of a constructor.
 
     The registry turns a non-empty supported_entities into supported_entity
-    for a constructor that takes only the singular key, not the other way
-    round. A null that the parameter doesn't accept leaves it unset.
+    only for a constructor that takes the singular key and not the plural one.
+    A null that the parameter doesn't accept leaves it unset.
     """
     if name == "supported_entity":
-        return entry.supported_entity is not None or bool(entry.supported_entities)
+        plural_converts = "supported_entities" not in parameters
+        return entry.supported_entity is not None or (
+            plural_converts and bool(entry.supported_entities)
+        )
     if name == "supported_entities":
         return entry.supported_entities is not None
     return name in entry.model_fields_set and (
@@ -461,7 +468,8 @@ def _can_be_a_field(name: str) -> bool:
 def _takes_chunker(annotation: Any) -> bool:
     """Return True if an annotation is a text chunker class, or an optional one.
 
-    A container of chunkers isn't built from settings: YAML gives its value.
+    A container of chunkers, or a union with another type, isn't built from
+    settings: YAML gives its value.
     """
     if isinstance(annotation, type):
         return issubclass(annotation, BaseTextChunker)
@@ -469,7 +477,10 @@ def _takes_chunker(annotation: Any) -> bool:
     if origin is Annotated:
         return _takes_chunker(typing.get_args(annotation)[0])
     if origin in (Union, types.UnionType):
-        return any(_takes_chunker(arg) for arg in typing.get_args(annotation))
+        alternatives = [
+            arg for arg in typing.get_args(annotation) if arg is not type(None)
+        ]
+        return all(_takes_chunker(arg) for arg in alternatives)
     return False
 
 
@@ -531,6 +542,8 @@ def _yaml_type(annotation: Any, in_container: bool = False) -> Any:
         return Union[tuple(_yaml_type(arg, in_container) for arg in args)]
     if origin in _SEQUENCES:
         return List[_yaml_type(args[0], True)] if args else list
+    if origin is frozenset:
+        return FrozenSet[_yaml_type(args[0], True)] if args else frozenset
     if origin in _SETS:
         return Set[_yaml_type(args[0], True)] if args else set
     if origin in _MAPPINGS:

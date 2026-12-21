@@ -1,4 +1,3 @@
-import string
 from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, field_validator
@@ -20,22 +19,23 @@ class CreditCardRecognizerConfigRules(BaseModel):
     def validate_replacement_pairs(
         cls, pairs: Optional[List[Tuple[str, str]]]
     ) -> Optional[List[Tuple[str, str]]]:
-        """Require pairs that remove each separator and keep the digits around it.
+        """Require pairs that remove each separator and leave digits alone.
 
-        The checksum reads digits only, so a separator left between two digits
-        would make it fail.
+        The checksum reads digits only. Pairs that search for no digits can't
+        change one, and a separator they remove on its own is removed from a
+        card number too, where it stands alone between two digits.
         """
-        if pairs and any(
-            EntityRecognizer.sanitize_value(f"{left}{separator}{right}", pairs)
-            != f"{left}{right}"
-            for separator in _SEPARATORS
-            for left in string.digits
-            for right in string.digits
+        if pairs and (
+            any(not old or any(char.isdecimal() for char in old) for old, _ in pairs)
+            or any(
+                EntityRecognizer.sanitize_value(separator, pairs)
+                for separator in _SEPARATORS
+            )
         ):
             raise ValueError(
                 "'replacement_pairs' replaces the recognizer's own pairs, so it "
-                "has to remove '-' and ' ' between any two digits as well, and "
-                "keep the digits: the card number's checksum reads digits only."
+                "has to remove '-' and ' ' as well, and replace no digits: the "
+                "card number's checksum reads digits only."
             )
         return pairs
 

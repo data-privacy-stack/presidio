@@ -440,9 +440,9 @@ class RecognizerListLoader:
                     RecognizerListLoader.SUPPORTED_ENTITY, supported_entities[0]
                 )
 
-        # 2. Convert the settings of a text chunker to a BaseTextChunker instance:
-        # text_chunker's, and those of other parameters annotated with a chunker.
-        for key in {"text_chunker"} | chunker_settings(recognizer_cls):
+        # 2. Convert the settings of a text chunker to a BaseTextChunker instance,
+        # for text_chunker and other parameters annotated with a chunker.
+        for key in chunker_settings(recognizer_cls):
             if isinstance(kwargs.get(key), dict):
                 from presidio_analyzer.chunkers import TextChunkerProvider
 
