@@ -1,12 +1,27 @@
 """Pydantic models for YAML recognizer configurations."""
 
-from typing import Annotated, Any, Dict, List, Literal, Optional, Type, Union
+import inspect
+import types
+import warnings
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Union,
+)
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializeAsAny,
     StrictBool,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -17,6 +32,26 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     PredefinedRecognizerNotFoundError,
     RecognizerListLoader,
 )
+
+# The option blocks a recognizer passes to a model library (see _model_options).
+_OPTION_BLOCKS = ("model_kwargs", "predict_kwargs", "tokenizer_kwargs")
+
+
+def _reject_normalize_text(entry: Any) -> None:
+    """Point to the analyzer setting when a recognizer entry sets normalize_text.
+
+    Text normalization is applied by the analyzer engine to all recognizers,
+    so it is configured once, in the analyzer configuration.
+
+    :param entry: A recognizer entry, as configured.
+    :raises ValueError: If the entry sets normalize_text.
+    """
+    if isinstance(entry, dict) and "normalize_text" in entry:
+        raise ValueError(
+            f"Recognizer '{entry.get('name')}' sets 'normalize_text', which is "
+            "not a recognizer setting. Add a 'text_normalizer' section to the "
+            "analyzer configuration instead, next to 'context_aware_enhancer'."
+        )
 
 
 class LanguageContextConfig(BaseModel):
@@ -57,11 +92,20 @@ class BaseRecognizerConfig(BaseModel):
     (either in supported_language or have a supported_languages with length 1).
     :param supported_entity: Supported entity for this recognizer (legacy)
     :param supported_entities: List of supported entities for this recognizer.
+    :param country_code: ISO 3166-1 alpha-2 country of the recognizer. On a
+    predefined entry, it has to match the class's ``COUNTRY_CODE``.
     """
 
     # An entry can hold a secret, such as a token in model_kwargs, so errors
     # name the key and the problem but don't repeat the configured values.
     model_config = ConfigDict(hide_input_in_errors=True)
+
+    #: Set on the models that derive_config_model builds: the recognizer class,
+    #: and its constructor parameters that are settings of the entry.
+    recognizer_class: ClassVar[Optional[type]] = None
+    recognizer_parameters: ClassVar[Mapping[str, inspect.Parameter]] = (
+        types.MappingProxyType({})
+    )
 
     name: str = Field(..., description="Instance name for the recognizer")
     class_name: Optional[str] = Field(
@@ -97,6 +141,9 @@ class BaseRecognizerConfig(BaseModel):
         default=None,
         description="Default and entity-specific score thresholds",
     )
+    country_code: Optional[str] = Field(
+        default=None, description="ISO 3166-1 alpha-2 country of the recognizer"
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -106,12 +153,7 @@ class BaseRecognizerConfig(BaseModel):
         Text normalization is applied by the analyzer engine to all recognizers,
         so it is configured once, in the analyzer configuration.
         """
-        if isinstance(data, dict) and "normalize_text" in data:
-            raise ValueError(
-                f"Recognizer '{data.get('name')}' sets 'normalize_text', which is "
-                "not a recognizer setting. Add a 'text_normalizer' section to the "
-                "analyzer configuration instead, next to 'context_aware_enhancer'."
-            )
+        _reject_normalize_text(data)
         return data
 
     @field_validator("supported_language")
@@ -319,13 +361,20 @@ class TextNormalizerConfig(BaseModel):
 
 
 class PredefinedRecognizerConfig(BaseRecognizerConfig):
-    """Configuration for predefined recognizers."""
+    """Configuration for predefined recognizers.
+
+    A recognizer's entries are validated by its subclass of this model, which
+    ``derive_config_model`` builds from the recognizer's constructor.
+    """
 
     type: str = Field(default="predefined", description="Type of recognizer")
 
     @model_validator(mode="after")
     def validate_predefined_recognizer_exists(self):
         """Validate that the predefined recognizer class actually exists."""
+        # A derived model is built from the class it found.
+        if type(self).recognizer_class is not None:
+            return self
         recognizer_class_name = self.class_name if self.class_name else self.name
         try:
             RecognizerListLoader.get_existing_recognizer_cls(recognizer_class_name)
@@ -335,9 +384,34 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
             ) from e
         return self
 
+    @model_validator(mode="after")
+    def validate_constructor_option_blocks(self):
+        """Reject option blocks that override the recognizer, before it loads.
+
+        Applies to the option blocks among the recognizer's settings, on the
+        models that derive_config_model builds.
+        """
+        recognizer_cls = type(self).recognizer_class
+        blocks = {
+            block: getattr(self, block)
+            for block in _OPTION_BLOCKS
+            if block in type(self).recognizer_parameters
+        }
+        if recognizer_cls is not None and blocks:
+            validate_model_options(
+                recognizer_cls,
+                blocks,
+                trust_remote_code=getattr(self, "trust_remote_code", False) is True,
+            )
+        return self
+
 
 class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
-    """Configuration specifically for HuggingFace NER models."""
+    """Configuration specifically for HuggingFace NER models.
+
+    Deprecated: kept for imports. Registry entries of HuggingFaceNerRecognizer
+    are validated by the model derive_config_model builds from its constructor.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -407,7 +481,11 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
 
 
 class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
-    """Configuration specifically for GLiNER models."""
+    """Configuration specifically for GLiNER models.
+
+    Deprecated: kept for imports. Registry entries of GLiNERRecognizer are
+    validated by the model derive_config_model builds from its constructor.
+    """
 
     model_config = ConfigDict(extra="allow")
 
@@ -492,12 +570,10 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
 class LangExtractRecognizerConfig(PredefinedRecognizerConfig):
     """Configuration for language model (LangExtract) recognizers.
 
-    Covers ``BasicLangExtractRecognizer`` and ``AzureOpenAILangExtractRecognizer``.
-    ``extra="allow"`` lets recognizer-specific kwargs (most importantly
-    ``config_path``, pointing at the langextract model YAML) survive validation
-    and reach the recognizer constructor. Without this, the strict
-    ``PredefinedRecognizerConfig`` schema drops ``config_path`` and the recognizer
-    silently falls back to its bundled default model configuration.
+    Deprecated: kept for imports. Registry entries of
+    ``BasicLangExtractRecognizer`` and ``AzureOpenAILangExtractRecognizer``
+    are validated by the models derive_config_model builds from their
+    constructors, which include ``config_path``.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -632,7 +708,11 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
 
 
 class RecognizerRegistryConfig(BaseModel):
-    """Complete validation for the recognizer registry."""
+    """Complete validation for the recognizer registry.
+
+    :param strict: Reject a recognizer entry key that is neither a registry key
+        nor a setting of the recognizer, instead of ignoring it with a warning.
+    """
 
     supported_languages: Optional[List[str]] = Field(
         default=None, description="List of supported languages"
@@ -647,15 +727,15 @@ class RecognizerRegistryConfig(BaseModel):
         ),
     )
     global_regex_flags: int = Field(default=26, description="Global regex flags")
-    recognizers: List[
-        Union[
-            HuggingFaceRecognizerConfig,
-            GLiNERRecognizerConfig,
-            PredefinedRecognizerConfig,
-            CustomRecognizerConfig,
-            str,
-        ]
-    ] = Field(default_factory=list, description="List of recognizer configurations")
+    # Declared before recognizers, which are validated with it.
+    strict: bool = Field(
+        default=False, description="Reject unknown keys in recognizer entries"
+    )
+    # Each entry is an instance of its recognizer's derived model, so it's
+    # serialized with that model's fields.
+    recognizers: List[Union[SerializeAsAny[BaseRecognizerConfig], str]] = Field(
+        default_factory=list, description="List of recognizer configurations"
+    )
 
     # Recognizer entries are validated as part of this model, so its errors
     # mustn't repeat their values either (see BaseRecognizerConfig).
@@ -731,9 +811,20 @@ class RecognizerRegistryConfig(BaseModel):
     @field_validator("recognizers", mode="before")
     @classmethod
     def parse_recognizers(
-        cls, recognizers: List[Union[Dict[str, Any], str]]
+        cls, recognizers: List[Union[Dict[str, Any], str]], info: ValidationInfo
     ) -> List[BaseRecognizerConfig]:
-        """Parse recognizers from various input formats without duplication."""
+        """Parse recognizers from various input formats without duplication.
+
+        Each entry is validated with the model derived from its recognizer's
+        constructor (see derive_config_model), which reports unknown keys.
+        """
+        # Imported here: recognizer_configuration builds on the models above.
+        from .recognizer_configuration import (
+            custom_config_model,
+            derive_config_model,
+            validate_recognizer_entry,
+        )
+
         if recognizers is None:
             raise ValueError(
                 "Configuration error: 'recognizers' is required. "
@@ -770,6 +861,10 @@ class RecognizerRegistryConfig(BaseModel):
                         f"Either use type: 'custom' or remove these fields."
                     )
 
+                # Checked before unknown keys are handled, so that it stays an
+                # error when the registry isn't strict.
+                _reject_normalize_text(recognizer)
+
                 if not recognizer_type:
                     if "patterns" in recognizer or "deny_list" in recognizer:
                         recognizer_type = "custom"
@@ -781,25 +876,36 @@ class RecognizerRegistryConfig(BaseModel):
                     recognizer["type"] = recognizer_type
 
                 if recognizer_type == "predefined":
-                    # Determine config model based on recognizer class_name or name.
-                    recognizer_class_name = recognizer.get("class_name")
-                    recognizer_name = recognizer.get("name")
-                    # Prioritize class_name for lookup
-                    # (e.g., custom instance of HuggingFaceNerRecognizer)
-                    config_model_key = recognizer_class_name or recognizer_name
-
-                    config_model = CONFIG_MODEL_MAP.get(
-                        config_model_key, PredefinedRecognizerConfig
-                    )
-
-                    parsed_recognizers.append(config_model(**recognizer))
+                    # class_name selects the class; name is the instance name
+                    # (e.g., a custom instance of HuggingFaceNerRecognizer).
+                    class_name = recognizer.get("class_name") or recognizer.get("name")
+                    if not isinstance(class_name, str):
+                        # Reports the missing or invalid name.
+                        parsed_recognizers.append(
+                            PredefinedRecognizerConfig(**recognizer)
+                        )
+                        continue
+                    try:
+                        recognizer_cls = (
+                            RecognizerListLoader.get_existing_recognizer_cls(class_name)
+                        )
+                    except PredefinedRecognizerNotFoundError as e:
+                        raise ValueError(
+                            f"Predefined recognizer '{class_name}' not found: {str(e)}"
+                        ) from e
+                    model = derive_config_model(recognizer_cls)
                 elif recognizer_type == "custom":
-                    parsed_recognizers.append(CustomRecognizerConfig(**recognizer))
+                    model = custom_config_model()
                 else:
                     raise ValueError(
                         f"Invalid recognizer type: {recognizer_type}. "
                         f"Must be 'predefined' or 'custom'."
                     )
+                parsed_recognizers.append(
+                    validate_recognizer_entry(
+                        model, recognizer, strict=info.data.get("strict", False)
+                    )
+                )
                 continue
 
             parsed_recognizers.append(recognizer)
@@ -851,11 +957,24 @@ class RecognizerRegistryConfig(BaseModel):
         return self
 
 
-# Map specific recognizer classes to their dedicated config models
-# This allows for modular expansion without polluting the base config
-CONFIG_MODEL_MAP: Dict[str, Type[BaseModel]] = {
-    "HuggingFaceNerRecognizer": HuggingFaceRecognizerConfig,
-    "GLiNERRecognizer": GLiNERRecognizerConfig,
-    "BasicLangExtractRecognizer": LangExtractRecognizerConfig,
-    "AzureOpenAILangExtractRecognizer": LangExtractRecognizerConfig,
-}
+def __getattr__(name: str) -> Any:
+    """Return the deprecated CONFIG_MODEL_MAP, with a warning.
+
+    The map no longer selects the model of a registry entry: each recognizer's
+    entries are validated by the model derive_config_model builds from its
+    constructor.
+    """
+    if name != "CONFIG_MODEL_MAP":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    warnings.warn(
+        "CONFIG_MODEL_MAP is deprecated and no longer used; registry entries are "
+        "validated by derive_config_model(recognizer_class).",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return {
+        "HuggingFaceNerRecognizer": HuggingFaceRecognizerConfig,
+        "GLiNERRecognizer": GLiNERRecognizerConfig,
+        "BasicLangExtractRecognizer": LangExtractRecognizerConfig,
+        "AzureOpenAILangExtractRecognizer": LangExtractRecognizerConfig,
+    }

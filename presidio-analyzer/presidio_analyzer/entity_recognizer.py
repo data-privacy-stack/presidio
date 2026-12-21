@@ -1,7 +1,9 @@
 import logging
 from abc import abstractmethod
 from itertools import groupby
-from typing import TYPE_CHECKING, ClassVar, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, ClassVar, Dict, List, Optional, Tuple, Type
+
+from pydantic import BaseModel
 
 from presidio_analyzer import RecognizerResult
 from presidio_analyzer.score_thresholds import normalize_score_thresholds
@@ -58,6 +60,28 @@ class EntityRecognizer:
     #: reached only transitively (e.g. through a shared helper function)
     #: even though it is not imported directly by this class.
     OPTIONAL_DEPENDENCY_MODULES: ClassVar[Tuple[str, ...]] = ()
+
+    #: Whether the recognizer applies the context words it's configured with.
+    #: A recognizer whose constructor accepts ``context`` but can't use it, for
+    #: example because it detects several entity types, sets this to False and
+    #: warns when it's given context words. The conformance test suite reads it.
+    APPLIES_CONTEXT: ClassVar[bool] = True
+
+    #: Rules for this recognizer's registry entries that the type annotations of
+    #: its constructor can't express, such as two settings that exclude each
+    #: other, as a pydantic model with validators only: the settings themselves
+    #: are the constructor's parameters. Subclasses inherit it, so a validator
+    #: for a setting that a subclass may not take uses ``check_fields=False``.
+    CONFIG_MODEL: ClassVar[Optional[Type[BaseModel]]] = None
+
+    #: Deprecated; removed in the next major release with the flat options it
+    #: serves. True on a class whose own ``__init__`` takes the keys of a
+    #: registry entry that aren't its parameters, as before settings were
+    #: derived from constructors: for example, flat options in ``**kwargs`` that
+    #: it doesn't pass on to its parent. Unless the registry is strict, such keys
+    #: still reach that ``__init__``, which warns about them or rejects them, and
+    #: its parents' parameters aren't settings of the entry.
+    CONFIG_PASS_THROUGH: ClassVar[bool] = False
 
     def __init__(
         self,

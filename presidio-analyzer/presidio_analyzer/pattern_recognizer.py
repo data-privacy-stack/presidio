@@ -56,7 +56,7 @@ class PatternRecognizer(LocalRecognizer):
         deny_list: List[str] = None,
         context: List[str] = None,
         deny_list_score: float = 1.0,
-        global_regex_flags: Optional[int] = re.DOTALL | re.MULTILINE | re.IGNORECASE,
+        global_regex_flags: int = re.DOTALL | re.MULTILINE | re.IGNORECASE,
         version: str = "0.0.1",
         country_code: Optional[str] = None,
     ):

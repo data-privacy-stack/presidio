@@ -1,7 +1,8 @@
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 import phonenumbers
 from phonenumbers.phonenumberutil import NumberParseException
+from pydantic import BaseModel, field_validator
 
 from presidio_analyzer import (
     AnalysisExplanation,
@@ -10,6 +11,48 @@ from presidio_analyzer import (
     RecognizerResult,
 )
 from presidio_analyzer.nlp_engine import NlpArtifacts
+
+
+class PhoneRecognizerConfigRules(BaseModel):
+    """Rules for registry entries of phone recognizers that types can't express.
+
+    They check the ``supported_regions`` and ``leniency`` settings of the
+    recognizers that take them. Messages don't repeat the configured values.
+    """
+
+    @field_validator("supported_regions", check_fields=False)
+    @classmethod
+    def validate_supported_regions(cls, regions: List[str]) -> List[str]:
+        """Upper-case the region codes, and reject an empty list or unknown codes."""
+        if not regions:
+            raise ValueError(
+                "'supported_regions' is empty, so the recognizer would never match. "
+                "List at least one region, for example [ES], or remove the key to "
+                "use the default regions."
+            )
+        regions = [region.upper() for region in regions]
+        unknown = [
+            index
+            for index, region in enumerate(regions)
+            if region not in phonenumbers.SUPPORTED_REGIONS
+        ]
+        if unknown:
+            raise ValueError(
+                f"'supported_regions' has codes that aren't phone regions, at index "
+                f"{unknown}. Use ISO 3166-1 alpha-2 codes, for example 'GB' for the "
+                "United Kingdom or 'ES' for Spain."
+            )
+        return regions
+
+    @field_validator("leniency", check_fields=False)
+    @classmethod
+    def validate_leniency(cls, leniency: int) -> int:
+        """Reject a leniency outside 0 (most lenient) to 3 (strictest)."""
+        if not 0 <= leniency <= 3:
+            raise ValueError(
+                "'leniency' must be from 0 (most lenient) to 3 (strictest)."
+            )
+        return leniency
 
 
 class PhoneRecognizer(LocalRecognizer):
@@ -27,6 +70,7 @@ class PhoneRecognizer(LocalRecognizer):
     SCORE = 0.4
     CONTEXT = ["phone", "number", "telephone", "cell", "cellphone", "mobile", "call"]
     DEFAULT_SUPPORTED_REGIONS = ("US", "GB", "DE", "FR", "IL", "IN", "CA", "BR")
+    CONFIG_MODEL = PhoneRecognizerConfigRules
 
     def __init__(
         self,
@@ -34,8 +78,8 @@ class PhoneRecognizer(LocalRecognizer):
         supported_language: str = "en",
         supported_entity: str = "PHONE_NUMBER",
         # For all regions, use phonenumbers.SUPPORTED_REGIONS
-        supported_regions=DEFAULT_SUPPORTED_REGIONS,
-        leniency: Optional[int] = 1,
+        supported_regions: Iterable[str] = DEFAULT_SUPPORTED_REGIONS,
+        leniency: int = 1,
         name: Optional[str] = None,
     ):
         context = context if context else self.CONTEXT

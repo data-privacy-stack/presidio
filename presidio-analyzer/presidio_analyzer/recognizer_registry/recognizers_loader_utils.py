@@ -44,6 +44,14 @@ class RecognizerListLoader:
 
     SUPPORTED_ENTITY: ClassVar[str] = "supported_entity"
     SUPPORTED_ENTITIES: ClassVar[str] = "supported_entities"
+    # Registry keys of an entry that can reach a recognizer's constructor.
+    _REGISTRY_KEYS: ClassVar[Set[str]] = {
+        "name",
+        "supported_language",
+        "context",
+        SUPPORTED_ENTITY,
+        SUPPORTED_ENTITIES,
+    }
 
     @staticmethod
     def _get_recognizer_items(
@@ -345,9 +353,14 @@ class RecognizerListLoader:
         """
         kwargs = {**recognizer_conf, **language_conf}
 
-        # Explicit null constructor options retain their legacy default behavior.
-        # Registry metadata, including threshold resets, is applied separately.
-        kwargs = {k: v for k, v in kwargs.items() if v is not None}
+        # A null registry key means the entry doesn't set it, so the constructor
+        # keeps its default. Other keys reach the constructor as configured: the
+        # configuration layer keeps a null only for a parameter that accepts None.
+        kwargs = {
+            k: v
+            for k, v in kwargs.items()
+            if v is not None or k not in RecognizerListLoader._REGISTRY_KEYS
+        }
 
         try:
             params = inspect.signature(recognizer_cls.__init__).parameters
@@ -571,6 +584,7 @@ class RecognizerListLoader:
         supported_languages: Iterable[str],
         global_regex_flags: int,
         supported_countries: Optional[Iterable[str]] = None,
+        strict: bool = False,
     ) -> Iterable[EntityRecognizer]:
         """
         Create an iterator of recognizers.
@@ -590,6 +604,9 @@ class RecognizerListLoader:
             attribute) are kept only when their code is in this set.
             Locale-agnostic recognizers (``COUNTRY_CODE`` unset / ``None``)
             are always kept. Pass ``None`` (the default) to skip the filter.
+        :param strict: Whether the configuration rejected unknown recognizer
+            keys when it was validated. It isn't used here; it's accepted so that
+            a validated configuration can be passed as keyword arguments.
         :raises TypeError: If an entry is neither a mapping nor a recognizer name.
         """
         recognizer_instances = []
@@ -654,6 +671,9 @@ class RecognizerListLoader:
                 )
                 if has_score_thresholds:
                     recognizer.score_thresholds = score_thresholds
+                RecognizerListLoader._apply_global_regex_flags(
+                    recognizer, recognizer_conf, global_regex_flags
+                )
                 recognizer_instances.append(recognizer)
 
         for recognizer_conf in custom:
@@ -669,14 +689,13 @@ class RecognizerListLoader:
                     recognizer_conf=new_conf,
                     supported_languages=supported_languages,
                 )
-                if has_score_thresholds:
-                    for recognizer in custom_recognizers:
+                for recognizer in custom_recognizers:
+                    if has_score_thresholds:
                         recognizer.score_thresholds = score_thresholds
+                    RecognizerListLoader._apply_global_regex_flags(
+                        recognizer, recognizer_conf, global_regex_flags
+                    )
                 recognizer_instances.extend(custom_recognizers)
-
-        for recognizer_conf in recognizer_instances:
-            if isinstance(recognizer_conf, PatternRecognizer):
-                recognizer_conf.global_regex_flags = global_regex_flags
 
         recognizer_instances = [
             recognizer
@@ -692,6 +711,22 @@ class RecognizerListLoader:
             )
 
         return recognizer_instances
+
+    @staticmethod
+    def _apply_global_regex_flags(
+        recognizer: EntityRecognizer,
+        recognizer_conf: Dict[str, Any],
+        global_regex_flags: int,
+    ) -> None:
+        """Give a pattern recognizer the registry's regex flags.
+
+        An entry that sets its own ``global_regex_flags`` keeps them.
+        """
+        if (
+            isinstance(recognizer, PatternRecognizer)
+            and "global_regex_flags" not in recognizer_conf
+        ):
+            recognizer.global_regex_flags = global_regex_flags
 
     @staticmethod
     def _filter_recognizer_fields(

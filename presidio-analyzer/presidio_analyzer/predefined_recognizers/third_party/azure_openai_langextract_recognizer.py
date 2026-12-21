@@ -44,6 +44,9 @@ class AzureOpenAILangExtractRecognizer(LangExtractRecognizer):
     """
 
     DEFAULT_API_VERSION = "2024-02-15-preview"
+    # Registry entries passed it every key, so one it doesn't take still raises
+    # a TypeError unless the registry is strict.
+    CONFIG_PASS_THROUGH = True
 
     DEFAULT_CONFIG_PATH = (
         Path(__file__).parent.parent.parent

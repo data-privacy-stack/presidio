@@ -116,13 +116,19 @@ class ConfigurationValidator:
 
     @staticmethod
     def _dump_recognizer_entry(recognizer: BaseRecognizerConfig) -> Dict[str, Any]:
-        """Dump one recognizer entry, keeping score_thresholds only when it was set.
+        """Dump one recognizer entry with the settings it sets.
 
-        An omitted score_thresholds keeps the recognizer's own thresholds, while
-        an explicit value, including null, replaces them. Recognizer-specific
-        dump rules drop None values, so an explicit null is put back.
+        A constructor setting is dumped only when the entry sets it, so an
+        omitted one keeps the constructor default; a null it sets is kept (see
+        validate_recognizer_entry). An omitted score_thresholds keeps the
+        recognizer's own thresholds, while an explicit value, including null,
+        replaces them. Recognizer-specific dump rules drop None values, so an
+        explicit null is put back.
         """
-        entry = recognizer.model_dump()
+        unset = set(type(recognizer).recognizer_parameters) - (
+            recognizer.model_fields_set
+        )
+        entry = recognizer.model_dump(exclude=unset)
         if "score_thresholds" in recognizer.model_fields_set:
             entry.setdefault("score_thresholds", None)
         else:

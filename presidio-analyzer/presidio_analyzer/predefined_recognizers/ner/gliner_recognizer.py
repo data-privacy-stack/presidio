@@ -2,6 +2,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from pydantic import BaseModel, model_validator
+
 from presidio_analyzer import (
     AnalysisExplanation,
     LocalRecognizer,
@@ -28,8 +30,45 @@ except ImportError:
 logger = logging.getLogger("presidio-analyzer")
 
 
+class GLiNERRecognizerConfigRules(BaseModel):
+    """Rules for GLiNERRecognizer registry entries that types can't express."""
+
+    @model_validator(mode="after")
+    def validate_entities_and_flat_options(self):
+        """Reject entity_mapping with supported_entities, and invalid flat options.
+
+        Flat options, the keys of an entry that aren't settings, are merged into
+        model_kwargs, so its rules apply to them.
+        """
+        if (
+            getattr(self, "entity_mapping", None) is not None
+            and getattr(self, "supported_entities", None) is not None
+        ):
+            raise ValueError(
+                "GLiNER recognizer configuration cannot define both "
+                "'entity_mapping' and 'supported_entities'; these fields are "
+                "mutually exclusive."
+            )
+        # Set on the model derived from the recognizer's constructor.
+        recognizer_cls = getattr(type(self), "recognizer_class", None)
+        if recognizer_cls is not None and self.model_extra:
+            validate_model_options(
+                recognizer_cls,
+                {
+                    "model_kwargs": getattr(self, "model_kwargs", None),
+                    "predict_kwargs": getattr(self, "predict_kwargs", None),
+                },
+                legacy_kwargs=self.model_extra,
+            )
+        return self
+
+
 class GLiNERRecognizer(LocalRecognizer):
     """GLiNER model based entity recognizer."""
+
+    CONFIG_MODEL = GLiNERRecognizerConfigRules
+    # Its **kwargs takes deprecated flat options for GLiNER.from_pretrained.
+    CONFIG_PASS_THROUGH = True
 
     # Arguments this recognizer passes to GLiNER itself, which its option
     # blocks therefore can't set.

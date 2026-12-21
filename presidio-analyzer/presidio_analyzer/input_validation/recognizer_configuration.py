@@ -1,0 +1,400 @@
+"""Registry entry settings derived from each recognizer's constructor.
+
+A registry entry for a recognizer can set every keyword parameter of the
+recognizer's constructor, and of the parent constructors it passes ``**kwargs``
+on to. Each setting is validated with its parameter's type annotation, as far as
+YAML can express the type, so adding a parameter to a recognizer's constructor
+makes it a setting with no change to the configuration layer. Registry keys,
+such as ``name`` and ``supported_languages``, keep their own validation.
+"""
+
+import collections.abc
+import inspect
+import logging
+import types
+import typing
+import warnings
+from difflib import get_close_matches
+from enum import Enum
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    Type,
+    Union,
+)
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+
+from presidio_analyzer import PatternRecognizer
+from presidio_analyzer._model_options import TYPO_CUTOFF
+from presidio_analyzer.chunkers import BaseTextChunker
+
+from .yaml_recognizer_models import (
+    BaseRecognizerConfig,
+    CustomRecognizerConfig,
+    PredefinedRecognizerConfig,
+    TextChunkerConfig,
+)
+
+logger = logging.getLogger("presidio-analyzer")
+
+# A predefined entry can't set these, so its model leaves them out: the
+# registry rejects them on an entry marked as predefined.
+_CUSTOM_ONLY_KEYS = frozenset({"patterns", "deny_list"})
+
+_KEYWORD_KINDS = (
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    inspect.Parameter.KEYWORD_ONLY,
+)
+_SEQUENCES = (
+    list,
+    collections.abc.Sequence,
+    collections.abc.MutableSequence,
+    collections.abc.Collection,
+    collections.abc.Iterable,
+)
+_SETS = (set, frozenset, collections.abc.Set, collections.abc.MutableSet)
+_MAPPINGS = (dict, collections.abc.Mapping, collections.abc.MutableMapping)
+_SCALARS = (str, int, float, bool, type(None), list, dict, tuple, set, frozenset)
+
+# Where each model is cached on its recognizer class, so it lives and goes away
+# with the class.
+_MODELS_ATTRIBUTE = "_derived_config_models"
+
+
+def constructor_parameters(recognizer_cls: type) -> Dict[str, inspect.Parameter]:
+    """Return the keyword parameters that a registry entry can set on a class.
+
+    These are the parameters of the class's constructor and of the parent
+    constructors that it passes ``**kwargs`` on to, up to the first one that
+    takes no ``**kwargs`` or whose class sets ``CONFIG_PASS_THROUGH``. A
+    parameter that several of them declare counts as declared by the one
+    closest to the class. Annotations are resolved, keeping ``Annotated``
+    metadata.
+
+    :param recognizer_cls: The recognizer class.
+    :return: The parameters, by name.
+    """
+    parameters = {}
+    for _, init, signature in _constructor_chain(recognizer_cls):
+        hints = _type_hints(init)
+        for name, parameter in signature.parameters.items():
+            if name == "self" or name in parameters:
+                continue
+            if parameter.kind in _KEYWORD_KINDS:
+                parameters[name] = parameter.replace(
+                    annotation=hints.get(name, parameter.annotation)
+                )
+    return parameters
+
+
+def derive_config_model(recognizer_cls: type) -> Type[PredefinedRecognizerConfig]:
+    """Return the model that validates the predefined entries of a recognizer.
+
+    Besides the registry keys, its fields are the recognizer's constructor
+    parameters (see :func:`constructor_parameters`) other than ``patterns``
+    and ``deny_list``, which only a custom entry can set. Each field has the
+    parameter's default and the type of its annotation, with ``Any`` for the
+    parts YAML can't express, such as a class built in Python; a text chunker is
+    configured with its settings. A parameter that defaults to None also
+    accepts None. The recognizer's ``CONFIG_MODEL`` validators apply as well.
+    The model is built once per class.
+
+    :param recognizer_cls: The recognizer class.
+    :return: A subclass of PredefinedRecognizerConfig for the class.
+    :raises TypeError: If the class's CONFIG_MODEL isn't a pydantic model
+        with validators only.
+    """
+    return _cached_model(recognizer_cls, PredefinedRecognizerConfig)
+
+
+def custom_config_model() -> Type[CustomRecognizerConfig]:
+    """Return the model that validates custom entries.
+
+    A custom entry builds a PatternRecognizer, so its settings are that
+    constructor's parameters, as for :func:`derive_config_model`.
+
+    :return: A subclass of CustomRecognizerConfig.
+    """
+    return _cached_model(PatternRecognizer, CustomRecognizerConfig)
+
+
+def validate_recognizer_entry(
+    model: Type[BaseRecognizerConfig], entry: Mapping[str, Any], strict: bool
+) -> BaseRecognizerConfig:
+    """Validate a registry entry with the model derived for its recognizer.
+
+    A key that is neither a registry key nor a setting is rejected when the
+    registry is strict. Otherwise it's ignored with a warning, or, if the
+    recognizer passes such keys to its constructor (``CONFIG_PASS_THROUGH``),
+    kept unless it's null. A null setting whose parameter doesn't accept None
+    keeps the constructor default, as before; a null one that accepts None is
+    passed on as None. An enabled entry has to set every parameter that has no
+    default. Messages name keys, never their values.
+
+    :param model: The model of the entry's recognizer, from
+        :func:`derive_config_model` or :func:`custom_config_model`.
+    :param entry: The entry as configured, with its type.
+    :param strict: Whether the registry rejects unknown keys.
+    :return: The validated entry.
+    :raises ValueError: If a strict registry's entry has an unknown key, or an
+        enabled entry doesn't set a parameter that has no default.
+    """
+    entry = dict(entry)
+    unknown = sorted(set(entry) - set(model.model_fields), key=str)
+    if unknown and strict:
+        raise ValueError(_unknown_keys_message(model, entry, unknown))
+    if unknown and model.model_config.get("extra") == "allow":
+        # These go to the constructor; a null one is ignored, as before.
+        unknown = [key for key in unknown if entry[key] is None]
+    elif unknown:
+        message = (
+            f"{_unknown_keys_message(model, entry, unknown)} These keys are "
+            "ignored. Unknown keys will be rejected in the next major release; "
+            "set strict: true in the registry configuration to reject them now."
+        )
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        logger.warning(message)
+    for key in unknown:
+        del entry[key]
+
+    parameters = model.recognizer_parameters
+    for name, parameter in parameters.items():
+        if (
+            name in entry
+            and entry[name] is None
+            and parameter.default is not inspect.Parameter.empty
+            and not _accepts_none(parameter)
+        ):
+            del entry[name]
+
+    validated = model.model_validate(entry)
+    missing = [
+        name
+        for name, parameter in parameters.items()
+        if parameter.default is inspect.Parameter.empty
+        and name not in validated.model_fields_set
+    ]
+    if validated.enabled and missing:
+        recognizer = model.recognizer_class.__name__
+        raise ValueError(
+            f"{recognizer} entry '{validated.name}' doesn't set {missing}, which "
+            f"{recognizer} requires."
+        )
+    return validated
+
+
+def _cached_model(
+    recognizer_cls: type, base: Type[BaseRecognizerConfig]
+) -> Type[BaseRecognizerConfig]:
+    """Return the model for the class and base, deriving it the first time."""
+    models = recognizer_cls.__dict__.get(_MODELS_ATTRIBUTE)
+    if models is None:
+        models = {}
+        setattr(recognizer_cls, _MODELS_ATTRIBUTE, models)
+    if base not in models:
+        models[base] = _derive_model(recognizer_cls, base)
+    return models[base]
+
+
+def _derive_model(
+    recognizer_cls: type, base: Type[BaseRecognizerConfig]
+) -> Type[BaseRecognizerConfig]:
+    """Build the model of a recognizer's entries on a registry-key model."""
+    rules = recognizer_cls.CONFIG_MODEL
+    if rules is not None and not (
+        isinstance(rules, type) and issubclass(rules, BaseModel)
+    ):
+        raise TypeError(
+            f"{recognizer_cls.__name__}.CONFIG_MODEL must be a pydantic model class."
+        )
+    if rules is not None and rules.model_fields:
+        raise TypeError(
+            f"{recognizer_cls.__name__}.CONFIG_MODEL declares fields "
+            f"{sorted(rules.model_fields)}. It holds validators only: the "
+            "settings and their types come from the constructor."
+        )
+
+    excluded = set(base.model_fields)
+    if base is PredefinedRecognizerConfig:
+        excluded |= _CUSTOM_ONLY_KEYS
+    parameters = {
+        name: parameter
+        for name, parameter in constructor_parameters(recognizer_cls).items()
+        if name not in excluded
+    }
+    annotations: Dict[str, Any] = {
+        "recognizer_class": ClassVar[type],
+        "recognizer_parameters": ClassVar[Mapping[str, inspect.Parameter]],
+    }
+    namespace: Dict[str, Any] = {
+        "__module__": __name__,
+        "__doc__": f"Registry entry of {recognizer_cls.__name__}.",
+        "recognizer_class": recognizer_cls,
+        "recognizer_parameters": types.MappingProxyType(parameters),
+        # Keys the constructor takes in **kwargs stay on the entry.
+        "model_config": ConfigDict(
+            extra="allow" if _passes_unknown_keys(recognizer_cls) else "forbid"
+        ),
+    }
+    for name, parameter in parameters.items():
+        field_type = _yaml_type(parameter.annotation)
+        if _accepts_none(parameter):
+            field_type = Optional[field_type]
+        annotations[name] = field_type
+        namespace[name] = _yaml_default(parameter, field_type)
+    namespace["__annotations__"] = annotations
+
+    bases = (base,) if rules is None else (base, rules)
+    return types.new_class(
+        f"{recognizer_cls.__name__}Config",
+        bases,
+        exec_body=lambda class_namespace: class_namespace.update(namespace),
+    )
+
+
+def _constructor_chain(
+    recognizer_cls: type,
+) -> Iterator[Tuple[type, Any, inspect.Signature]]:
+    """Yield each class whose constructor parameters are settings of the class.
+
+    With the class come its ``__init__`` and the signature of ``__init__``.
+    """
+    for klass in recognizer_cls.__mro__:
+        init = klass.__dict__.get("__init__")
+        if init is None:
+            continue
+        try:
+            signature = inspect.signature(init)
+        except (TypeError, ValueError):
+            return
+        yield klass, init, signature
+        forwards = any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in signature.parameters.values()
+        )
+        if not forwards or klass.__dict__.get("CONFIG_PASS_THROUGH"):
+            return
+
+
+def _passes_unknown_keys(recognizer_cls: type) -> bool:
+    """Return True if unknown keys can reach a constructor that takes them."""
+    return any(
+        klass.__dict__.get("CONFIG_PASS_THROUGH")
+        for klass, _, _ in _constructor_chain(recognizer_cls)
+    )
+
+
+def _type_hints(init: Any) -> Dict[str, Any]:
+    """Return the resolved annotations of a constructor, or {} if they can't be.
+
+    An annotation can name something that is only imported for type checkers.
+    """
+    try:
+        return typing.get_type_hints(init, include_extras=True)
+    except (NameError, TypeError, AttributeError):
+        return {}
+
+
+def _yaml_default(parameter: inspect.Parameter, field_type: Any) -> Any:
+    """Return a parameter's default as a value of its field's type.
+
+    For example, regex flags become an int and a tuple becomes a list, as YAML
+    would write them. A default that doesn't fit the type is kept as it is. A
+    parameter without a default gets None: whether an entry sets it is checked
+    separately, so that a disabled entry may leave it out.
+    """
+    if parameter.default is inspect.Parameter.empty:
+        return None
+    try:
+        return TypeAdapter(field_type).validate_python(parameter.default)
+    except ValidationError:
+        return parameter.default
+
+
+def _accepts_none(parameter: inspect.Parameter) -> bool:
+    """Return True if None is a valid value of the parameter.
+
+    It is when the annotation allows it, the parameter isn't annotated, or the
+    parameter defaults to None.
+    """
+    if parameter.default is None:
+        return True
+    annotation = parameter.annotation
+    while typing.get_origin(annotation) is Annotated:
+        annotation = typing.get_args(annotation)[0]
+    if isinstance(annotation, str) or annotation in (
+        inspect.Parameter.empty,
+        Any,
+        None,
+        type(None),
+    ):
+        return True
+    return typing.get_origin(annotation) in (Union, types.UnionType) and (
+        type(None) in typing.get_args(annotation)
+    )
+
+
+def _yaml_type(annotation: Any) -> Any:
+    """Return the type that validates a YAML value for a parameter annotation.
+
+    The parts of the annotation that YAML can't express, such as a class built
+    in Python, become Any. A text chunker is configured with its settings, which
+    the registry turns into a chunker. ``Annotated`` metadata, such as the
+    strictness of pydantic's StrictBool, is kept.
+    """
+    if (
+        annotation is inspect.Parameter.empty
+        or annotation is Any
+        or isinstance(annotation, str)
+    ):
+        return Any
+    if isinstance(annotation, type):
+        if annotation in _SCALARS or issubclass(annotation, Enum):
+            return annotation
+        if issubclass(annotation, BaseTextChunker):
+            return TextChunkerConfig
+        return Any
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin is Annotated:
+        return Annotated[(_yaml_type(args[0]), *annotation.__metadata__)]
+    if origin is Literal:
+        return annotation
+    if origin in (Union, types.UnionType):
+        return Union[tuple(_yaml_type(arg) for arg in args)]
+    if origin in _SEQUENCES:
+        return List[_yaml_type(args[0])] if args else list
+    if origin in _SETS:
+        return Set[_yaml_type(args[0])] if args else set
+    if origin in _MAPPINGS:
+        if len(args) == 2:
+            return Dict[_yaml_type(args[0]), _yaml_type(args[1])]
+        return dict
+    if origin is tuple:
+        if len(args) == 2 and args[1] is Ellipsis:
+            return Tuple[_yaml_type(args[0]), ...]
+        return Tuple[tuple(_yaml_type(arg) for arg in args)] if args else tuple
+    return Any
+
+
+def _unknown_keys_message(
+    model: Type[BaseRecognizerConfig], entry: Mapping[str, Any], unknown: List[Any]
+) -> str:
+    """Name the unknown keys, likely typos and the accepted keys, not values."""
+    recognizer = model.recognizer_class.__name__
+    accepted = sorted(model.model_fields)
+    message = f"{recognizer} entry '{entry.get('name')}' doesn't take {unknown}."
+    for key in unknown:
+        match = get_close_matches(str(key), accepted, n=1, cutoff=TYPO_CUTOFF)
+        if match:
+            message += f" Did you mean '{match[0]}' instead of '{key}'?"
+    return f"{message} Accepted keys: {accepted}."
