@@ -639,6 +639,20 @@ def test_gliner_flat_option_is_rejected_in_a_strict_registry():
     assert "'model_kwargs'" in message
 
 
+@pytest.mark.usefixtures("gliner_must_not_load")
+def test_gliner_entity_mapping_with_supported_entities_is_rejected_while_parsing():
+    options = {
+        "model_name": "example/model",
+        "entity_mapping": {"person": "PERSON"},
+        "supported_entities": ["PERSON"],
+    }
+
+    assert _gliner_option_error("yaml", options) == (
+        "GLiNER recognizer configuration cannot define both 'entity_mapping' and "
+        "'supported_entities'; these fields are mutually exclusive."
+    )
+
+
 def test_gliner_singular_entity_next_to_entity_mapping_is_ignored(gliner_library):
     # GLiNERRecognizer takes supported_entities only, so the registry drops the
     # singular key and entity_mapping decides, as before.

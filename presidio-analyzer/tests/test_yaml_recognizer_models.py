@@ -1109,3 +1109,29 @@ def test_config_model_map_is_deprecated():
         )
 
     assert CONFIG_MODEL_MAP["BasicLangExtractRecognizer"] is LangExtractRecognizerConfig
+
+
+@pytest.mark.parametrize(
+    "entry,expected",
+    [
+        (
+            {"name": "NoSuchRecognizer"},
+            (
+                ("recognizers",),
+                "Value error, Predefined recognizer 'NoSuchRecognizer' not found: "
+                "Recognizer of name NoSuchRecognizer was not found in the list of "
+                "recognizers inheriting the EntityRecognizer class",
+            ),
+        ),
+        (
+            {"type": "predefined", "supported_language": "en"},
+            (("recognizers", "name"), "Field required"),
+        ),
+    ],
+    ids=["unknown-class", "no-name"],
+)
+def test_registry_entry_must_name_an_existing_predefined_class(entry, expected):
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(recognizers=[entry])
+
+    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [expected]

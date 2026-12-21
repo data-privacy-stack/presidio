@@ -153,10 +153,8 @@ def validate_recognizer_entry(
     unknown = sorted(set(entry) - set(model.model_fields), key=str)
     if unknown and strict:
         raise ValueError(_unknown_keys_message(model, entry, unknown))
-    if unknown and model.model_config.get("extra") == "allow":
-        # These go to the constructor; a null one is ignored, as before.
-        unknown = [key for key in unknown if entry[key] is None]
-    elif unknown:
+    passes_through = model.model_config.get("extra") == "allow"
+    if unknown and not passes_through:
         message = (
             f"{_unknown_keys_message(model, entry, unknown)} These keys are "
             "ignored. Unknown keys will be rejected in the next major release; "
@@ -164,8 +162,10 @@ def validate_recognizer_entry(
         )
         warnings.warn(message, DeprecationWarning, stacklevel=2)
         logger.warning(message)
+    # A pass-through constructor gets the unknown keys, as before, except null ones.
     for key in unknown:
-        del entry[key]
+        if not passes_through or entry[key] is None:
+            del entry[key]
 
     parameters = model.recognizer_parameters
     for name, parameter in parameters.items():
