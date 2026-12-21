@@ -437,13 +437,17 @@ def test_validated_entry_has_only_the_settings_the_entry_sets():
     validated = ConfigurationValidator.validate_recognizer_registry_configuration(
         {
             "supported_languages": ["en"],
-            "recognizers": [{"name": "GLiNERRecognizer", "threshold": 0.4}],
+            "recognizers": [{"name": "SpacyRecognizer", "ner_strength": 0.5}],
         }
     )
 
     recognizer = validated["recognizers"][0]
-    assert recognizer["threshold"] == 0.4
-    assert {"flat_ner", "model_name", "text_chunker"}.isdisjoint(recognizer)
+    assert recognizer["ner_strength"] == 0.5
+    assert {
+        "default_explanation",
+        "check_label_groups",
+        "date_time_digit_length_limit",
+    }.isdisjoint(recognizer)
 
 
 def test_analyzer_config_minimal():
