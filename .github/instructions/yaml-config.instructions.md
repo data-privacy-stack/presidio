@@ -35,7 +35,12 @@ constructor. When reviewing:
   type: class-typed parts become `Any`, and a `BaseTextChunker` parameter takes
   the chunker's settings. Flag an annotation that lies, such as `Optional[...]`
   on a parameter that fails on `None`, or a missing annotation on a parameter
-  whose values need checking.
+  whose values need checking. `trust_remote_code` takes only a YAML boolean,
+  whatever its annotation.
+- An enabled entry must set the parameters without a default of the nearest
+  constructor (either entity key sets the entity). A parent's required
+  parameter isn't enforced: the constructor that forwards `**kwargs` to it may
+  set it.
 - Rules a type can't express (one setting excluding another, a value range, a
   list of known codes) go in the class's `CONFIG_MODEL`: a pydantic model with
   validators only, using `check_fields=False` for a setting that a subclass may
@@ -53,9 +58,11 @@ constructor. When reviewing:
   reject it by default.
 - Never turn an error that loading raises today into a warning. Reserved-key
   checks (`normalize_text`, and `patterns`/`deny_list` on a `type: predefined`
-  entry) run on the raw entry, before the unknown-key step.
-- Messages name keys, never their values: an entry can hold a secret, such as
-  a token in `model_kwargs`. Keep `hide_input_in_errors` on every model.
+  entry) and the check for keys that aren't text (YAML's unquoted `on`/`off`)
+  run on the raw entry, before the unknown-key step.
+- Messages name keys, never their values, and name an entry only by a `name`
+  that is text: an entry can hold a secret, such as a token in `model_kwargs`.
+  Keep `hide_input_in_errors` on every model.
 
 ## `extra` must be a deliberate choice
 

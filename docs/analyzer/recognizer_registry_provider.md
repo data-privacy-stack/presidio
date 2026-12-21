@@ -212,7 +212,8 @@ and rejects options it doesn't know.
 Besides the keys above, an entry can set any parameter of the recognizer's
 constructor, such as `replacement_pairs` on `CreditCardRecognizer`. A value is
 checked against the parameter's type when the configuration loads, so a wrong
-value fails then, with a message that names the setting. A recognizer can add
+value fails then, with a message that names the setting. So does an enabled
+entry that leaves out a parameter the recognizer requires. A recognizer can add
 rules for its settings: for example, `PhoneRecognizer` takes `supported_regions`
 as ISO 3166-1 alpha-2 codes and a `leniency` from `0` (most lenient) to `3`
 (strictest). National numbers written without a country prefix are found only
@@ -232,6 +233,12 @@ accepts it. For example, `date_time_digit_length_limit: null` on
 `SpacyRecognizer` turns off its filter of long digit-only dates. For a parameter
 that doesn't accept `None`, `null` keeps the constructor default, as omitting
 the key does.
+
+A setting replaces the recognizer's default rather than adding to it. For
+example, `replacement_pairs` lists every separator to remove before a checksum
+is computed: a recognizer given only `["-", ""]` keeps the spaces in
+`4111 1111 1111 1111`, and analyzing that text raises an error from the
+checksum.
 
 A key that is neither one of the keys above nor a setting of the recognizer is
 ignored, with a warning that names it and lists the accepted keys. The next
