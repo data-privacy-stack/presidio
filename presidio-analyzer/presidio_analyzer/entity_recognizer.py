@@ -90,7 +90,8 @@ class EntityRecognizer:
     #: a registry records what a configuration entry or a dictionary sets: an
     #: entry without ``class_name`` names its class. Otherwise it's None, and a
     #: registry reads the name as given unless it's the class's default name.
-    #: A recognizer renamed after that has a name of its own.
+    #: A record holds while the recognizer keeps the name it had then: one
+    #: renamed since has a name of its own.
     #: Registries use it to tell apart recognizers that share a name or run the
     #: same model.
     name_source: Optional[str] = None
@@ -110,6 +111,7 @@ class EntityRecognizer:
         if name is None:
             self.name = self.__class__.__name__  # assign class name as name
             self.name_source = "default"
+            self._recorded_name = self.name
         else:
             self.name = name
 

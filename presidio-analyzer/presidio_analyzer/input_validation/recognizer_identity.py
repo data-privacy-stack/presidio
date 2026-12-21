@@ -67,6 +67,16 @@ def derived_name(recognizer_cls: type, settings: Mapping[str, Any]) -> str:
     return f"{recognizer_cls.__name__}:{model}" if model else recognizer_cls.__name__
 
 
+def record_name_source(recognizer: Any, source: str) -> None:
+    """Record how a recognizer got the name it has now.
+
+    :param recognizer: The recognizer, once it's built.
+    :param source: GIVEN_NAME, DERIVED_NAME or DEFAULT_NAME.
+    """
+    recognizer.name_source = source
+    recognizer._recorded_name = recognizer.name
+
+
 def name_source(recognizer: Any) -> str:
     """Return how a recognizer got its name: given, derived or by default.
 
@@ -81,14 +91,10 @@ def name_source(recognizer: Any) -> str:
     :return: GIVEN_NAME, DERIVED_NAME or DEFAULT_NAME.
     """
     source = getattr(recognizer, "name_source", None)
-    if source in (DEFAULT_NAME, DERIVED_NAME):
-        # Recorded with the class name, or a name derived from it.
-        class_name = type(recognizer).__name__
-        name = getattr(recognizer, "name", None)
-        if not isinstance(name, str) or not (
-            name == class_name or name.startswith(f"{class_name}:")
-        ):
-            return GIVEN_NAME
+    if source in (DEFAULT_NAME, DERIVED_NAME) and getattr(
+        recognizer, "name", None
+    ) != getattr(recognizer, "_recorded_name", None):
+        return GIVEN_NAME
     if source is not None:
         return source
     parameter = constructor_parameters(type(recognizer)).get("name")

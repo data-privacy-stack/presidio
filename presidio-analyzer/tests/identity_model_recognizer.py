@@ -37,3 +37,19 @@ class DefaultNamedModelRecognizer(IdentityModelRecognizer):
         super().__init__(
             model_name=model_name, name=name, supported_language=supported_language
         )
+
+
+class LowercaseNamedModelRecognizer(IdentityModelRecognizer):
+    """An IdentityModelRecognizer that lowercases the name it's given."""
+
+    def __init__(
+        self,
+        model_name="example/default",
+        name=None,
+        supported_language="en",
+    ):
+        super().__init__(
+            model_name=model_name,
+            name=name.lower() if name else name,
+            supported_language=supported_language,
+        )

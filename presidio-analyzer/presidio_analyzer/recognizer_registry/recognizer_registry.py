@@ -414,6 +414,7 @@ class RecognizerRegistry:
         from presidio_analyzer.input_validation.recognizer_identity import (
             DEFAULT_NAME,
             GIVEN_NAME,
+            record_name_source,
         )
 
         recognizer_config = recognizer_dict.copy()
@@ -422,8 +423,9 @@ class RecognizerRegistry:
             recognizer_config.pop("score_thresholds", None)
         )
         recognizer = PatternRecognizer.from_dict(recognizer_config)
-        recognizer.name_source = (
-            GIVEN_NAME if recognizer_config.get("name") is not None else DEFAULT_NAME
+        record_name_source(
+            recognizer,
+            GIVEN_NAME if recognizer_config.get("name") is not None else DEFAULT_NAME,
         )
         if has_score_thresholds:
             recognizer.score_thresholds = score_thresholds

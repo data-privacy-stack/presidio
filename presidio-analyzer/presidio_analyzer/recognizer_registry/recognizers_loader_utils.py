@@ -618,6 +618,7 @@ class RecognizerListLoader:
             DERIVED_NAME,
             GIVEN_NAME,
             derived_name,
+            record_name_source,
         )
 
         recognizer_instances = []
@@ -694,7 +695,7 @@ class RecognizerListLoader:
                 recognizer = RecognizerListLoader._instantiate_recognizer(
                     recognizer_cls, kwargs
                 )
-                recognizer.name_source = name_source
+                record_name_source(recognizer, name_source)
                 if has_score_thresholds:
                     recognizer.score_thresholds = score_thresholds
                 RecognizerListLoader._apply_global_regex_flags(
@@ -715,10 +716,11 @@ class RecognizerListLoader:
                     recognizer_conf=new_conf,
                     supported_languages=supported_languages,
                 )
+                name_source = (
+                    GIVEN_NAME if new_conf.get("name") is not None else DEFAULT_NAME
+                )
                 for recognizer in custom_recognizers:
-                    recognizer.name_source = (
-                        GIVEN_NAME if new_conf.get("name") is not None else DEFAULT_NAME
-                    )
+                    record_name_source(recognizer, name_source)
                     if has_score_thresholds:
                         recognizer.score_thresholds = score_thresholds
                     RecognizerListLoader._apply_global_regex_flags(

@@ -1259,12 +1259,13 @@ def test_recognizers_of_one_model_left_at_the_default_name_in_python_warn():
     ]
 
 
-def test_custom_pattern_recognizer_renamed_after_it_was_created_is_checked():
+@pytest.mark.parametrize("name", ["assigned", "PatternRecognizer:titles"])
+def test_custom_pattern_recognizer_renamed_after_it_was_created_is_checked(name):
     registry = RecognizerRegistry(
-        recognizers=[PatternRecognizer("FIRST", deny_list=["one"], name="assigned")]
+        recognizers=[PatternRecognizer("FIRST", deny_list=["one"], name=name)]
     )
     extra = PatternRecognizer("SECOND", deny_list=["two"])
-    extra.name = "assigned"
+    extra.name = name
 
     messages = _added_with_identity_warnings(
         registry, lambda r: r.add_recognizer(extra)
@@ -1272,11 +1273,30 @@ def test_custom_pattern_recognizer_renamed_after_it_was_created_is_checked():
 
     assert messages == [
         IDENTITY_PREFIX
-        + "2 recognizers are named 'assigned' in one language. Give each "
+        + f"2 recognizers are named '{name}' in one language. Give each "
         "recognizer its own name, and list each language once. This will be "
         "rejected in the next major release; set strict: true in the registry "
         "configuration to reject it now."
     ]
+
+
+def test_recognizers_of_one_model_renamed_after_they_were_created_are_told_apart():
+    def renamed(name):
+        recognizer = IdentityModelRecognizer()
+        recognizer.name = name
+        return recognizer
+
+    messages = _added_with_identity_warnings(
+        None,
+        lambda _: RecognizerRegistry(
+            recognizers=[
+                renamed("IdentityModelRecognizer:sensitive"),
+                renamed("IdentityModelRecognizer:conservative"),
+            ]
+        ),
+    )
+
+    assert messages == []
 
 
 def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():

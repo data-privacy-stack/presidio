@@ -5,7 +5,10 @@ import warnings
 import pytest
 
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
-from tests.identity_model_recognizer import IdentityModelRecognizer  # noqa: F401
+from tests.identity_model_recognizer import (  # noqa: F401
+    IdentityModelRecognizer,
+    LowercaseNamedModelRecognizer,
+)
 
 PREFIX = "Recognizers are identified by their name and language: "
 SUFFIX = " Give each recognizer its own name, and list each language once."
@@ -169,6 +172,19 @@ def test_strict_registry_rejects_recognizers_that_cant_be_told_apart(
         build_registry(*entries, strict=True)
 
     assert str(error.value) == PREFIX + problem + SUFFIX
+
+
+def test_name_a_recognizer_changes_while_it_is_built_is_still_derived():
+    _, messages = build_registry_recording_identity_warnings(
+        {"class_name": "LowercaseNamedModelRecognizer", "model_name": "Org/Private"},
+        {"class_name": "LowercaseNamedModelRecognizer", "model_name": "Org/Private"},
+    )
+
+    assert messages == [
+        PREFIX
+        + "2 recognizers (LowercaseNamedModelRecognizer) share a name derived from "
+        "their class and model in one language." + SUFFIX + WARNING_TAIL
+    ]
 
 
 def test_recognizers_of_one_model_with_names_of_their_own_load_without_warning():
