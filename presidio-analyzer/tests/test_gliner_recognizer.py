@@ -802,3 +802,24 @@ def test_gliner_option_cannot_set_a_reserved_or_code_running_argument(
     source, options, message
 ):
     assert _gliner_option_error(source, options) == message
+
+
+@pytest.mark.usefixtures("gliner_must_not_load")
+@pytest.mark.filterwarnings("ignore:GLiNERRecognizer received flat options")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "options,location",
+    [
+        # A token read from a file often keeps its final newline.
+        ({"token": "hf_example\n"}, "GLiNERRecognizer flat options"),
+        ({"model_kwargs": {"token": "hf_example\n"}}, "GLiNERRecognizer.model_kwargs"),
+    ],
+)
+def test_gliner_malformed_access_token_is_rejected_without_repeating_it(
+    source, options, location
+):
+    assert _gliner_option_error(source, options) == (
+        f"{location} sets ['token'] with surrounding whitespace or control "
+        "characters. Remove them: the library would repeat such a token in its "
+        "error messages."
+    )

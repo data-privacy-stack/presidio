@@ -2,9 +2,10 @@
 
 ``GLiNERRecognizer`` and ``HuggingFaceNerRecognizer`` pass ``model_kwargs`` to the
 call that loads their model and ``predict_kwargs`` to each prediction call.
-Presidio doesn't check the options inside a block. It checks that a block can't
-override a setting of the recognizer, or let the model repository run code
-unless the recognizer's ``trust_remote_code`` setting is on.
+Presidio doesn't check most options inside a block. It checks that a block can't
+override a setting of the recognizer, let the model repository run code unless
+the recognizer's ``trust_remote_code`` setting is on, or hold an access token
+that the library would repeat in its error messages.
 """
 
 import inspect
@@ -18,6 +19,11 @@ logger = logging.getLogger("presidio-analyzer")
 # Lets a model repository run its own code on this machine. Only an explicit
 # recognizer parameter may turn it on, never a key inside an option block.
 REMOTE_CODE_OPTION = "trust_remote_code"
+
+# Options that hold a Hugging Face access token; transformers 4 also takes
+# use_auth_token. The HTTP client repeats a token with surrounding whitespace or
+# control characters in its error message, so such a token is rejected.
+TOKEN_OPTIONS = ("token", "use_auth_token")
 
 # How similar (difflib ratio) a flat option must be to a parameter name to be
 # reported as a likely typo of it. Real library options stay below it, for
@@ -71,6 +77,8 @@ def validate_model_options(
     declares a block that the library takes inside this one, with the keys
     reserved in it. Other options that let a model repository run code are
     accepted only when the recognizer's ``trust_remote_code`` parameter is on.
+    An access token (``token`` or ``use_auth_token``) can't have surrounding
+    whitespace or control characters, at any depth.
     Deprecated flat options are merged into ``model_kwargs``, so the same rules
     apply to them, and a flat option can't repeat a key of ``model_kwargs``.
 
@@ -92,6 +100,7 @@ def validate_model_options(
         _reject_repository_code(
             recognizer_cls, f"{name}.{block}", options, parameters, trust_remote_code
         )
+        _reject_malformed_tokens(f"{name}.{block}", options)
         _check_block(name, block, options, parameters, reserved)
 
     legacy = dict(legacy_kwargs or {})
@@ -100,6 +109,7 @@ def validate_model_options(
     _reject_repository_code(
         recognizer_cls, f"{name} flat options", legacy, parameters, trust_remote_code
     )
+    _reject_malformed_tokens(f"{name} flat options", legacy)
     repeated = sorted(set(legacy) & set(blocks.get("model_kwargs") or ()))
     if repeated:
         raise ValueError(
@@ -272,6 +282,29 @@ def _reject_repository_code(
         raise ValueError(
             f"{location} sets {running}, which let a model repository run code "
             f"on this machine. {remedy}"
+        )
+
+
+def _reject_malformed_tokens(location: str, options: Mapping[str, Any]) -> None:
+    """Raise if an access token has surrounding whitespace or control characters.
+
+    Such a token, for example one read from a file with its final newline, is
+    invalid in an HTTP header, and the HTTP client repeats it in its error.
+    """
+    malformed = sorted(
+        {
+            key
+            for key, value in _nested_options(options)
+            if key in TOKEN_OPTIONS
+            and isinstance(value, str)
+            and (value != value.strip() or not value.isprintable())
+        }
+    )
+    if malformed:
+        raise ValueError(
+            f"{location} sets {malformed} with surrounding whitespace or control "
+            "characters. Remove them: the library would repeat such a token in "
+            "its error messages."
         )
 
 

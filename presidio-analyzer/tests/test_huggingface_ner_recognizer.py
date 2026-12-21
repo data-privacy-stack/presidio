@@ -1199,3 +1199,28 @@ def test_hf_trust_remote_code_must_be_a_boolean():
     assert [
         (error["loc"], error["msg"]) for error in yaml_error.value.__cause__.errors()
     ] == [(("recognizers", "trust_remote_code"), "Input should be a valid boolean")]
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "model_kwargs,key",
+    [
+        # A token read from a file often keeps its final newline.
+        ({"token": "hf_example\n"}, "token"),
+        ({"token": " hf_example"}, "token"),
+        ({"token": "hf_ex\tample"}, "token"),
+        # transformers 4 also takes use_auth_token.
+        ({"model_kwargs": {"use_auth_token": "hf_example\n"}}, "use_auth_token"),
+    ],
+)
+def test_hf_malformed_access_token_is_rejected_without_repeating_it(
+    source, model_kwargs, key
+):
+    assert _hf_option_error(
+        source, {"model_name": "example/model", "model_kwargs": model_kwargs}
+    ) == (
+        f"HuggingFaceNerRecognizer.model_kwargs sets ['{key}'] with surrounding "
+        "whitespace or control characters. Remove them: the library would repeat "
+        "such a token in its error messages."
+    )

@@ -170,10 +170,13 @@ options to the library they wrap:
 Presidio passes the options on as they are, and the library checks them. A
 block can't set something the recognizer already sets, such as `threshold`,
 `device` or the model: such an entry fails to load, with an error that names
-the key and the block. If the library raises a `TypeError` for a call that got
-a block, usually for an option name it doesn't take, the error names the
-recognizer and the block's keys. For `predict_kwargs` on
-`HuggingFaceNerRecognizer`, that error is raised instead of skipping the text.
+the key and the block. An access token (`token`) can't have surrounding
+whitespace or control characters, such as the final newline of a token read
+from a file, because the library would repeat it in its error messages. If the
+library raises a `TypeError` for a call that got a block, usually for an option
+name it doesn't take, the error names the recognizer and the block's keys. For
+`predict_kwargs` on `HuggingFaceNerRecognizer`, that error is raised instead of
+skipping the text.
 
 Some options let a model repository run its own code on your machine.
 `trust_remote_code` is never accepted inside a block: `HuggingFaceNerRecognizer`
