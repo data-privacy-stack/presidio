@@ -4,6 +4,12 @@ Presidio-anonymizer can accept arbitrary operations to perform on identified ent
 These operations can be passed in the form of a lambda function.
 
 In the following example, we use fake values to perform pseudonymization.
+Install Faker in the same environment as Presidio before running the example.
+
+```sh
+python -m pip install Faker
+```
+
 First, let's look at the operator:
 
 <!--pytest-codeblocks:cont-->

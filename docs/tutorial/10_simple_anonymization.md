@@ -11,7 +11,7 @@ Here's an simple example of using presidio-anonymizer:
 <!--pytest-codeblocks:cont-->
 ```python
 from presidio_anonymizer import AnonymizerEngine
-from presidio_anonymizer.entities import RecognizerResult
+from presidio_anonymizer.entities import OperatorConfig, RecognizerResult
 
 # Analyzer output
 analyzer_results = [
