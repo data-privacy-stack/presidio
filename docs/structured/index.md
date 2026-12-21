@@ -24,13 +24,22 @@ pip install presidio-structured
 
 #### Getting started
 
+The examples use the default English spaCy model for analysis and Faker
+to generate replacement email addresses. In the same environment, run:
+
+```sh
+python -m spacy download en_core_web_lg
+python -m pip install Faker
+```
+
+
 ##### Example 1: Anonymizing DataFrames
 
 ```python
 import pandas as pd
 from presidio_structured import StructuredEngine, PandasAnalysisBuilder
 from presidio_anonymizer.entities import OperatorConfig
-from faker import Faker # optionally using faker as an example
+from faker import Faker
 
 # Initialize the engine with a Pandas data processor (default)
 pandas_engine = StructuredEngine()
@@ -58,7 +67,7 @@ print(anonymized_df)
 ```python
 from presidio_structured import StructuredEngine, JsonAnalysisBuilder, StructuredAnalysis, JsonDataProcessor
 from presidio_anonymizer.entities import OperatorConfig
-from faker import Faker # optionally using faker as an example
+from faker import Faker
 
 # Initialize the engine with a JSON data processor
 json_engine = StructuredEngine(data_processor=JsonDataProcessor())
