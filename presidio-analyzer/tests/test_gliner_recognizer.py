@@ -716,14 +716,23 @@ def test_gliner_library_type_error_names_the_recognizer_and_block_keys(
     assert error.value.__cause__ is rejection
 
 
+@pytest.mark.parametrize("stage", ["load", "predict"])
 def test_gliner_library_type_error_without_options_is_raised_unchanged(
-    gliner_library,
+    gliner_library, stage
 ):
     rejection = TypeError("unrelated failure")
-    gliner_library.from_pretrained.side_effect = rejection
+    if stage == "load":
+        gliner_library.from_pretrained.side_effect = rejection
+    else:
+        gliner_library.from_pretrained.return_value.predict_entities.side_effect = (
+            rejection
+        )
 
     with pytest.raises(TypeError) as error:
-        GLiNERRecognizer(model_name="example/model")
+        recognizer = GLiNERRecognizer(
+            model_name="example/model", entity_mapping={"person": "PERSON"}
+        )
+        recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
 
     assert error.value is rejection
 

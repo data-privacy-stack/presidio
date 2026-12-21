@@ -1107,6 +1107,22 @@ def test_hf_trust_remote_code_is_rejected_inside_an_option_block(
     )
 
 
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_option_block_that_contains_itself_is_still_checked(source):
+    # YAML aliases can build a block that contains itself.
+    model_kwargs = {"cache_dir": "/models/cache"}
+    model_kwargs["options"] = [model_kwargs, {"trust_remote_code": True}]
+
+    assert _hf_option_error(
+        source, {"model_name": "example/model", "model_kwargs": model_kwargs}
+    ) == (
+        "HuggingFaceNerRecognizer.model_kwargs cannot set trust_remote_code, which "
+        "lets a model repository run its own code on this machine. Set the "
+        "trust_remote_code parameter of HuggingFaceNerRecognizer instead."
+    )
+
+
 @pytest.mark.parametrize("source", ["python", "yaml"])
 def test_hf_trust_remote_code_warns_and_reaches_the_pipeline(hf_library, source):
     with pytest.warns(UserWarning) as caught:
