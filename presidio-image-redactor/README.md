@@ -104,16 +104,13 @@ Result:
 200 OK
 ```
 
-curl example:
+From the `presidio-image-redactor` directory, send the sample image to the Python server on port 3000. For Docker, use the published host port.
 
-```
-# use ocr_test.png as the image to redact, and 255 as the color fill. 
-# out.png is the new redacted image received from the server.
-curl -XPOST "http://localhost:3000/redact" -H "content-type: multipart/form-data" -F "image=@ocr_test.png" -F "data=\"{'color_fill':'255'}\"" > out.png
+```sh
+curl --fail "http://localhost:3000/redact" -F "image=@../docs/image-redactor/ocr_text.png" -F 'data={"color_fill":"255,0,0"}' -o out.png
 ```
 
-Python script example can be found under:
-/presidio/e2e-tests/tests/test_image_redactor.py
+See the [Python client example](https://github.com/data-privacy-stack/presidio/blob/main/e2e-tests/tests/test_api_image_redactor.py).
 
 ## Getting started (DICOM images)
 

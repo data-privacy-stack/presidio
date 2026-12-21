@@ -93,29 +93,32 @@ Pre-requisites:
 
 === "As an HTTP server"
 
-    You can run presidio image redactor as an http server using either python runtime or using a docker container.
-    
-    #### Using docker container
-    
-    ```sh
-    cd presidio-image-redactor
-    docker run -p 5003:3000 presidio-image-redactor 
-    ```
-    
-    #### Using python runtime
-    
-    !!! note "Note"
-        This requires the Presidio Github repository to be cloned.
-    
+    Start the server using Docker or a local Python environment.
+
+    #### Using Docker
+
+    Follow the Docker installation steps above. The container listens on host port 5003.
+
+    #### Using Python
+
+    From the repository root, with the server dependencies and spaCy model installed, run the following commands.
+
     ```sh
     cd presidio-image-redactor
     python app.py
-    # use ocr_test.png as the image to redact, and 255 as the color fill. 
-    # out.png is the new redacted image received from the server.
-    curl -XPOST "http://localhost:3000/redact" -H "content-type: multipart/form-data" -F "image=@ocr_test.png" -F "data=\"{'color_fill':'255'}\"" > out.png
     ```
-Python script example can be found under:
-/presidio/e2e-tests/tests/test_image_redactor.py
+
+    #### Send a request
+
+    In another terminal, start from the repository root. Use port 3000 for Python or 5003 for Docker.
+    This example sends the sample image and saves the response as `out.png`.
+
+    ```sh
+    cd presidio-image-redactor
+    curl --fail "http://localhost:3000/redact" -F "image=@../docs/image-redactor/ocr_text.png" -F 'data={"color_fill":"255,0,0"}' -o out.png
+    ```
+
+    For a Python client example, see [the image redactor API tests](https://github.com/data-privacy-stack/presidio/blob/main/e2e-tests/tests/test_api_image_redactor.py).
 
 ## Getting started (DICOM images)
 
