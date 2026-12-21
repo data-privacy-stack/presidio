@@ -166,6 +166,11 @@ class JsonDataProcessor(DataProcessorBase):
                     node[idx] = self._operate_on_path(
                         node[idx], path[1:], operator_callable
                     )
+                else:
+                    self.logger.warning(
+                        f"Index {idx} is out of range for a list of {len(node)} "
+                        f"items, the value was not anonymized"
+                    )
             else:
                 for i, item in enumerate(node):
                     node[i] = self._operate_on_path(item, path, operator_callable)

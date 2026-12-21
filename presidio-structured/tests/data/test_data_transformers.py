@@ -125,3 +125,14 @@ class TestJsonDataProcessor:
             {"name": "<john>", "city": "<paris>"},
             {"name": "<jane>", "city": "<rome>"},
         ]
+
+    def test_process_index_past_the_end_warns(self, caplog):
+        data = {"emails": ["a@x.com", "b@x.com"]}
+        operators = {
+            "EMAIL_ADDRESS": OperatorConfig("custom", {"lambda": lambda x: x.upper()}),
+        }
+        analysis = StructuredAnalysis(entity_mapping={"emails.5": "EMAIL_ADDRESS"})
+        with caplog.at_level("WARNING", logger="presidio-structured"):
+            result = JsonDataProcessor().operate(data, analysis, operators)
+        assert result == {"emails": ["a@x.com", "b@x.com"]}
+        assert "Index 5 is out of range" in caplog.text
