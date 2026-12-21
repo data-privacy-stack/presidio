@@ -673,11 +673,19 @@ class RecognizerListLoader:
                     recognizer_conf, to_exclude=predefined_to_exclude
                 )
                 # An entry that selects its class with class_name and sets no
-                # name gets one derived from the class and the model.
-                name_source = GIVEN_NAME
+                # name gets one derived from the class and the model. One
+                # without class_name names its class, so it has the class's
+                # name rather than one of its own.
                 if new_conf.get("name") is None:
                     new_conf["name"] = derived_name(recognizer_cls, new_conf)
                     name_source = DERIVED_NAME
+                elif (
+                    recognizer_conf.get("class_name")
+                    or recognizer_cls is PatternRecognizer
+                ):
+                    name_source = GIVEN_NAME
+                else:
+                    name_source = DEFAULT_NAME
 
                 kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
                     new_conf, language_conf, recognizer_cls

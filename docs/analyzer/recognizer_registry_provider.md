@@ -32,7 +32,7 @@ recognizers:
 The configuration file consists of two parts:
 
   - `global_regex_flags`: regex flags to be used in regex matching (see [regex flags](https://docs.python.org/3/library/re.html#flags)).
-  - `strict`: whether a key that a recognizer entry can't use stops the configuration from loading. Defaults to `false`, which ignores such a key with a warning (see [Recognizer settings](#recognizer-settings)).
+  - `strict`: whether a key that a recognizer entry can't use, or recognizers that can't be told apart, stop the configuration from loading. Defaults to `false`, which loads them with a warning (see [Recognizer settings](#recognizer-settings) and [Recognizer names](#recognizer-names)).
   - `supported_languages`: A list of supported languages that the registry will support.
   - `recognizers`: a list of recognizers to be loaded by the recognizer registry. This list consists of two different types of recognizers: 
     - Predefined: A set of already defined recognizer classes in presidio. This includes all recognizers defined in the codebase (along with user defined recognizers) that inherit from EntityRecognizer.
@@ -270,7 +270,8 @@ An entry that sets `name` keeps it.
 
 Two recognizers shouldn't share a name in one language, and recognizers of one
 class that run the same model (`model_name`) in one language each need a name
-of their own:
+of their own, set with `class_name`. An entry without `class_name`, such as
+`- GLiNERRecognizer`, has its class's name, not one of its own:
 
 ```yaml
 supported_languages: [en]
@@ -293,8 +294,10 @@ collide. A registry created in Python checks the recognizers it's given, and
 recognizers added to a registry later are checked against the ones it holds; a
 registry loaded with `strict: true` rejects them. A custom `PatternRecognizer`
 added without a name keeps its default name, as before, and isn't checked for a
-shared name. A recognizer built in Python has a name of its own when it isn't
-its class's default name.
+shared name. A recognizer built in Python has a name of its own when it was
+given one, as far as its constructor tells: a name equal to the default of the
+constructor's `name` parameter, such as `GLiNERRecognizer`, counts as the
+class's name.
 
 A disabled entry removes only the recognizer it names, in its languages: other
 instances of its class stay. An NLP recognizer listed by its class name alone,

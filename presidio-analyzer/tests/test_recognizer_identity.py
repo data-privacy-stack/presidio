@@ -41,6 +41,15 @@ AMBIGUOUS = [
     ),
     pytest.param(
         [
+            "IdentityModelRecognizer",
+            {"class_name": "IdentityModelRecognizer", "name": "b"},
+        ],
+        SAME_MODEL,
+        2,
+        id="same-model-class-name-and-given-name",
+    ),
+    pytest.param(
+        [
             {"class_name": "IdentityModelRecognizer", "model_name": "example/default"},
             {"class_name": "IdentityModelRecognizer"},
         ],

@@ -83,14 +83,15 @@ class EntityRecognizer:
     #: its parents' parameters aren't settings of the entry.
     CONFIG_PASS_THROUGH: ClassVar[bool] = False
 
-    #: How the recognizer got its name: "given" when a name was set, "derived"
-    #: when a registry derived it from the class and the model, and "default"
-    #: when the class's default name applies because none was set. The
-    #: constructor records "default" when it's given no name, and a registry
-    #: records what a configuration entry or a dictionary sets. Otherwise it's
-    #: None, and a registry reads the name as given unless it's the class's
-    #: default name. Registries use it to tell apart recognizers that share a
-    #: name or run the same model.
+    #: How the recognizer got its name: "given" when a name of its own was set,
+    #: "derived" when a registry derived it from the class and the model, and
+    #: "default" when it has its class's name because it wasn't given one of
+    #: its own. The constructor records "default" when it's given no name, and
+    #: a registry records what a configuration entry or a dictionary sets: an
+    #: entry without ``class_name`` names its class. Otherwise it's None, and a
+    #: registry reads the name as given unless it's the class's default name.
+    #: Registries use it to tell apart recognizers that share a name or run the
+    #: same model.
     name_source: Optional[str] = None
 
     def __init__(

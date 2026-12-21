@@ -83,7 +83,8 @@ constructor. When reviewing:
   check runs on what actually loads, and creating a registry and every way of
   adding recognizers to one go through it; flag a new one that appends to
   `registry.recognizers` directly. Only an unnamed custom `PatternRecognizer`
-  is exempt, keeping its default name.
+  is exempt, keeping its default name. A name of its own is one set with
+  `class_name`: an entry without it has its class's name.
 - A disabled entry removes the recognizer with its class, name and language,
   never every instance of its class.
 - A recognizer's identity warnings and errors name it only by a name the user
