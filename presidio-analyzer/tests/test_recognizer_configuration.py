@@ -4,7 +4,7 @@ import enum
 import logging
 import pickle
 from types import MappingProxyType
-from typing import Literal, Optional, Set, Tuple
+from typing import Dict, Literal, Optional, Set, Tuple, Union
 
 import pytest
 import yaml
@@ -15,8 +15,11 @@ from presidio_analyzer.input_validation import (
     derive_config_model,
 )
 from presidio_analyzer.predefined_recognizers import CreditCardRecognizer
+from presidio_analyzer.predefined_recognizers.country_specific.south_africa.za_phone_number_recognizer import (  # noqa: E501
+    ZaPhoneNumberRecognizer,
+)
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ValidationError, model_validator
 
 
 class DerivedOptionRecognizer(PatternRecognizer):
@@ -167,10 +170,16 @@ class EntitiesRecognizer(LocalRecognizer):
 
 
 class NullableLiteralRecognizer(DerivedOptionRecognizer):
-    """Has an option whose named values include None."""
+    """Has options whose named values include None."""
 
-    def __init__(self, feature: Literal["default", None] = "default", **kwargs):
+    def __init__(
+        self,
+        feature: Literal["default", None] = "default",
+        limit: Union[int, Literal["auto", None]] = "auto",
+        **kwargs,
+    ):
         self.feature = feature
+        self.limit = limit
         super().__init__(**kwargs)
 
 
@@ -179,6 +188,14 @@ class ModelConfigRecognizer(DerivedOptionRecognizer):
 
     def __init__(self, model_config: Optional[dict] = None, **kwargs):
         self.model_config = model_config
+        super().__init__(**kwargs)
+
+
+class ChunkerMapRecognizer(DerivedOptionRecognizer):
+    """Takes text chunkers by language, a container YAML can only give as is."""
+
+    def __init__(self, chunkers: Optional[Dict[str, BaseTextChunker]] = None, **kwargs):
+        self.chunkers = chunkers
         super().__init__(**kwargs)
 
 
@@ -403,10 +420,15 @@ def test_enabled_entry_must_set_the_parameters_without_a_default():
         "['supported_entity', 'target_classification'], which "
         "ZaPhoneNumberRecognizer requires."
     )
-    # Either entity key sets the entity.
+    # A non-empty supported_entities sets the entity too.
     assert _rejection({**entry, "supported_entities": ["ZA_PHONE"]}) == (
         "ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' doesn't set "
         "['target_classification'], which ZaPhoneNumberRecognizer requires."
+    )
+    assert _rejection({**entry, "supported_entities": []}) == (
+        "ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' doesn't set "
+        "['supported_entity', 'target_classification'], which "
+        "ZaPhoneNumberRecognizer requires."
     )
     # A disabled entry isn't built, so it may leave them out.
     RecognizerRegistryProvider(
@@ -497,10 +519,11 @@ def test_required_supported_entities_is_set_only_by_supported_entities():
     )
 
 
-def test_null_reaches_a_literal_setting_that_allows_none():
-    entry = {"name": "NullableLiteralRecognizer", "feature": None}
+@pytest.mark.parametrize("setting", ["feature", "limit"])
+def test_null_reaches_a_literal_setting_that_allows_none(setting):
+    entry = {"name": "NullableLiteralRecognizer", setting: None}
 
-    assert _build(entry).feature is None
+    assert getattr(_build(entry), setting) is None
 
 
 def test_parameter_named_like_a_model_attribute_is_not_a_setting():
@@ -543,3 +566,24 @@ def test_chunker_parameter_of_any_name_gets_a_chunker():
 
     assert isinstance(recognizer.chunker, CharacterBasedTextChunker)
     assert recognizer.chunker.chunk_size == 100
+
+
+def test_derived_model_requires_the_settings_of_an_enabled_entry():
+    model = derive_config_model(ZaPhoneNumberRecognizer)
+
+    with pytest.raises(ValidationError) as error:
+        model(name="ZaPhoneNumberRecognizer", supported_entity="ZA_PHONE")
+
+    assert error.value.errors()[0]["msg"] == (
+        "Value error, ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' "
+        "doesn't set ['target_classification'], which ZaPhoneNumberRecognizer "
+        "requires."
+    )
+
+
+def test_container_of_chunkers_takes_the_value_as_configured():
+    chunkers = {"en": {"chunker_type": "character", "chunk_size": 100}}
+
+    assert _build({"name": "ChunkerMapRecognizer", "chunkers": chunkers}).chunkers == (
+        chunkers
+    )

@@ -32,7 +32,14 @@ from typing import (
     Union,
 )
 
-from pydantic import BaseModel, ConfigDict, StrictBool, TypeAdapter, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    StrictBool,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from presidio_analyzer import PatternRecognizer
 from presidio_analyzer._model_options import REMOTE_CODE_OPTION, TYPO_CUTOFF
@@ -186,8 +193,7 @@ def validate_recognizer_entry(
     :param strict: Whether the registry rejects unknown keys.
     :return: The validated entry.
     :raises ValueError: If a key isn't text, if a strict registry's entry has
-        an unknown key, or if an enabled entry doesn't set a parameter that has
-        no default.
+        an unknown key, or if the entry isn't valid for its model.
     """
     _reject_keys_that_are_not_text(entry)
     entry = dict(entry)
@@ -213,15 +219,7 @@ def validate_recognizer_entry(
         if name in entry and entry[name] is None and not _accepts_none(parameter):
             del entry[name]
 
-    validated = model.model_validate(entry)
-    missing = [name for name in _required_settings(model) if not _sets(validated, name)]
-    if validated.enabled and missing:
-        recognizer = model.recognizer_class.__name__
-        raise ValueError(
-            f"{recognizer} entry '{validated.name}' doesn't set {missing}, which "
-            f"{recognizer} requires."
-        )
-    return validated
+    return model.model_validate(entry)
 
 
 def _cached_model(
@@ -278,6 +276,9 @@ def _derive_model(
         ),
         # The model is built at run time, so pickle can't find it by name.
         "__reduce__": _reduce_entry,
+        "validate_required_settings": model_validator(mode="after")(
+            _check_required_settings
+        ),
     }
     for name, parameter in parameters.items():
         field_type = _yaml_type(parameter.annotation)
@@ -328,6 +329,19 @@ def _restore_entry(
     return entry
 
 
+def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfig:
+    """Reject an enabled entry that doesn't set what its recognizer requires."""
+    model = type(entry)
+    missing = [name for name in _required_settings(model) if not _sets(entry, name)]
+    if entry.enabled and missing:
+        recognizer = model.recognizer_class.__name__
+        raise ValueError(
+            f"{recognizer} entry '{entry.name}' doesn't set {missing}, which "
+            f"{recognizer} requires."
+        )
+    return entry
+
+
 def _required_settings(model: Type[BaseRecognizerConfig]) -> List[str]:
     """Return the keys that an enabled entry of the model has to set.
 
@@ -351,16 +365,18 @@ def _required_settings(model: Type[BaseRecognizerConfig]) -> List[str]:
 def _sets(entry: BaseRecognizerConfig, name: str) -> bool:
     """Return True if a validated entry sets a required key.
 
-    The registry turns supported_entities into supported_entity for a
-    constructor that takes only the singular key, not the other way round.
+    The registry turns a non-empty supported_entities into supported_entity
+    for a constructor that takes only the singular key, not the other way
+    round. A null that the parameter doesn't accept leaves it unset.
     """
     if name == "supported_entity":
-        return entry.supported_entity is not None or (
-            entry.supported_entities is not None
-        )
+        return entry.supported_entity is not None or bool(entry.supported_entities)
     if name == "supported_entities":
         return entry.supported_entities is not None
-    return name in entry.model_fields_set
+    return name in entry.model_fields_set and (
+        getattr(entry, name) is not None
+        or _accepts_none(type(entry).recognizer_parameters[name])
+    )
 
 
 def _constructor_chain(
@@ -443,23 +459,34 @@ def _can_be_a_field(name: str) -> bool:
 
 
 def _takes_chunker(annotation: Any) -> bool:
-    """Return True if an annotation names a text chunker class."""
+    """Return True if an annotation is a text chunker class, or an optional one.
+
+    A container of chunkers isn't built from settings: YAML gives its value.
+    """
     if isinstance(annotation, type):
         return issubclass(annotation, BaseTextChunker)
-    return any(_takes_chunker(arg) for arg in typing.get_args(annotation))
+    origin = typing.get_origin(annotation)
+    if origin is Annotated:
+        return _takes_chunker(typing.get_args(annotation)[0])
+    if origin in (Union, types.UnionType):
+        return any(_takes_chunker(arg) for arg in typing.get_args(annotation))
+    return False
 
 
 def _accepts_none(parameter: inspect.Parameter) -> bool:
     """Return True if None is a valid value of the parameter.
 
-    It is when the annotation allows it, the parameter isn't annotated, or the
-    parameter defaults to None.
+    It is when the parameter defaults to None, isn't annotated, or has an
+    annotation that allows None.
     """
-    if parameter.default is None:
-        return True
-    annotation = parameter.annotation
-    while typing.get_origin(annotation) is Annotated:
-        annotation = typing.get_args(annotation)[0]
+    return parameter.default is None or _annotation_accepts_none(parameter.annotation)
+
+
+def _annotation_accepts_none(annotation: Any) -> bool:
+    """Return True if an annotation allows None, also inside a union."""
+    origin = typing.get_origin(annotation)
+    if origin is Annotated:
+        return _annotation_accepts_none(typing.get_args(annotation)[0])
     if isinstance(annotation, str) or annotation in (
         inspect.Parameter.empty,
         Any,
@@ -467,20 +494,21 @@ def _accepts_none(parameter: inspect.Parameter) -> bool:
         type(None),
     ):
         return True
-    if typing.get_origin(annotation) is Literal:
+    if origin is Literal:
         return None in typing.get_args(annotation)
-    return typing.get_origin(annotation) in (Union, types.UnionType) and (
-        type(None) in typing.get_args(annotation)
-    )
+    if origin in (Union, types.UnionType):
+        return any(_annotation_accepts_none(arg) for arg in typing.get_args(annotation))
+    return False
 
 
-def _yaml_type(annotation: Any) -> Any:
+def _yaml_type(annotation: Any, in_container: bool = False) -> Any:
     """Return the type that validates a YAML value for a parameter annotation.
 
     The parts of the annotation that YAML can't express, such as a class built
-    in Python, become Any. A text chunker is configured with its settings, which
-    the registry turns into a chunker. ``Annotated`` metadata, such as the
-    strictness of pydantic's StrictBool, is kept.
+    in Python, become Any. A text chunker, or an optional one, is configured
+    with its settings, which the registry turns into a chunker; one inside a
+    container is Any. ``Annotated`` metadata, such as the strictness of
+    pydantic's StrictBool, is kept.
     """
     if (
         annotation is inspect.Parameter.empty
@@ -491,28 +519,28 @@ def _yaml_type(annotation: Any) -> Any:
     if isinstance(annotation, type):
         if annotation in _SCALARS or issubclass(annotation, Enum):
             return annotation
-        if issubclass(annotation, BaseTextChunker):
+        if issubclass(annotation, BaseTextChunker) and not in_container:
             return TextChunkerConfig
         return Any
     origin, args = typing.get_origin(annotation), typing.get_args(annotation)
     if origin is Annotated:
-        return Annotated[(_yaml_type(args[0]), *annotation.__metadata__)]
+        return Annotated[(_yaml_type(args[0], in_container), *annotation.__metadata__)]
     if origin is Literal:
         return annotation
     if origin in (Union, types.UnionType):
-        return Union[tuple(_yaml_type(arg) for arg in args)]
+        return Union[tuple(_yaml_type(arg, in_container) for arg in args)]
     if origin in _SEQUENCES:
-        return List[_yaml_type(args[0])] if args else list
+        return List[_yaml_type(args[0], True)] if args else list
     if origin in _SETS:
-        return Set[_yaml_type(args[0])] if args else set
+        return Set[_yaml_type(args[0], True)] if args else set
     if origin in _MAPPINGS:
         if len(args) == 2:
-            return Dict[_yaml_type(args[0]), _yaml_type(args[1])]
+            return Dict[_yaml_type(args[0], True), _yaml_type(args[1], True)]
         return dict
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
-            return Tuple[_yaml_type(args[0]), ...]
-        return Tuple[tuple(_yaml_type(arg) for arg in args)] if args else tuple
+            return Tuple[_yaml_type(args[0], True), ...]
+        return Tuple[tuple(_yaml_type(arg, True) for arg in args)] if args else tuple
     return Any
 
 

@@ -115,10 +115,12 @@ def test_yaml_replacement_pairs_have_to_leave_digits_only():
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("CREDIT_CARD", 5, 24, 1.0)
     ]
-    with pytest.raises(ValueError) as error:
-        card_registry([["-", ""]])
-    assert error.value.__cause__.errors()[0]["msg"] == (
-        "Value error, 'replacement_pairs' replaces the recognizer's own pairs, so "
-        "it has to remove '-' and ' ' as well: the card number's checksum reads "
-        "digits only."
-    )
+    # Only spaces removed; dashes removed only after a 1.
+    for pairs in ([["-", ""]], [["1-", "1"], [" ", ""]]):
+        with pytest.raises(ValueError) as error:
+            card_registry(pairs)
+        assert error.value.__cause__.errors()[0]["msg"] == (
+            "Value error, 'replacement_pairs' replaces the recognizer's own pairs, "
+            "so it has to remove '-' and ' ' between any two digits as well, and "
+            "keep the digits: the card number's checksum reads digits only."
+        )

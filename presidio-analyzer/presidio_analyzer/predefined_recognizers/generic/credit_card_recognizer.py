@@ -1,3 +1,4 @@
+import string
 from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, field_validator
@@ -7,8 +8,8 @@ from presidio_analyzer.predefined_recognizers.generic.payment_card import (
     luhn_checksum,
 )
 
-# Digits with both separators that the patterns allow between digit groups.
-_SEPARATED_DIGITS = "4111-1111 1111"
+# The separators that the patterns allow between digit groups.
+_SEPARATORS = ("-", " ")
 
 
 class CreditCardRecognizerConfigRules(BaseModel):
@@ -19,15 +20,22 @@ class CreditCardRecognizerConfigRules(BaseModel):
     def validate_replacement_pairs(
         cls, pairs: Optional[List[Tuple[str, str]]]
     ) -> Optional[List[Tuple[str, str]]]:
-        """Require pairs that leave digits only: the checksum reads digits."""
-        if (
-            pairs
-            and not EntityRecognizer.sanitize_value(_SEPARATED_DIGITS, pairs).isdigit()
+        """Require pairs that remove each separator and keep the digits around it.
+
+        The checksum reads digits only, so a separator left between two digits
+        would make it fail.
+        """
+        if pairs and any(
+            EntityRecognizer.sanitize_value(f"{left}{separator}{right}", pairs)
+            != f"{left}{right}"
+            for separator in _SEPARATORS
+            for left in string.digits
+            for right in string.digits
         ):
             raise ValueError(
                 "'replacement_pairs' replaces the recognizer's own pairs, so it "
-                "has to remove '-' and ' ' as well: the card number's checksum "
-                "reads digits only."
+                "has to remove '-' and ' ' between any two digits as well, and "
+                "keep the digits: the card number's checksum reads digits only."
             )
         return pairs
 
