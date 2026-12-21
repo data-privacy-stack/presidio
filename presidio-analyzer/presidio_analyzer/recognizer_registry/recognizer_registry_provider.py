@@ -82,12 +82,14 @@ class RecognizerRegistryProvider:
         supported_languages = self.configuration.get("supported_languages")
         if supported_languages is None:
             supported_languages = ["en"]
+        supported_countries = self.configuration.get("supported_countries")
         global_regex_flags = self.configuration.get("global_regex_flags")
         recognizers_conf = self.configuration.get("recognizers")
         recognizers = RecognizerListLoader.get(
             recognizers_conf,
             supported_languages,
             global_regex_flags,
+            supported_countries=supported_countries,
         )
 
         recognizers = list(recognizers)
