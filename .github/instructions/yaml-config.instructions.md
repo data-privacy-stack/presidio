@@ -33,14 +33,16 @@ constructor. When reviewing:
 - The annotation is the schema. Each setting is validated with its
   parameter's annotation in pydantic's lax mode, where YAML can express the
   type: class-typed parts become `Any`, and a parameter annotated with a
-  `BaseTextChunker` class, or an optional one, takes the chunker's settings (a
-  container of chunkers, or a union with another type, takes its YAML value). Flag an annotation that lies, such as `Optional[...]`
+  `BaseTextChunker` class, or a union with one whose other alternatives can't
+  be a mapping (such as an optional chunker), takes the chunker's settings; a
+  container of chunkers, or a union with a mapping, takes its YAML value. Flag an annotation that lies, such as `Optional[...]`
   on a parameter that fails on `None`, or a missing annotation on a parameter
   whose values need checking. `trust_remote_code` takes only a YAML boolean,
   whatever its annotation.
 - An enabled entry must set the settings without a default of the nearest
   constructor, and its entity: a non-empty `supported_entities` also sets a
-  required `supported_entity`, but not the other way round. The derived model
+  required `supported_entity` when the constructor doesn't also take
+  `supported_entities`, but never the other way round. The derived model
   checks it, so an entry built in Python is checked too. A parent's required
   parameter isn't enforced: the constructor that forwards `**kwargs` to it may
   set it. A parameter whose name pydantic reserves (`model_config`, or one

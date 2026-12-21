@@ -4,7 +4,7 @@ import enum
 import logging
 import pickle
 from types import MappingProxyType
-from typing import Dict, FrozenSet, List, Literal, Optional, Set, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Literal, Optional, Set, Tuple, Union
 
 import pytest
 import yaml
@@ -250,6 +250,38 @@ class ChunkerOptionRecognizer(DerivedOptionRecognizer):
     def __init__(self, chunker: Optional[BaseTextChunker] = None, **kwargs):
         self.chunker = chunker
         super().__init__(**kwargs)
+
+
+class ChunkerOrNameRecognizer(DerivedOptionRecognizer):
+    """Takes a text chunker, or the name of a preset."""
+
+    def __init__(
+        self, text_chunker: Union[BaseTextChunker, str, None] = None, **kwargs
+    ):
+        self.chunker = text_chunker
+        super().__init__(**kwargs)
+
+
+class AnyTextChunkerRecognizer(DerivedOptionRecognizer):
+    """Takes text_chunker with an annotation that tells nothing."""
+
+    def __init__(self, text_chunker: Optional[Any] = None, **kwargs):
+        self.chunker = text_chunker
+        super().__init__(**kwargs)
+
+
+class VariadicEntitiesRecognizer(LocalRecognizer):
+    """Takes its entities as positional arguments, none by default."""
+
+    def __init__(self, *supported_entities, **kwargs):
+        super().__init__(supported_entities=list(supported_entities), **kwargs)
+
+    def load(self):
+        """Load nothing."""
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        """Find nothing."""
+        return []
 
 
 def _configuration(entry, strict=False):
@@ -599,11 +631,19 @@ def test_entry_as_a_mapping_or_with_a_bytes_name_is_validated(entry, subject):
     )
 
 
-def test_chunker_parameter_of_any_name_gets_a_chunker():
+@pytest.mark.parametrize(
+    "class_name, setting",
+    [
+        ("ChunkerOptionRecognizer", "chunker"),
+        ("ChunkerOrNameRecognizer", "text_chunker"),
+        ("AnyTextChunkerRecognizer", "text_chunker"),
+    ],
+)
+def test_chunker_parameter_gets_a_chunker(class_name, setting):
     recognizer = _build(
         {
-            "name": "ChunkerOptionRecognizer",
-            "chunker": {
+            "name": class_name,
+            setting: {
                 "chunker_type": "character",
                 "chunk_size": 100,
                 "chunk_overlap": 10,
@@ -652,3 +692,18 @@ def test_plural_entity_sets_the_singular_only_where_the_registry_converts_it():
         "BothEntityKeysRecognizer entry 'BothEntityKeysRecognizer' doesn't set "
         "['supported_entity'], which BothEntityKeysRecognizer requires."
     )
+
+
+def test_unknown_key_in_a_mapping_that_is_not_a_dict_is_rejected():
+    # Such a mapping used to reach the constructor, which rejected the key.
+    entry = MappingProxyType({"name": "DerivedOptionRecognizer", "custom_optino": "v"})
+
+    assert _rejection(entry) == (
+        "DerivedOptionRecognizer entry 'DerivedOptionRecognizer' doesn't take "
+        "['custom_optino']. Did you mean 'custom_option' instead of "
+        f"'custom_optino'? Accepted keys: {DERIVED_OPTION_KEYS}."
+    )
+
+
+def test_variadic_entities_parameter_is_not_required():
+    assert _build({"name": "VariadicEntitiesRecognizer"}).supported_entities == []

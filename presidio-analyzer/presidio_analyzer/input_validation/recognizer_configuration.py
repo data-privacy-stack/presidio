@@ -144,7 +144,10 @@ def chunker_settings(recognizer_cls: type) -> Set[str]:
         if _takes_chunker(parameter.annotation)
     }
     text_chunker = parameters.get("text_chunker")
-    if text_chunker is None or _yaml_type(text_chunker.annotation) is Any:
+    if text_chunker is None or _yaml_type(text_chunker.annotation, False) in (
+        Any,
+        Optional[Any],
+    ):
         names.add("text_chunker")
     return names
 
@@ -288,7 +291,9 @@ def _derive_model(
         ),
     }
     for name, parameter in parameters.items():
-        field_type = _yaml_type(parameter.annotation)
+        field_type = _yaml_type(
+            parameter.annotation, _takes_chunker(parameter.annotation)
+        )
         if parameter.annotation is type(None):
             # A class from an optional dependency that isn't installed is None,
             # so Optional[TheClass] resolves to NoneType.
@@ -352,6 +357,7 @@ def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfi
         name
         for name, parameter in parameters.items()
         if (name in model.recognizer_parameters or name in _ENTITY_KEYS)
+        and parameter.kind in _KEYWORD_KINDS
         and parameter.default is inspect.Parameter.empty
         and not _sets(entry, name, parameters)
     ]
@@ -466,22 +472,42 @@ def _can_be_a_field(name: str) -> bool:
 
 
 def _takes_chunker(annotation: Any) -> bool:
-    """Return True if an annotation is a text chunker class, or an optional one.
+    """Return True if the registry builds a text chunker for an annotation.
 
-    A container of chunkers, or a union with another type, isn't built from
-    settings: YAML gives its value.
+    It does for a text chunker class, and for a union with one whose other
+    alternatives can't be a mapping, such as an optional chunker or a chunker
+    or a name: a mapping can then only be the chunker's settings. A container
+    of chunkers, or a union with a mapping, takes its YAML value.
     """
     if isinstance(annotation, type):
         return issubclass(annotation, BaseTextChunker)
-    origin = typing.get_origin(annotation)
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
     if origin is Annotated:
-        return _takes_chunker(typing.get_args(annotation)[0])
+        return _takes_chunker(args[0])
     if origin in (Union, types.UnionType):
-        alternatives = [
-            arg for arg in typing.get_args(annotation) if arg is not type(None)
-        ]
-        return all(_takes_chunker(arg) for arg in alternatives)
+        return any(_takes_chunker(arg) for arg in args) and not any(
+            _takes_mapping(arg) for arg in args
+        )
     return False
+
+
+def _takes_mapping(annotation: Any) -> bool:
+    """Return True if a YAML mapping can be a value of the annotation.
+
+    A text chunker class doesn't count: its settings are what's asked about.
+    """
+    if isinstance(annotation, type):
+        if issubclass(annotation, BaseTextChunker) or issubclass(annotation, Enum):
+            return False
+        return annotation is dict or annotation not in _SCALARS
+    origin, args = typing.get_origin(annotation), typing.get_args(annotation)
+    if origin is Annotated:
+        return _takes_mapping(args[0])
+    if origin in (Union, types.UnionType):
+        return any(_takes_mapping(arg) for arg in args)
+    if origin is Literal or origin in (*_SEQUENCES, *_SETS, frozenset, tuple):
+        return False
+    return True
 
 
 def _accepts_none(parameter: inspect.Parameter) -> bool:
@@ -512,14 +538,15 @@ def _annotation_accepts_none(annotation: Any) -> bool:
     return False
 
 
-def _yaml_type(annotation: Any, in_container: bool = False) -> Any:
+def _yaml_type(annotation: Any, chunker: bool) -> Any:
     """Return the type that validates a YAML value for a parameter annotation.
 
     The parts of the annotation that YAML can't express, such as a class built
-    in Python, become Any. A text chunker, or an optional one, is configured
-    with its settings, which the registry turns into a chunker; one inside a
-    container is Any. ``Annotated`` metadata, such as the strictness of
-    pydantic's StrictBool, is kept.
+    in Python, become Any. Where ``chunker`` is True (see _takes_chunker), a
+    text chunker is configured with its settings, which the registry turns
+    into a chunker; elsewhere, such as inside a container, it's Any.
+    ``Annotated`` metadata, such as the strictness of pydantic's StrictBool, is
+    kept.
     """
     if (
         annotation is inspect.Parameter.empty
@@ -530,30 +557,30 @@ def _yaml_type(annotation: Any, in_container: bool = False) -> Any:
     if isinstance(annotation, type):
         if annotation in _SCALARS or issubclass(annotation, Enum):
             return annotation
-        if issubclass(annotation, BaseTextChunker) and not in_container:
+        if issubclass(annotation, BaseTextChunker) and chunker:
             return TextChunkerConfig
         return Any
     origin, args = typing.get_origin(annotation), typing.get_args(annotation)
     if origin is Annotated:
-        return Annotated[(_yaml_type(args[0], in_container), *annotation.__metadata__)]
+        return Annotated[(_yaml_type(args[0], chunker), *annotation.__metadata__)]
     if origin is Literal:
         return annotation
     if origin in (Union, types.UnionType):
-        return Union[tuple(_yaml_type(arg, in_container) for arg in args)]
+        return Union[tuple(_yaml_type(arg, chunker) for arg in args)]
     if origin in _SEQUENCES:
-        return List[_yaml_type(args[0], True)] if args else list
+        return List[_yaml_type(args[0], False)] if args else list
     if origin is frozenset:
-        return FrozenSet[_yaml_type(args[0], True)] if args else frozenset
+        return FrozenSet[_yaml_type(args[0], False)] if args else frozenset
     if origin in _SETS:
-        return Set[_yaml_type(args[0], True)] if args else set
+        return Set[_yaml_type(args[0], False)] if args else set
     if origin in _MAPPINGS:
         if len(args) == 2:
-            return Dict[_yaml_type(args[0], True), _yaml_type(args[1], True)]
+            return Dict[_yaml_type(args[0], False), _yaml_type(args[1], False)]
         return dict
     if origin is tuple:
         if len(args) == 2 and args[1] is Ellipsis:
-            return Tuple[_yaml_type(args[0], True), ...]
-        return Tuple[tuple(_yaml_type(arg, True) for arg in args)] if args else tuple
+            return Tuple[_yaml_type(args[0], False), ...]
+        return Tuple[tuple(_yaml_type(arg, False) for arg in args)] if args else tuple
     return Any
 
 
