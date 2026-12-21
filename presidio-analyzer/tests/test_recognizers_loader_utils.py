@@ -13,6 +13,7 @@ import presidio_analyzer.predefined_recognizers as predefined
 import pytest
 import yaml
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+from presidio_analyzer import LocalRecognizer, RecognizerResult
 from presidio_analyzer.predefined_recognizers import (
     CreditCardRecognizer,
     UsSsnRecognizer,
@@ -842,6 +843,63 @@ class PassesEntitiesToHelperRecognizer(FixedEntityParentRecognizer):
     def __init__(self, **kwargs):
         entity = _first_entity(supported_entities=kwargs.pop("supported_entities"))
         super().__init__(entity_label=entity, **kwargs)
+
+
+class EntityListParentRecognizer(LocalRecognizer):
+    """Takes ``supported_entities``; reports FIX codes as its first entity."""
+
+    def load(self) -> None:
+        pass
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        return [
+            RecognizerResult(
+                self.supported_entities[0], match.start(), match.end(), 0.5
+            )
+            for match in re.finditer(r"\bFIX\d{4}\b", text)
+        ]
+
+
+class OneEntityToListParentRecognizer(EntityListParentRecognizer):
+    """Takes one entity and passes it to its parent as a list."""
+
+    def __init__(self, supported_entity, **kwargs):
+        super().__init__(supported_entities=[supported_entity], **kwargs)
+
+
+class DefaultEntityToListParentRecognizer(EntityListParentRecognizer):
+    """Takes one entity, with a default, and ignores a forwarded list."""
+
+    def __init__(self, supported_entity="DEFAULT_ENTITY", **kwargs):
+        kwargs.pop("supported_entities", None)
+        super().__init__(supported_entities=[supported_entity], **kwargs)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["OneEntityToListParentRecognizer", "DefaultEntityToListParentRecognizer"],
+)
+def test_class_taking_one_entity_gets_the_first_configured_entity(name):
+    """The class declares supported_entity but not supported_entities, so a
+    configured list gives it the first entity, although its parent takes a list.
+    """
+    recognizers = _build_registry(
+        [
+            {
+                "name": name,
+                "type": "predefined",
+                "supported_entities": ["CONFIGURED", "SECOND"],
+            }
+        ]
+    )
+
+    assert [recognizer.supported_entities for recognizer in recognizers] == [
+        ["CONFIGURED"]
+    ]
+    results = recognizers[0].analyze("Code FIX1234.", entities=["CONFIGURED"])
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("CONFIGURED", 5, 12, 0.5)
+    ]
 
 
 @pytest.mark.parametrize(

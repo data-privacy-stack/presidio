@@ -334,12 +334,12 @@ class RecognizerListLoader:
         Prepare kwargs for recognizer instantiation.
 
         Converts supported_entities -> supported_entity for a constructor that
-        declares the singular key when no constructor in the **kwargs-forwarding
-        chain takes the plural one (see ``_reachable_init_param_names``). Drops
-        supported_entity, and ``context``, when no constructor in that chain
-        takes it, and supported_entities when the constructor neither declares
-        it nor takes **kwargs. A **kwargs constructor gets the remaining entity
-        key as configured (see ``_instantiate_recognizer``). A key unreachable
+        declares the singular key but not the plural one, as before. Drops
+        supported_entity, and ``context``, when no constructor in the
+        **kwargs-forwarding chain takes it (see ``_reachable_init_param_names``),
+        and supported_entities when the constructor neither declares it nor
+        takes **kwargs. A **kwargs constructor gets the remaining entity key as
+        configured (see ``_instantiate_recognizer``). A key unreachable
         anywhere in the chain logs a warning naming the class instead of
         failing silently.
         """
@@ -409,17 +409,15 @@ class RecognizerListLoader:
                 )
 
         # 1. Normalize the plural key for a constructor that declares the
-        # singular one: it gets the first entity. A **kwargs constructor gets
-        # the key as configured, even an empty list, because it may read the key
-        # itself; _instantiate_recognizer handles a key that is rejected.
+        # singular one but not the plural: it gets the first entity, as before.
+        # Any other constructor gets the key as configured, even an empty list,
+        # because it may read the key itself or pass it on;
+        # _instantiate_recognizer handles a key that is rejected.
         accepts_supported_entity = RecognizerListLoader.SUPPORTED_ENTITY in params
-        if (
-            accepts_supported_entity
-            and not entity_plural_reachable
-            and RecognizerListLoader.SUPPORTED_ENTITIES in kwargs
-        ):
-            supported_entities = kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
+        if accepts_supported_entity and not accepts_supported_entities:
+            supported_entities = kwargs.get(RecognizerListLoader.SUPPORTED_ENTITIES)
             if isinstance(supported_entities, list) and supported_entities:
+                kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
                 kwargs.setdefault(
                     RecognizerListLoader.SUPPORTED_ENTITY, supported_entities[0]
                 )

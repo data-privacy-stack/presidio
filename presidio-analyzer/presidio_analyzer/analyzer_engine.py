@@ -55,7 +55,8 @@ class AnalyzerEngine:
     configuration lists an NLP recognizer only by name and was loaded without an
     NLP engine, the recognizer of nlp_engine is added for each language that has
     no NLP recognizer, to a copy of the registry: the registry passed in is not
-    changed.
+    changed, and later changes to it don't reach this analyzer (change
+    AnalyzerEngine.registry instead).
     :param nlp_engine: instance of type NlpEngine
     (for example SpacyNlpEngine)
     :param app_tracer: instance of type AppTracer, used to trace the logic
@@ -200,8 +201,9 @@ class AnalyzerEngine:
         if not languages:
             return registry
 
-        logger.debug(
-            "Adding %s from the NLP engine for languages %s.",
+        logger.info(
+            "Adding %s from the NLP engine for languages %s to a copy of the "
+            "registry; add or remove recognizers through AnalyzerEngine.registry.",
             nlp_recognizer_cls.__name__,
             languages,
         )

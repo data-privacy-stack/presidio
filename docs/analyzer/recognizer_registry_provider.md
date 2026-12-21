@@ -103,6 +103,9 @@ A predefined recognizer can also be listed by its class name alone, for example
 `- CreditCardRecognizer`, to use its default settings. An NLP recognizer listed
 this way, such as `- SpacyRecognizer`, stands for the NLP engine's own
 recognizer, which detects the entities that the NLP engine configuration maps.
+If the registry is created without an NLP engine, `AnalyzerEngine` adds that
+recognizer to its own copy of the registry. To add or remove recognizers after
+creating the analyzer, change `analyzer.registry`.
 
 ### The recognizer parameters
 
