@@ -6,8 +6,8 @@ applyTo: "presidio-analyzer/presidio_analyzer/input_validation/**,presidio-analy
 
 Rules for the layer that translates YAML configuration into Presidio instances:
 the pydantic models in `presidio_analyzer/input_validation/`
-(`yaml_recognizer_models.py`, `schemas.py`), the loaders in
-`recognizer_registry/`, and the shipped configs in `conf/`.
+(`yaml_recognizer_models.py`, `recognizer_configuration.py`, `schemas.py`), the
+loaders in `recognizer_registry/`, and the shipped configs in `conf/`.
 
 This layer is a public contract. YAML files written by users years ago must keep
 parsing, and every field a user can write must actually reach the object it
@@ -18,44 +18,69 @@ configures. When reviewing, lead with:
 3. A validation failure surfacing as a distant `TypeError` instead of a parse-time
    error with an actionable message.
 
-## Schema/constructor sync
+## Constructor-derived settings
 
-Every constructor parameter that should be settable from YAML needs a matching
-pydantic field. In every contribution, check that constructor parameters and
-schema fields have not drifted apart — a mismatch means a value a user writes
-in YAML never reaches the object, or reaches it unvalidated. As of today the
-consequence is silent: `PredefinedRecognizerConfig` ignores unknown YAML keys,
-so a constructor kwarg without a schema field is dropped without any error and
-the recognizer falls back to its defaults (the failure
-`LangExtractRecognizerConfig` exists to prevent; see its docstring). Even if
-that `extra` behavior changes, the no-mismatch rule stands.
+A recognizer's YAML settings are its constructor's keyword parameters,
+including those of the parent constructors it passes `**kwargs` on to.
+`derive_config_model` (`input_validation/recognizer_configuration.py`) builds
+each entry's model from the signature, so the schema can't drift from the
+constructor. When reviewing:
 
-- A recognizer whose constructor takes model-specific kwargs needs a dedicated
-  config model registered in `CONFIG_MODEL_MAP` (keyed by `class_name` or
-  `name`), following `HuggingFaceRecognizerConfig` / `GLiNERRecognizerConfig` /
-  `LangExtractRecognizerConfig`.
-- When a PR adds a constructor parameter to a recognizer that already has a
-  config model, require the matching field in that model — otherwise YAML users
-  cannot set it and get no error telling them so.
+- A new or changed constructor parameter needs no edit under
+  `input_validation/` or `recognizer_registry/`. Flag a new per-class config
+  model or `CONFIG_MODEL_MAP` entry: the map is deprecated and no longer used
+  for loading.
+- The annotation is the schema. Each setting is validated with its
+  parameter's annotation in pydantic's lax mode, where YAML can express the
+  type: class-typed parts become `Any`, and a `BaseTextChunker` parameter takes
+  the chunker's settings. Flag an annotation that lies, such as `Optional[...]`
+  on a parameter that fails on `None`, or a missing annotation on a parameter
+  whose values need checking.
+- Rules a type can't express (one setting excluding another, a value range, a
+  list of known codes) go in the class's `CONFIG_MODEL`: a pydantic model with
+  validators only, using `check_fields=False` for a setting that a subclass may
+  not take. Flag a `CONFIG_MODEL` that declares fields.
+- A recognizer's `**kwargs` means passing keywords on to its parent. The
+  deprecated pass-through of unknown keys to the GLiNER, HuggingFace and
+  LangExtract constructors is marked with `CONFIG_PASS_THROUGH = True`; flag a
+  new one.
+
+## Unknown keys and `strict`
+
+- A key that is neither a registry key nor a setting is ignored with a
+  warning that names it, a likely typo and the accepted keys. A registry with
+  `strict: true` rejects it at parse time, and the next major release will
+  reject it by default.
+- Never turn an error that loading raises today into a warning. Reserved-key
+  checks (`normalize_text`, and `patterns`/`deny_list` on a `type: predefined`
+  entry) run on the raw entry, before the unknown-key step.
+- Messages name keys, never their values: an entry can hold a secret, such as
+  a token in `model_kwargs`. Keep `hide_input_in_errors` on every model.
 
 ## `extra` must be a deliberate choice
 
 - `extra="forbid"` for closed configs (`TextChunkerConfig`,
-  `RecognizerRegistryConfig`): typos fail fast at parse time with a clear
-  message.
-- `extra="allow"` for pass-through configs whose kwargs flow to a constructor
-  (HuggingFace, GLiNER, LangExtract).
+  `RecognizerRegistryConfig`, the derived entry models): typos fail fast at
+  parse time with a clear message.
+- `extra="allow"` only on the derived models of `CONFIG_PASS_THROUGH` classes,
+  whose constructors still take flat options.
 - Flag a new model that leaves pydantic's default (`extra="ignore"`) without
   justification — silent ignoring is almost never the intended behavior.
 
-## `exclude_none` discipline on kwargs models
+## Presence, not value
 
-Models whose dump is passed to a constructor override `model_dump` with
-`exclude_none=True`, so a field omitted in YAML preserves the constructor
-default instead of overriding it with an explicit `None`. Any new pass-through
-config model must do the same; flag one that doesn't — it silently clobbers
-constructor defaults, which is this layer's sneakiest backward-compatibility
-trap.
+- An omitted setting is not passed, so the constructor default applies: the
+  validated dump of an entry holds a setting only when the entry sets it.
+  Registry keys keep their own rules; for example, `score_thresholds: null`
+  clears the recognizer's thresholds.
+- An explicit `null` reaches the constructor only when the parameter accepts
+  `None`; otherwise it keeps the default, as omitting the key does.
+- Other models whose dump is passed to a constructor (the context-aware
+  enhancer settings) dump with `exclude_none=True`, so YAML omissions keep
+  constructor defaults.
+- Flag a change that passes a value the entry didn't set, or that injects
+  `None` for an omitted key such as `context`: it silently clobbers
+  constructor defaults, this layer's sneakiest backward-compatibility trap.
 
 ## Fail early, with actionable messages
 

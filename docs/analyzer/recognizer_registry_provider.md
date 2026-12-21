@@ -32,6 +32,7 @@ recognizers:
 The configuration file consists of two parts:
 
   - `global_regex_flags`: regex flags to be used in regex matching (see [regex flags](https://docs.python.org/3/library/re.html#flags)).
+  - `strict`: whether a key that a recognizer entry can't use stops the configuration from loading. Defaults to `false`, which ignores such a key with a warning (see [Recognizer settings](#recognizer-settings)).
   - `supported_languages`: A list of supported languages that the registry will support.
   - `recognizers`: a list of recognizers to be loaded by the recognizer registry. This list consists of two different types of recognizers: 
     - Predefined: A set of already defined recognizer classes in presidio. This includes all recognizers defined in the codebase (along with user defined recognizers) that inherit from EntityRecognizer.
@@ -118,6 +119,7 @@ creating the analyzer, change `analyzer.registry`.
   - `supported_entity`: the detected entity associated by the recognizer.
   - `deny_list`: A list of words to detect, in case the recognizer uses a predefined list of words.
   - `deny_list_score`: confidence score for a term identified using a deny-list. If omitted, defaults to `1.0` (previously this silently defaulted to `0.0` when loaded through `RecognizerRegistryProvider`, which caused deny-list matches to be filtered out by any positive `score_threshold`).
+  - `country_code`: the ISO 3166-1 alpha-2 country of the recognizer. On a predefined entry it has to match the recognizer's own country, or the registry fails to load.
   - `score_thresholds`: optional score thresholds for this recognizer. Use `default` as the recognizer-wide threshold and entity names for overrides. Note that supplying `analyzer_engine.analyze(score_threshold=...)` bypasses recognizer-level thresholds for that request. The precedence is: Presidio Analyzer analyzer.analyze(score_threshold=...) > an entity specific threshold > a recognizer default threshold (`default`) > the Presidio Analyzer `default_score_threshold`.
   - `text_chunker`: configures how long texts are split for NER recognizers (`GLiNERRecognizer`, `HuggingFaceNerRecognizer`). Accepts a dict with `chunker_type` and params. Available types: `character` (default) and `tokenizer` (uses the model's tokenizer for accurate token-based splitting). Example:
 
@@ -194,7 +196,8 @@ Options written directly on a `GLiNERRecognizer` entry, outside a block, still
 reach `GLiNER.from_pretrained`, with a deprecation warning: move them into
 `model_kwargs`. If such an option looks like a typo of a setting, such as
 `thresold`, the warning suggests the setting. `HuggingFaceNerRecognizer`
-ignores options outside its blocks, also with a deprecation warning.
+ignores options outside its blocks, also with a deprecation warning. A registry
+with `strict: true` rejects options outside the blocks.
 
 `BasicLangExtractRecognizer` reads its model and extraction options from its own
 configuration file, set with `config_path`: the model under `langextract.model`,
@@ -203,6 +206,47 @@ and `language_model_params`), and detection settings under `lm_recognizer`. It
 ignores other options on its entry, with a warning that names the file to edit.
 `AzureOpenAILangExtractRecognizer` takes its Azure settings on the entry itself
 and rejects options it doesn't know.
+
+## Recognizer settings
+
+Besides the keys above, an entry can set any parameter of the recognizer's
+constructor, such as `replacement_pairs` on `CreditCardRecognizer`. A value is
+checked against the parameter's type when the configuration loads, so a wrong
+value fails then, with a message that names the setting. A recognizer can add
+rules for its settings: for example, `PhoneRecognizer` takes `supported_regions`
+as ISO 3166-1 alpha-2 codes and a `leniency` from `0` (most lenient) to `3`
+(strictest). National numbers written without a country prefix are found only
+for the listed regions:
+
+```yaml
+- name: PhoneRecognizer
+  type: predefined
+  supported_languages:
+  - language: es
+    context: [teléfono, telefono, móvil, movil, llamar, fijo]
+  supported_regions: [ES]
+```
+
+An entry that sets `null` passes `None` to the recognizer when the parameter
+accepts it. For example, `date_time_digit_length_limit: null` on
+`SpacyRecognizer` turns off its filter of long digit-only dates. For a parameter
+that doesn't accept `None`, `null` keeps the constructor default, as omitting
+the key does.
+
+A key that is neither one of the keys above nor a setting of the recognizer is
+ignored, with a warning that names it and lists the accepted keys. The next
+major release will reject such keys. To reject them now, for example to catch
+typos in CI, set `strict: true` at the top of the configuration:
+
+```yaml
+strict: true
+supported_languages: [en]
+recognizers:
+  - name: CreditCardRecognizer
+    replacement_pairs:
+      - ["-", ""]
+      - [" ", ""]
+```
 
 ## Using a custom registry file with the Presidio Analyzer server
 
@@ -262,9 +306,9 @@ Omitting a recognizer setting preserves the recognizer constructor's default.
 For example, if a recognizer defines its own `score_thresholds`, leaving that key
 out of YAML keeps those thresholds. Supplying a mapping overrides them; supplying
 `score_thresholds: {}` or `score_thresholds: null` explicitly clears them.
-Registry-level defaults, such as `global_regex_flags`, still apply.
-The explicit-null reset is specific to `score_thresholds`; null constructor
-options continue to use their existing default behavior.
+Registry-level defaults, such as `global_regex_flags`, still apply unless the
+entry sets its own. For `null` on other settings, see
+[Recognizer settings](#recognizer-settings).
 
 ## A configuration that loads no recognizers
 

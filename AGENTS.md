@@ -88,13 +88,16 @@ The rulebook for the pydantic models in `presidio_analyzer/input_validation/`
 is `.github/instructions/yaml-config.instructions.md` — **read it before
 touching the layer**. The short version:
 
-- Constructor parameters and schema fields must never drift apart: a
-  YAML-settable kwarg without a matching pydantic field is silently dropped
-  today. Model-specific kwargs need a dedicated config model registered in
-  `CONFIG_MODEL_MAP`.
-- Choose `extra` deliberately (`forbid` fails fast, `allow` passes through);
-  pass-through models dump with `exclude_none=True` so YAML omissions keep
-  constructor defaults.
+- A recognizer's YAML settings are its constructor parameters:
+  `derive_config_model` builds each entry's model from the signature, typed
+  by the annotations. A new kwarg needs no edit under `input_validation/` —
+  annotate it honestly (`Optional` only if `None` is a valid value) and don't
+  add a `CONFIG_MODEL_MAP` entry (deprecated). Rules a type can't express go
+  in a class-level `CONFIG_MODEL` with validators only.
+- Unknown entry keys warn by default and fail with `strict: true`; never turn
+  an error into a warning. Presence drives application: an omitted setting
+  keeps the constructor default, and an explicit `null` reaches the
+  constructor only where the parameter accepts `None`.
 - Validate at parse time with actionable messages, and never break existing
   YAML — legacy singular fields, bare-string entries, and inferred `type` all
   stay supported.
