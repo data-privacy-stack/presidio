@@ -765,39 +765,55 @@ def test_request_score_threshold_bypasses_recognizer_thresholds_in_both_directio
     assert {result.entity_type: result.score for result in results} == expected
 
 
+@pytest.fixture
+def no_op_nlp_engine():
+    return NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
+
+
+EMPTY_LANGUAGES_CONFIGURATION = {
+    "supported_languages": [],
+    "recognizers": [{"name": "CreditCardRecognizer", "type": "predefined"}],
+}
+
+
 @pytest.mark.parametrize(
-    "registry_configuration",
+    "registry_configuration, nlp_engine_fixture",
     [
-        {
-            "supported_languages": [],
-            "recognizers": [{"name": "CreditCardRecognizer", "type": "predefined"}],
-        },
-        {
-            "global_regex_flags": 26,
-            "supported_countries": ["uk"],
-            "recognizers": [{"name": "UsSsnRecognizer", "type": "predefined"}],
-        },
-        {
-            "supported_languages": ["en"],
-            "recognizers": [{"name": "CreditCardRecognizer", "enabled": False}],
-        },
+        (EMPTY_LANGUAGES_CONFIGURATION, "no_op_nlp_engine"),
+        (EMPTY_LANGUAGES_CONFIGURATION, "spacy_nlp_engine"),
+        (
+            {
+                "global_regex_flags": 26,
+                "supported_countries": ["uk"],
+                "recognizers": [{"name": "UsSsnRecognizer", "type": "predefined"}],
+            },
+            "no_op_nlp_engine",
+        ),
+        (
+            {
+                "supported_languages": ["en"],
+                "recognizers": [{"name": "CreditCardRecognizer", "enabled": False}],
+            },
+            "no_op_nlp_engine",
+        ),
     ],
-    ids=["empty_languages", "country_filter_without_languages", "all_disabled"],
+    ids=[
+        "empty_languages",
+        "empty_languages_with_spacy_engine",
+        "country_filter_without_languages",
+        "all_disabled",
+    ],
 )
 def test_configured_registry_without_recognizers_raises_instead_of_loading_defaults(
-    registry_configuration,
+    request, registry_configuration, nlp_engine_fixture
 ):
+    nlp_engine = request.getfixturevalue(nlp_engine_fixture)
     registry = RecognizerRegistryProvider(
-        registry_configuration=registry_configuration
+        registry_configuration=registry_configuration, nlp_engine=nlp_engine
     ).create_recognizer_registry()
 
     with pytest.raises(ValueError) as exc_info:
-        AnalyzerEngine(
-            registry=registry,
-            nlp_engine=NoOpNlpEngine(
-                models=[{"lang_code": "en", "model_name": "no_op"}]
-            ),
-        )
+        AnalyzerEngine(registry=registry, nlp_engine=nlp_engine)
 
     assert str(exc_info.value) == (
         "The recognizer registry configuration loaded no recognizers. Check that "

@@ -106,9 +106,12 @@ class AnalyzerEngine:
                 registry_configuration={"supported_languages": self.supported_languages}
             )
             registry = provider.create_recognizer_registry()
+            registry.loaded_from_configuration = False
             registry.add_nlp_recognizer(nlp_engine=self.nlp_engine)
         else:
-            if registry.loaded_from_configuration and not registry.recognizers:
+            # getattr: a registry object may not inherit RecognizerRegistry.
+            configured = getattr(registry, "loaded_from_configuration", False)
+            if configured and not registry.recognizers:
                 raise ValueError(
                     "The recognizer registry configuration loaded no recognizers. "
                     "Check that its 'supported_languages' lists the languages to "

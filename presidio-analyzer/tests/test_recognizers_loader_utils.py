@@ -112,7 +112,7 @@ class StrictSingularParent:
     """Parent class that accepts only supported_entity (no **kwargs)."""
 
     def __init__(self, supported_entity=None):
-        pass
+        self.supported_entity = supported_entity
 
 
 class ChildForwardsKwargsToSingularParent(StrictSingularParent):
@@ -653,6 +653,10 @@ def test_plural_converted_to_singular_when_only_singular_is_reachable():
     ``ChildForwardsKwargsToSingularParent(supported_entities=["PERSON"])``
     raised "unexpected keyword argument 'supported_entities'". Asserted here
     by actually constructing the class with the prepared kwargs.
+
+    The loader passes the list as configured, because a **kwargs leaf may
+    read ``supported_entities`` itself, and converts it when construction
+    rejects it.
     """
     kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
         recognizer_conf={"supported_entities": ["PERSON"]},
@@ -660,8 +664,11 @@ def test_plural_converted_to_singular_when_only_singular_is_reachable():
         recognizer_cls=ChildForwardsKwargsToSingularParent,
     )
 
-    assert kwargs == {"supported_entity": "PERSON"}
-    ChildForwardsKwargsToSingularParent(**kwargs)
+    recognizer = RecognizerListLoader._instantiate_recognizer(
+        ChildForwardsKwargsToSingularParent, kwargs
+    )
+
+    assert recognizer.supported_entity == "PERSON"
 
 
 def test_empty_plural_dropped_when_only_singular_is_reachable():
@@ -850,7 +857,22 @@ class EntitiesFromKwargsRecognizer(FixedEntityParentRecognizer):
 
     def __init__(self, **kwargs):
         entities = kwargs.pop("supported_entities", ["PARENT_ENTITY"])
+        if len(entities) != 1:
+            raise TypeError("EntitiesFromKwargsRecognizer takes exactly one entity")
         super().__init__(entity_label=entities[0], **kwargs)
+
+
+class EntitiesFromKwargsPatternRecognizer(PatternRecognizer):
+    """Reads ``supported_entities`` from its keywords; its parent takes one entity."""
+
+    def __init__(self, supported_language="en", **kwargs):
+        entities = kwargs.pop("supported_entities")
+        super().__init__(
+            supported_entity=entities[0],
+            patterns=[Pattern("fixed", r"\bFIX\d{4}\b", 0.5)],
+            supported_language=supported_language,
+            **kwargs,
+        )
 
 
 @pytest.mark.parametrize(
@@ -894,23 +916,36 @@ def test_class_rejecting_the_configured_entity_key_loads_with_its_own_entity(
     ]
 
 
-def test_class_reading_entities_from_its_kwargs_gets_the_configured_entity():
-    """No constructor in the chain declares supported_entities, but the class
-    reads the key from its own **kwargs, so the configured entity applies.
+@pytest.mark.parametrize(
+    "name", ["EntitiesFromKwargsRecognizer", "EntitiesFromKwargsPatternRecognizer"]
+)
+def test_class_reading_entities_from_its_kwargs_gets_the_configured_entity(name):
+    """No constructor declares supported_entities, but the class reads the key
+    from its own **kwargs, so the configured entity applies.
     """
     recognizers = _build_registry(
-        [
-            {
-                "name": "EntitiesFromKwargsRecognizer",
-                "type": "predefined",
-                "supported_entities": ["CONFIGURED"],
-            }
-        ]
+        [{"name": name, "type": "predefined", "supported_entities": ["CONFIGURED"]}]
     )
 
     assert [recognizer.supported_entities for recognizer in recognizers] == [
         ["CONFIGURED"]
     ]
+
+
+def test_class_rejecting_its_configured_entities_raises_its_own_error():
+    """A TypeError the class raises itself is not taken for a rejected key."""
+    with pytest.raises(TypeError) as exc_info:
+        _build_registry(
+            [
+                {
+                    "name": "EntitiesFromKwargsRecognizer",
+                    "type": "predefined",
+                    "supported_entities": ["FIRST", "SECOND"],
+                }
+            ]
+        )
+
+    assert str(exc_info.value) == "EntitiesFromKwargsRecognizer takes exactly one entity"
 
 
 def test_loader_builds_mapping_entries_that_are_not_dicts():

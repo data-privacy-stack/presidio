@@ -11,6 +11,7 @@ from presidio_analyzer.nlp_engine import NlpEngine, NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistry
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+    PredefinedRecognizerNotFoundError,
     RecognizerConfigurationLoader,
     RecognizerListLoader,
 )
@@ -85,8 +86,18 @@ class RecognizerRegistryProvider:
         supported_countries = self.configuration.get("supported_countries")
         global_regex_flags = self.configuration.get("global_regex_flags")
         recognizers_conf = self.configuration.get("recognizers")
+        loader_recognizers_conf = recognizers_conf
+        if self.nlp_engine:
+            # A bare NLP recognizer name stands for the NLP engine's own
+            # recognizer, which is added below with the entities the engine
+            # maps (none for the no-op engine).
+            loader_recognizers_conf = [
+                recognizer_conf
+                for recognizer_conf in recognizers_conf
+                if not self.__is_nlp_recognizer_name(recognizer_conf)
+            ]
         recognizers = RecognizerListLoader.get(
-            recognizers_conf,
+            loader_recognizers_conf,
             supported_languages,
             global_regex_flags,
             supported_countries=supported_countries,
@@ -107,6 +118,19 @@ class RecognizerRegistryProvider:
         registry.validate_nlp_engine_compatibility(self.nlp_engine)
 
         return registry
+
+    @staticmethod
+    def __is_nlp_recognizer_name(recognizer_conf: Any) -> bool:
+        """Return True for a bare entry naming an NLP engine recognizer class."""
+        if not isinstance(recognizer_conf, str):
+            return False
+        try:
+            recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
+                recognizer_conf
+            )
+        except PredefinedRecognizerNotFoundError:
+            return False
+        return issubclass(recognizer_cls, SpacyRecognizer)
 
     def __update_based_on_nlp_recognizer_conf(
         self,
@@ -135,7 +159,8 @@ class RecognizerRegistryProvider:
         """
         nlp_engine = self.nlp_engine
 
-        if not nlp_engine:
+        # A registry that supports no languages gets no NLP recognizer either.
+        if not nlp_engine or not supported_languages:
             return
 
         if isinstance(nlp_engine, NoOpNlpEngine):
@@ -152,6 +177,7 @@ class RecognizerRegistryProvider:
                 recognizers=recognizers,
                 recognizers_conf=recognizers_conf,
                 language=language,
+                supported_languages=supported_languages,
             )
 
     @staticmethod
@@ -224,6 +250,7 @@ class RecognizerRegistryProvider:
         recognizers: List[EntityRecognizer],
         recognizers_conf: Dict[str, Any],
         language: str,
+        supported_languages: List[str],
     ):
         """
         Remove recognizers that are disabled in the configuration.
@@ -232,12 +259,21 @@ class RecognizerRegistryProvider:
         and checks if a recognizer for a given language is disabled.
         If yes, it removes it from the recognizers list
         (as some are not removed in the previous step).
+        A disabled entry applies only to the languages it lists, or to all
+        supported languages when it lists none.
         """
 
         disabled = [
             rec_conf
             for rec_conf in recognizers_conf
             if not RecognizerListLoader.is_recognizer_enabled(rec_conf)
+            and language
+            in [
+                language_conf["supported_language"]
+                for language_conf in RecognizerListLoader._get_recognizer_languages(
+                    recognizer_conf=rec_conf, supported_languages=supported_languages
+                )
+            ]
         ]
 
         disabled_rec_names = [

@@ -120,11 +120,11 @@ class ConfigurationValidator:
 
         An omitted score_thresholds keeps the recognizer's own thresholds, while
         an explicit value, including null, replaces them. Recognizer-specific
-        dump rules drop None values, so an explicit null is restored here.
+        dump rules drop None values, so an explicit null is put back.
         """
         entry = recognizer.model_dump()
         if "score_thresholds" in recognizer.model_fields_set:
-            entry["score_thresholds"] = recognizer.score_thresholds
+            entry.setdefault("score_thresholds", None)
         else:
             entry.pop("score_thresholds", None)
         return entry
