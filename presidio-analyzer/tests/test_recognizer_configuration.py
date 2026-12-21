@@ -3,11 +3,13 @@
 import enum
 import logging
 import pickle
-from typing import Optional, Set, Tuple
+from types import MappingProxyType
+from typing import Literal, Optional, Set, Tuple
 
 import pytest
 import yaml
-from presidio_analyzer import PatternRecognizer
+from presidio_analyzer import LocalRecognizer, PatternRecognizer
+from presidio_analyzer.chunkers import BaseTextChunker, CharacterBasedTextChunker
 from presidio_analyzer.input_validation import (
     RecognizerRegistryConfig,
     derive_config_model,
@@ -138,6 +140,53 @@ class TextAnnotatedOptionsRecognizer(DerivedOptionRecognizer):
     ):
         self.ratio = ratio
         self.unresolved = unresolved
+        super().__init__(**kwargs)
+
+
+class DummyClient:
+    """A client that YAML can't build."""
+
+
+class RequiredClientRecognizer(DerivedOptionRecognizer):
+    """Requires a client, which can't be None."""
+
+    def __init__(self, client: DummyClient, **kwargs):
+        self.client = client
+        super().__init__(**kwargs)
+
+
+class EntitiesRecognizer(LocalRecognizer):
+    """Takes its entities the way EntityRecognizer does: required, plural."""
+
+    def load(self):
+        """Load nothing."""
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        """Find nothing."""
+        return []
+
+
+class NullableLiteralRecognizer(DerivedOptionRecognizer):
+    """Has an option whose named values include None."""
+
+    def __init__(self, feature: Literal["default", None] = "default", **kwargs):
+        self.feature = feature
+        super().__init__(**kwargs)
+
+
+class ModelConfigRecognizer(DerivedOptionRecognizer):
+    """Has a parameter named like a pydantic model attribute."""
+
+    def __init__(self, model_config: Optional[dict] = None, **kwargs):
+        self.model_config = model_config
+        super().__init__(**kwargs)
+
+
+class ChunkerOptionRecognizer(DerivedOptionRecognizer):
+    """Takes a text chunker under another name than text_chunker."""
+
+    def __init__(self, chunker: Optional[BaseTextChunker] = None, **kwargs):
+        self.chunker = chunker
         super().__init__(**kwargs)
 
 
@@ -385,13 +434,17 @@ def test_trust_remote_code_takes_only_a_yaml_boolean():
     )
 
 
-def test_entry_key_that_is_not_text_is_rejected():
-    entry = yaml.safe_load("name: DerivedOptionRecognizer\non: false\n")
-
-    assert _rejection(entry) == (
-        "DerivedOptionRecognizer entry 'DerivedOptionRecognizer' has keys that "
-        "aren't text: [True]. Quote them: YAML reads unquoted on, off, yes and no "
-        "as booleans."
+@pytest.mark.parametrize(
+    "entry, subject",
+    [
+        ("name: DerivedOptionRecognizer\non: false\n", "Recognizer 'DerivedOptionRecognizer'"),
+        ("on: false\n", "A recognizer entry"),
+    ],
+)
+def test_entry_key_that_is_not_text_is_rejected(entry, subject):
+    assert _rejection(yaml.safe_load(entry)) == (
+        f"{subject} has keys that aren't text: [True]. Quote them: YAML reads "
+        "unquoted on, off, yes and no as booleans."
     )
 
 
@@ -399,7 +452,10 @@ def test_validated_configuration_can_be_pickled():
     configuration = RecognizerRegistryConfig(
         supported_languages=["en"],
         recognizers=[
-            {"name": "CreditCardRecognizer", "replacement_pairs": [["-", ""]]},
+            {
+                "name": "CreditCardRecognizer",
+                "replacement_pairs": [["-", ""], [" ", ""]],
+            },
             {"name": "zip", "supported_entity": "ZIP", "deny_list": ["12345"]},
         ],
     )
@@ -421,3 +477,69 @@ def test_annotation_that_cannot_be_resolved_leaves_the_others_typed():
     )
     # A null for a parameter that doesn't accept None keeps its default.
     assert _build({**entry, "ratio": None}).ratio == 0.5
+
+
+def test_null_for_a_required_parameter_that_does_not_accept_none_is_missing():
+    assert _rejection({"name": "RequiredClientRecognizer", "client": None}) == (
+        "RequiredClientRecognizer entry 'RequiredClientRecognizer' doesn't set "
+        "['client'], which RequiredClientRecognizer requires."
+    )
+
+
+def test_required_supported_entities_is_set_only_by_supported_entities():
+    entry = {"name": "EntitiesRecognizer"}
+
+    assert _build({**entry, "supported_entities": []}).supported_entities == []
+    # The registry doesn't turn supported_entity into supported_entities.
+    assert _rejection({**entry, "supported_entity": "X"}) == (
+        "EntitiesRecognizer entry 'EntitiesRecognizer' doesn't set "
+        "['supported_entities'], which EntitiesRecognizer requires."
+    )
+
+
+def test_null_reaches_a_literal_setting_that_allows_none():
+    entry = {"name": "NullableLiteralRecognizer", "feature": None}
+
+    assert _build(entry).feature is None
+
+
+def test_parameter_named_like_a_model_attribute_is_not_a_setting():
+    assert _build({"name": "ModelConfigRecognizer"}).model_config is None
+
+
+@pytest.mark.parametrize(
+    "entry, subject",
+    [
+        (
+            MappingProxyType(
+                {"name": "DerivedOptionRecognizer", "custom_optino": "value"}
+            ),
+            "DerivedOptionRecognizer entry 'DerivedOptionRecognizer'",
+        ),
+        (
+            {"name": b"DerivedOptionRecognizer", "custom_optino": "value"},
+            "A DerivedOptionRecognizer entry",
+        ),
+    ],
+)
+def test_entry_as_a_mapping_or_with_a_bytes_name_is_validated(entry, subject):
+    assert _rejection(entry, strict=True) == (
+        f"{subject} doesn't take ['custom_optino']. Did you mean 'custom_option' "
+        f"instead of 'custom_optino'? Accepted keys: {DERIVED_OPTION_KEYS}."
+    )
+
+
+def test_chunker_parameter_of_any_name_gets_a_chunker():
+    recognizer = _build(
+        {
+            "name": "ChunkerOptionRecognizer",
+            "chunker": {
+                "chunker_type": "character",
+                "chunk_size": 100,
+                "chunk_overlap": 10,
+            },
+        }
+    )
+
+    assert isinstance(recognizer.chunker, CharacterBasedTextChunker)
+    assert recognizer.chunker.chunk_size == 100

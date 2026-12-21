@@ -39,13 +39,32 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
 _OPTION_BLOCKS = ("model_kwargs", "predict_kwargs", "tokenizer_kwargs")
 
 
-def _entry_subject(entry: Dict[Any, Any]) -> str:
+def _entry_subject(entry: Mapping[Any, Any]) -> str:
     """Name a recognizer entry in a message, by its name only if that's text.
 
     The name isn't validated yet, and a mistaken one may hold anything.
     """
     name = entry.get("name")
     return f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
+
+
+def _reject_keys_that_are_not_text(entry: Any) -> None:
+    """Reject a recognizer entry with a key that isn't text.
+
+    YAML reads unquoted on, off, yes and no as booleans, so such a key is
+    rejected with the advice to quote it.
+
+    :param entry: A recognizer entry, as configured.
+    :raises ValueError: If a key of the entry isn't text.
+    """
+    if not isinstance(entry, Mapping):
+        return
+    not_text = [key for key in entry if not isinstance(key, str)]
+    if not_text:
+        raise ValueError(
+            f"{_entry_subject(entry)} has keys that aren't text: {not_text}. "
+            "Quote them: YAML reads unquoted on, off, yes and no as booleans."
+        )
 
 
 def _reject_normalize_text(entry: Any) -> None:
@@ -697,6 +716,9 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
 
         :param patterns: List of patterns
         """
+        # A deny-list entry has none; a validated entry holds them as null.
+        if patterns is None:
+            return patterns
         if patterns and not isinstance(patterns, list):
             raise ValueError(f"Patterns should be a list: {patterns}")
 
@@ -865,13 +887,18 @@ class RecognizerRegistryConfig(BaseModel):
                 parsed_recognizers.append(recognizer)
                 continue
 
-            if strict and isinstance(recognizer, BaseRecognizerConfig):
-                # Validated again from what it sets, so that strict applies to
-                # an entry built in Python as well.
-                recognizer = recognizer.model_dump(exclude_unset=True)
+            if isinstance(recognizer, Mapping):
+                recognizer = dict(recognizer)
+            elif strict and isinstance(recognizer, BaseRecognizerConfig):
+                # Validated again from what it sets, nulls included, so that
+                # strict applies to an entry built in Python as well.
+                recognizer = recognizer.model_dump(
+                    exclude_unset=True, exclude_none=False
+                )
 
             if isinstance(recognizer, dict):
-                recognizer = recognizer.copy()
+                # Checked first: an entry's keys are passed as keywords below.
+                _reject_keys_that_are_not_text(recognizer)
                 recognizer_type = recognizer.get("type")
 
                 # Validate conflicting custom-only fields if explicitly predefined
@@ -904,11 +931,10 @@ class RecognizerRegistryConfig(BaseModel):
                     # (e.g., a custom instance of HuggingFaceNerRecognizer).
                     class_name = recognizer.get("class_name") or recognizer.get("name")
                     if not isinstance(class_name, str):
-                        # Reports the missing or invalid name.
-                        parsed_recognizers.append(
-                            PredefinedRecognizerConfig(**recognizer)
-                        )
-                        continue
+                        # Reports a missing or invalid name, and converts one
+                        # that pydantic can, such as bytes.
+                        named = PredefinedRecognizerConfig.model_validate(recognizer)
+                        class_name = named.class_name or named.name
                     try:
                         recognizer_cls = (
                             RecognizerListLoader.get_existing_recognizer_cls(class_name)

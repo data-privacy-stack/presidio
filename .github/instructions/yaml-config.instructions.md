@@ -37,10 +37,12 @@ constructor. When reviewing:
   on a parameter that fails on `None`, or a missing annotation on a parameter
   whose values need checking. `trust_remote_code` takes only a YAML boolean,
   whatever its annotation.
-- An enabled entry must set the parameters without a default of the nearest
-  constructor (either entity key sets the entity). A parent's required
+- An enabled entry must set the settings without a default of the nearest
+  constructor, and its entity: `supported_entities` also sets a required
+  `supported_entity`, but not the other way round. A parent's required
   parameter isn't enforced: the constructor that forwards `**kwargs` to it may
-  set it.
+  set it. A parameter whose name pydantic reserves (`model_config`, or one
+  that starts with an underscore) isn't a setting.
 - Rules a type can't express (one setting excluding another, a value range, a
   list of known codes) go in the class's `CONFIG_MODEL`: a pydantic model with
   validators only, using `check_fields=False` for a setting that a subclass may

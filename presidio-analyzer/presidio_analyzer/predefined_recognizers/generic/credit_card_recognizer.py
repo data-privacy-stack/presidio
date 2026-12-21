@@ -1,9 +1,35 @@
 from typing import List, Optional, Tuple
 
+from pydantic import BaseModel, field_validator
+
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
 from presidio_analyzer.predefined_recognizers.generic.payment_card import (
     luhn_checksum,
 )
+
+# Digits with both separators that the patterns allow between digit groups.
+_SEPARATED_DIGITS = "4111-1111 1111"
+
+
+class CreditCardRecognizerConfigRules(BaseModel):
+    """Rules for CreditCardRecognizer registry entries that types can't express."""
+
+    @field_validator("replacement_pairs", check_fields=False)
+    @classmethod
+    def validate_replacement_pairs(
+        cls, pairs: Optional[List[Tuple[str, str]]]
+    ) -> Optional[List[Tuple[str, str]]]:
+        """Require pairs that leave digits only: the checksum reads digits."""
+        if (
+            pairs
+            and not EntityRecognizer.sanitize_value(_SEPARATED_DIGITS, pairs).isdigit()
+        ):
+            raise ValueError(
+                "'replacement_pairs' replaces the recognizer's own pairs, so it "
+                "has to remove '-' and ' ' as well: the card number's checksum "
+                "reads digits only."
+            )
+        return pairs
 
 
 class CreditCardRecognizer(PatternRecognizer):
@@ -57,6 +83,7 @@ class CreditCardRecognizer(PatternRecognizer):
         "maestro",
         "instapayment",
     ]
+    CONFIG_MODEL = CreditCardRecognizerConfigRules
 
     def __init__(
         self,

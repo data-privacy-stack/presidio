@@ -355,6 +355,7 @@ class RecognizerListLoader:
 
         # Imported here: the configuration layer builds on this module.
         from presidio_analyzer.input_validation.recognizer_configuration import (
+            chunker_settings,
             nullable_settings,
         )
 
@@ -439,17 +440,15 @@ class RecognizerListLoader:
                     RecognizerListLoader.SUPPORTED_ENTITY, supported_entities[0]
                 )
 
-        # 2. Convert text_chunker dict to BaseTextChunker instance
-        if "text_chunker" in kwargs and isinstance(kwargs["text_chunker"], dict):
-            from presidio_analyzer.chunkers import TextChunkerProvider
+        # 2. Convert the settings of a text chunker to a BaseTextChunker instance:
+        # text_chunker's, and those of other parameters annotated with a chunker.
+        for key in {"text_chunker"} | chunker_settings(recognizer_cls):
+            if isinstance(kwargs.get(key), dict):
+                from presidio_analyzer.chunkers import TextChunkerProvider
 
-            # Strip None values that may leak from Pydantic model_dump
-            chunker_config = {
-                k: v for k, v in kwargs["text_chunker"].items() if v is not None
-            }
-            kwargs["text_chunker"] = TextChunkerProvider(
-                chunker_config
-            ).create_chunker()
+                # Strip None values that may leak from Pydantic model_dump
+                chunker_config = {k: v for k, v in kwargs[key].items() if v is not None}
+                kwargs[key] = TextChunkerProvider(chunker_config).create_chunker()
 
         # 3. Filter: Remove keys that are NOT in the signature
 
@@ -725,11 +724,11 @@ class RecognizerListLoader:
         """Give a pattern recognizer the registry's regex flags.
 
         An entry that sets the recognizer's own flags
-        (``REGEX_FLAGS_PARAMETER``) keeps them.
+        (``REGEX_FLAGS_PARAMETER``) to a value other than null keeps them.
         """
         if (
             isinstance(recognizer, PatternRecognizer)
-            and recognizer.REGEX_FLAGS_PARAMETER not in recognizer_conf
+            and recognizer_conf.get(recognizer.REGEX_FLAGS_PARAMETER) is None
         ):
             recognizer.global_regex_flags = global_regex_flags
 

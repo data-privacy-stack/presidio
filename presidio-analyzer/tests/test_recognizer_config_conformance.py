@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
-import re
 import warnings
 from typing import Any, Dict, List, Set, Tuple, Type
 
@@ -475,7 +474,9 @@ def test_not_loadable_as_predefined_entry_names_only_real_classes():
 # but structurally unreachable from a predefined registry entry, as proven
 # below rather than only documented in the set's own comment.
 NOT_LOADABLE_AS_PREDEFINED_ENTRY_ERRORS: Dict[str, Tuple[Type[Exception], str]] = {
-    "LocalRecognizer": (TypeError, "supported_entities"),
+    # EntityRecognizer requires supported_entities, which supported_entity
+    # doesn't set: the entry fails while it's parsed.
+    "LocalRecognizer": (ValueError, "doesn't set ['supported_entities']"),
     "PatternRecognizer": (ValueError, "patterns or with deny list"),
 }
 
@@ -511,10 +512,12 @@ def test_not_loadable_as_predefined_entry_actually_fails(class_name):
             }
         ],
     }
-    with pytest.raises(exc_type, match=re.escape(message_fragment)):
+    with pytest.raises(exc_type) as error:
         RecognizerRegistryProvider(
             registry_configuration=configuration
         ).create_recognizer_registry()
+    # A parsing error carries the message in its cause.
+    assert message_fragment in f"{error.value} {error.value.__cause__}"
 
 
 @pytest.mark.parametrize("cls", ROUND_TRIP_CLASSES, ids=lambda cls: cls.__name__)

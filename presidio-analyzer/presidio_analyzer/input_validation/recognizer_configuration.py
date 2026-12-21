@@ -43,6 +43,7 @@ from .yaml_recognizer_models import (
     CustomRecognizerConfig,
     PredefinedRecognizerConfig,
     TextChunkerConfig,
+    _reject_keys_that_are_not_text,
 )
 
 logger = logging.getLogger("presidio-analyzer")
@@ -50,8 +51,6 @@ logger = logging.getLogger("presidio-analyzer")
 # A predefined entry can't set these, so its model leaves them out: the
 # registry rejects them on an entry marked as predefined.
 _CUSTOM_ONLY_KEYS = frozenset({"patterns", "deny_list"})
-# Registry keys that every recognizer the registry builds is given.
-_ALWAYS_PASSED = frozenset({"name", "supported_language"})
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
 
 _KEYWORD_KINDS = (
@@ -83,8 +82,9 @@ def constructor_parameters(recognizer_cls: type) -> Dict[str, inspect.Parameter]
     constructors that it passes ``**kwargs`` on to, up to the first one that
     takes no ``**kwargs`` or whose class sets ``CONFIG_PASS_THROUGH``. A
     parameter that several of them declare counts as declared by the one
-    closest to the class, and one whose name starts with an underscore isn't
-    a setting. Annotations are resolved, keeping ``Annotated`` metadata.
+    closest to the class. A parameter whose name pydantic reserves, such as
+    ``model_config`` or one that starts with an underscore, isn't a setting.
+    Annotations are resolved, keeping ``Annotated`` metadata.
 
     :param recognizer_cls: The recognizer class.
     :return: The parameters, by name.
@@ -93,8 +93,7 @@ def constructor_parameters(recognizer_cls: type) -> Dict[str, inspect.Parameter]
     for _, init, signature in _constructor_chain(recognizer_cls):
         hints = _type_hints(init)
         for name, parameter in signature.parameters.items():
-            # pydantic keeps names that start with an underscore private.
-            if name == "self" or name.startswith("_") or name in parameters:
+            if name == "self" or name in parameters or not _can_be_a_field(name):
                 continue
             if parameter.kind in _KEYWORD_KINDS:
                 parameters[name] = parameter.replace(
@@ -116,6 +115,23 @@ def nullable_settings(recognizer_cls: type) -> Set[str]:
         name
         for name, parameter in constructor_parameters(recognizer_cls).items()
         if _accepts_none(parameter)
+    }
+
+
+def chunker_settings(recognizer_cls: type) -> Set[str]:
+    """Return the settings of a class that take a text chunker's settings.
+
+    They're the constructor parameters (see :func:`constructor_parameters`)
+    annotated with a text chunker class, which an entry configures with the
+    chunker's settings.
+
+    :param recognizer_cls: The recognizer class.
+    :return: The names of the settings.
+    """
+    return {
+        name
+        for name, parameter in constructor_parameters(recognizer_cls).items()
+        if _takes_chunker(parameter.annotation)
     }
 
 
@@ -160,9 +176,9 @@ def validate_recognizer_entry(
     recognizer passes such keys to its constructor (``CONFIG_PASS_THROUGH``),
     kept unless it's null. A null setting whose parameter doesn't accept None
     keeps the constructor default, as before; a null one that accepts None is
-    passed on as None. An enabled entry has to set every parameter of the
-    recognizer's own constructor that has no default. Messages name keys,
-    never their values.
+    passed on as None. An enabled entry has to set the settings, and the
+    entity, that the recognizer's own constructor requires. Messages name
+    keys, never their values.
 
     :param model: The model of the entry's recognizer, from
         :func:`derive_config_model` or :func:`custom_config_model`.
@@ -173,14 +189,8 @@ def validate_recognizer_entry(
         an unknown key, or if an enabled entry doesn't set a parameter that has
         no default.
     """
+    _reject_keys_that_are_not_text(entry)
     entry = dict(entry)
-    not_text = [key for key in entry if not isinstance(key, str)]
-    if not_text:
-        raise ValueError(
-            f"{_entry_subject(model, entry)} has keys that aren't text: "
-            f"{not_text}. Quote them: YAML reads unquoted on, off, yes and no "
-            "as booleans."
-        )
     unknown = sorted(set(entry) - set(model.model_fields))
     if unknown and strict:
         raise ValueError(_unknown_keys_message(model, entry, unknown))
@@ -200,20 +210,11 @@ def validate_recognizer_entry(
 
     parameters = model.recognizer_parameters
     for name, parameter in parameters.items():
-        if (
-            name in entry
-            and entry[name] is None
-            and parameter.default is not inspect.Parameter.empty
-            and not _accepts_none(parameter)
-        ):
+        if name in entry and entry[name] is None and not _accepts_none(parameter):
             del entry[name]
 
     validated = model.model_validate(entry)
-    missing = [
-        name
-        for name in _required_settings(model.recognizer_class)
-        if not _sets(validated, name)
-    ]
+    missing = [name for name in _required_settings(model) if not _sets(validated, name)]
     if validated.enabled and missing:
         recognizer = model.recognizer_class.__name__
         raise ValueError(
@@ -327,37 +328,38 @@ def _restore_entry(
     return entry
 
 
-def _required_settings(recognizer_cls: type) -> List[str]:
-    """Return the keys that an enabled entry of the class has to set.
+def _required_settings(model: Type[BaseRecognizerConfig]) -> List[str]:
+    """Return the keys that an enabled entry of the model has to set.
 
-    They're the parameters without a default of the nearest constructor. A
-    parent's parameter isn't one: the constructor that passes ``**kwargs`` on
-    to the parent may set it.
+    They're the settings and entity keys without a default in the nearest
+    constructor. A parent's parameter isn't one: the constructor that passes
+    ``**kwargs`` on to the parent may set it. Other registry keys are checked
+    when the recognizer is built: the registry passes the name and language,
+    and context can come with each language.
     """
-    nearest = next(_constructor_chain(recognizer_cls), None)
+    nearest = next(_constructor_chain(model.recognizer_class), None)
     if nearest is None:
         return []
     return [
         name
         for name, parameter in nearest[2].parameters.items()
-        if name != "self"
-        and not name.startswith("_")
-        and parameter.kind in _KEYWORD_KINDS
+        if (name in model.recognizer_parameters or name in _ENTITY_KEYS)
         and parameter.default is inspect.Parameter.empty
     ]
 
 
 def _sets(entry: BaseRecognizerConfig, name: str) -> bool:
-    """Return True if a validated entry gives the constructor a parameter.
+    """Return True if a validated entry sets a required key.
 
-    The registry always passes the name and the language, and either entity
-    key can set the entity: the registry converts one to the other where the
-    constructor takes only one of them.
+    The registry turns supported_entities into supported_entity for a
+    constructor that takes only the singular key, not the other way round.
     """
-    if name in _ALWAYS_PASSED:
-        return True
-    if name in _ENTITY_KEYS:
-        return any(getattr(entry, key, None) for key in _ENTITY_KEYS)
+    if name == "supported_entity":
+        return entry.supported_entity is not None or (
+            entry.supported_entities is not None
+        )
+    if name == "supported_entities":
+        return entry.supported_entities is not None
     return name in entry.model_fields_set
 
 
@@ -431,6 +433,22 @@ def _yaml_default(parameter: inspect.Parameter, field_type: Any) -> Any:
         return parameter.default
 
 
+def _can_be_a_field(name: str) -> bool:
+    """Return False for a name that pydantic reserves on an entry model.
+
+    pydantic keeps names that start with an underscore private, and a field
+    can't shadow an attribute of the model, such as model_config.
+    """
+    return not name.startswith("_") and not hasattr(BaseRecognizerConfig, name)
+
+
+def _takes_chunker(annotation: Any) -> bool:
+    """Return True if an annotation names a text chunker class."""
+    if isinstance(annotation, type):
+        return issubclass(annotation, BaseTextChunker)
+    return any(_takes_chunker(arg) for arg in typing.get_args(annotation))
+
+
 def _accepts_none(parameter: inspect.Parameter) -> bool:
     """Return True if None is a valid value of the parameter.
 
@@ -449,6 +467,8 @@ def _accepts_none(parameter: inspect.Parameter) -> bool:
         type(None),
     ):
         return True
+    if typing.get_origin(annotation) is Literal:
+        return None in typing.get_args(annotation)
     return typing.get_origin(annotation) in (Union, types.UnionType) and (
         type(None) in typing.get_args(annotation)
     )

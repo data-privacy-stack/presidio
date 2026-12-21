@@ -844,6 +844,7 @@ def test_validated_configuration_validates_again_unchanged():
                 "model_name": "dslim/bert-base-NER",
                 "supported_entities": ["PERSON"],
             },
+            {"name": "zip", "supported_entity": "ZIP", "deny_list": ["12345"]},
         ],
     }
     validated = ConfigurationValidator.validate_recognizer_registry_configuration(

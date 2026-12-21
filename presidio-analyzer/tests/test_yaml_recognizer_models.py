@@ -574,12 +574,18 @@ def test_entry_errors_do_not_repeat_a_name_that_is_not_text(entry, message):
 
 
 def test_strict_registry_checks_entries_built_in_python():
-    entry = HuggingFaceRecognizerConfig(
-        name="HuggingFaceNerRecognizer", model_name="dslim/bert-base-NER", thresold=0.5
-    )
+    def hf_entry(**settings):
+        return HuggingFaceRecognizerConfig(
+            name="HuggingFaceNerRecognizer", model_name="dslim/bert-base-NER", **settings
+        )
 
+    # Nulls it sets stay set: this one clears the recognizer's thresholds.
+    config = RecognizerRegistryConfig(
+        strict=True, recognizers=[hf_entry(score_thresholds=None)]
+    )
+    assert "score_thresholds" in config.recognizers[0].model_fields_set
     with pytest.raises(ValidationError) as error:
-        RecognizerRegistryConfig(strict=True, recognizers=[entry])
+        RecognizerRegistryConfig(strict=True, recognizers=[hf_entry(thresold=None)])
 
     accepted = sorted(derive_config_model(HuggingFaceNerRecognizer).model_fields)
     assert error.value.errors()[0]["msg"] == (

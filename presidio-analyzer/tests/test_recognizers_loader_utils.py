@@ -1692,3 +1692,22 @@ def test_loader_passes_a_null_only_to_a_parameter_that_accepts_none():
 
     assert phone.supported_regions == PhoneRecognizer.DEFAULT_SUPPORTED_REGIONS
     assert spacy.date_time_digit_length_limit is None
+
+
+def test_null_regex_flags_take_the_registry_flags():
+    iban, custom = RecognizerListLoader.get(
+        [
+            {"name": "IbanRecognizer", "type": "predefined", "regex_flags": None},
+            {
+                "name": "zip",
+                "type": "custom",
+                "supported_entity": "ZIP",
+                "deny_list": ["12345"],
+                "global_regex_flags": None,
+            },
+        ],
+        ["en"],
+        26,
+    )
+
+    assert (iban.global_regex_flags, custom.global_regex_flags) == (26, 26)

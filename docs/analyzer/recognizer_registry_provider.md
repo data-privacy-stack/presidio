@@ -236,9 +236,10 @@ the key does.
 
 A setting replaces the recognizer's default rather than adding to it. For
 example, `replacement_pairs` lists every separator to remove before a checksum
-is computed: a recognizer given only `["-", ""]` keeps the spaces in
-`4111 1111 1111 1111`, and analyzing that text raises an error from the
-checksum.
+is computed. A `CreditCardRecognizer` entry given only `["-", ""]` fails to
+load, because it would keep the spaces in `4111 1111 1111 1111`, which the
+checksum can't read; other checksum recognizers raise an error when such text
+is analyzed.
 
 A key that is neither one of the keys above nor a setting of the recognizer is
 ignored, with a warning that names it and lists the accepted keys. The next
