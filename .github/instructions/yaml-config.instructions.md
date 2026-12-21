@@ -84,7 +84,8 @@ constructor. When reviewing:
   registry goes through it; flag a new one that appends to
   `registry.recognizers` directly. Only an unnamed custom `PatternRecognizer`
   is exempt, keeping its default name.
-- A message never repeats a derived name: it holds the model.
+- A recognizer's identity warnings and errors name it only by a name the user
+  chose, never by a derived one: a derived name holds the model.
 
 ## `extra` must be a deliberate choice
 

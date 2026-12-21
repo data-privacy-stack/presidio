@@ -264,8 +264,9 @@ result the recognizer returns. A predefined entry that selects its class with
 `class_name` can leave `name` out. Its name is then the class name, followed by
 the model for a recognizer that runs one, such as
 `GLiNERRecognizer:urchade/gliner_multi_pii-v1`. The model is kept as
-configured, so a model loaded from a local path puts that path in the results;
-set `name` to keep it out. An entry that sets `name` keeps it.
+configured, so a model loaded from a local path puts that path in the name,
+which results and the analyzer server's API show; set `name` to keep it out.
+An entry that sets `name` keeps it.
 
 Two recognizers shouldn't share a name in one language, and recognizers of one
 class that run the same model in one language each need a name of their own:
