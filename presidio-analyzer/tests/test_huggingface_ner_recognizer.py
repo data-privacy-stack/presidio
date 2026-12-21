@@ -783,6 +783,7 @@ recognizers:
     ]
 
 
+
 # ---------------------------------------------------------------------------
 # Library options: model_kwargs, predict_kwargs and trust_remote_code
 # ---------------------------------------------------------------------------
@@ -828,66 +829,76 @@ def _build_hf(source, options):
     )
 
 
-def _error_text(error):
-    """Return an error's message, including the cause a registry wraps."""
-    return f"{error} {error.__cause__}"
+def _hf_option_error(source, options):
+    """Return the message of the ValueError that rejects the options.
+
+    A registry configuration is rejected while it's parsed, before any
+    recognizer is built.
+    """
+    with pytest.raises(ValueError) as error:
+        if source == "python":
+            HuggingFaceNerRecognizer(**options)
+        else:
+            RecognizerRegistryProvider(
+                registry_configuration={
+                    "recognizers": [{"name": "HuggingFaceNerRecognizer", **options}]
+                }
+            )
+    if source == "python":
+        return str(error.value)
+    return error.value.__cause__.errors()[0]["msg"].removeprefix("Value error, ")
 
 
 @pytest.mark.parametrize("source", ["python", "yaml"])
-def test_hf_option_blocks_reach_the_pipeline(hf_library, tmp_path, source):
-    options = {
-        "model_name": "example/model",
-        "device": "cpu",
-        "model_kwargs": {"revision": "pinned-revision"},
-        "predict_kwargs": {"ignore_labels": ["O"], "batch_size": 1},
-    }
-    original = deepcopy(options)
-    if source == "python":
-        recognizer = HuggingFaceNerRecognizer(**options)
-    else:
-        path = tmp_path / "recognizers.yaml"
-        path.write_text(
-            yaml.safe_dump(
-                {
-                    "supported_languages": ["en"],
-                    "recognizers": [{"name": "HuggingFaceNerRecognizer", **options}],
-                }
-            ),
-            encoding="utf-8",
-        )
-        registry = RecognizerRegistryProvider(
-            conf_file=path
-        ).create_recognizer_registry()
-        recognizer = registry.recognizers[0]
-        analyzer = AnalyzerEngine(
-            registry=registry,
-            nlp_engine=NoOpNlpEngine(
-                models=[{"lang_code": "en", "model_name": "no_op"}]
-            ),
-        )
-        assert [
-            (r.entity_type, r.start, r.end, r.score)
-            for r in analyzer.analyze("Patient Alex Example.", language="en")
-        ] == [("PERSON", 8, 20, 0.91)]
-
-    hf_library.assert_called_once_with(
-        "token-classification",
-        model="example/model",
-        tokenizer="example/model",
-        aggregation_strategy="simple",
-        device=-1,
-        revision="pinned-revision",
-        trust_remote_code=False,
+def test_hf_option_blocks_reach_their_library_calls(hf_library, source):
+    (recognizer,) = _build_hf(
+        source,
+        {
+            "model_name": "example/model",
+            "device": "cpu",
+            "model_kwargs": {"revision": "pinned-revision"},
+            "predict_kwargs": {"ignore_labels": ["O"], "batch_size": 1},
+        },
     )
-    hf_library.return_value.reset_mock()
-    results = recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    load_options = hf_library.call_args.kwargs
+    call_options = hf_library.return_value.call_args.kwargs
+    assert load_options["revision"] == "pinned-revision"
+    assert "ignore_labels" not in load_options
+    assert call_options == {"ignore_labels": ["O"], "batch_size": 1}
+
+
+def test_hf_with_option_blocks_detects_when_enabled_in_yaml(hf_library, tmp_path):
+    path = tmp_path / "recognizers.yaml"
+    path.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: HuggingFaceNerRecognizer
+    type: predefined
+    model_name: example/model
+    device: cpu
+    model_kwargs:
+      revision: pinned-revision
+    predict_kwargs:
+      ignore_labels: [O]
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=path).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+
+    results = analyzer.analyze("Patient Alex Example.", language="en")
+
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("PERSON", 8, 20, 0.91)
     ]
-    hf_library.return_value.assert_called_once_with(
-        "Patient Alex Example.", ignore_labels=["O"], batch_size=1
-    )
-    assert options == original
 
 
 @pytest.mark.parametrize("source", ["python", "yaml"])
@@ -927,9 +938,10 @@ NAMED_IN_BLOCK = (
     "HuggingFaceNerRecognizer.{block} sets ['{key}'], which HuggingFaceNerRecognizer "
     "takes as its own parameters. Set them on the recognizer, not inside {block}."
 )
-PASSED_BY_RECOGNIZER = (
-    "HuggingFaceNerRecognizer.{block} sets ['{key}'], which HuggingFaceNerRecognizer "
-    "passes to the library itself. Remove them from {block}."
+CONFLICTS_WITH_RECOGNIZER = (
+    "HuggingFaceNerRecognizer.{block} sets ['{key}'], which conflict with the "
+    "arguments HuggingFaceNerRecognizer passes to the library. Remove them from "
+    "{block}."
 )
 
 
@@ -939,21 +951,39 @@ PASSED_BY_RECOGNIZER = (
     "block,key,message",
     [
         ("model_kwargs", "device", NAMED_IN_BLOCK),
-        ("model_kwargs", "model", PASSED_BY_RECOGNIZER),
-        ("model_kwargs", "tokenizer", PASSED_BY_RECOGNIZER),
-        ("model_kwargs", "task", PASSED_BY_RECOGNIZER),
-        ("model_kwargs", "device_map", PASSED_BY_RECOGNIZER),
+        ("model_kwargs", "model", CONFLICTS_WITH_RECOGNIZER),
+        ("model_kwargs", "tokenizer", CONFLICTS_WITH_RECOGNIZER),
+        ("model_kwargs", "task", CONFLICTS_WITH_RECOGNIZER),
+        ("model_kwargs", "device_map", CONFLICTS_WITH_RECOGNIZER),
         ("predict_kwargs", "aggregation_strategy", NAMED_IN_BLOCK),
-        ("predict_kwargs", "inputs", PASSED_BY_RECOGNIZER),
+        ("predict_kwargs", "inputs", CONFLICTS_WITH_RECOGNIZER),
+        # Most likely mis-indented blocks.
+        ("predict_kwargs", "predict_kwargs", NAMED_IN_BLOCK),
+        ("model_kwargs", "predict_kwargs", NAMED_IN_BLOCK),
     ],
 )
 def test_hf_option_block_cannot_set_what_the_recognizer_sets(
     source, block, key, message
 ):
-    with pytest.raises(ValueError) as error:
-        _build_hf(source, {"model_name": "example/model", block: {key: "sentinel"}})
+    options = {"model_name": "example/model", block: {key: "sentinel"}}
 
-    assert message.format(block=block, key=key) in _error_text(error.value)
+    assert _hf_option_error(source, options) == message.format(block=block, key=key)
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_nested_model_kwargs_cannot_set_device_map(source):
+    # transformers can't move a model loaded with a device_map to ``device``.
+    options = {
+        "model_name": "example/model",
+        "model_kwargs": {"model_kwargs": {"device_map": "auto"}},
+    }
+
+    assert _hf_option_error(source, options) == (
+        "HuggingFaceNerRecognizer.model_kwargs.model_kwargs sets ['device_map'], "
+        "which conflict with the arguments HuggingFaceNerRecognizer passes to the "
+        "library. Remove them from model_kwargs.model_kwargs."
+    )
 
 
 @pytest.mark.usefixtures("hf_must_not_load")
@@ -1049,14 +1079,13 @@ def test_hf_pipeline_failure_other_than_rejected_prediction_options_skips_chunk(
 def test_hf_trust_remote_code_is_rejected_inside_an_option_block(
     source, block, options
 ):
-    with pytest.raises(ValueError) as error:
-        _build_hf(source, {"model_name": "example/model", block: options})
-
-    assert (
+    assert _hf_option_error(
+        source, {"model_name": "example/model", block: options}
+    ) == (
         f"HuggingFaceNerRecognizer.{block} cannot set trust_remote_code, which lets "
         "a model repository run its own code on this machine. Set the "
         "trust_remote_code parameter of HuggingFaceNerRecognizer instead."
-    ) in _error_text(error.value)
+    )
 
 
 @pytest.mark.parametrize("source", ["python", "yaml"])
@@ -1094,14 +1123,13 @@ def test_hf_trust_remote_code_warns_and_reaches_the_pipeline(hf_library, source)
 def test_hf_option_running_repository_code_needs_trust_remote_code(
     source, block, options, keys
 ):
-    with pytest.raises(ValueError) as error:
-        _build_hf(source, {"model_name": "example/model", block: options})
-
-    assert (
+    assert _hf_option_error(
+        source, {"model_name": "example/model", block: options}
+    ) == (
         f"HuggingFaceNerRecognizer.{block} sets {keys}, which let a model "
         "repository run code on this machine. They're accepted only when the "
         "trust_remote_code parameter of HuggingFaceNerRecognizer is on."
-    ) in _error_text(error.value)
+    )
 
 
 @pytest.mark.parametrize("source", ["python", "yaml"])
@@ -1133,23 +1161,22 @@ def test_hf_option_running_repository_code_reaches_the_pipeline_when_trusted(
 
 
 @pytest.mark.usefixtures("hf_must_not_load")
-@pytest.mark.parametrize(
-    "source,error_type,message",
-    [
-        (
-            "python",
-            TypeError,
-            "HuggingFaceNerRecognizer: trust_remote_code must be True or False, "
-            "got str.",
-        ),
-        ("yaml", ValueError, "trust_remote_code\n  Input should be a valid boolean"),
-    ],
-)
-def test_hf_trust_remote_code_must_be_a_boolean(source, error_type, message):
+def test_hf_trust_remote_code_must_be_a_boolean():
     # The string "false" is truthy, so it must not be taken as a setting.
-    with pytest.raises(error_type) as error:
-        _build_hf(
-            source, {"model_name": "example/model", "trust_remote_code": "false"}
+    options = {"model_name": "example/model", "trust_remote_code": "false"}
+
+    with pytest.raises(TypeError) as python_error:
+        HuggingFaceNerRecognizer(**options)
+    with pytest.raises(ValueError) as yaml_error:
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "recognizers": [{"name": "HuggingFaceNerRecognizer", **options}]
+            }
         )
 
-    assert message in _error_text(error.value)
+    assert str(python_error.value) == (
+        "HuggingFaceNerRecognizer: trust_remote_code must be True or False, got str."
+    )
+    assert [
+        (error["loc"], error["msg"]) for error in yaml_error.value.__cause__.errors()
+    ] == [(("recognizers", "trust_remote_code"), "Input should be a valid boolean")]

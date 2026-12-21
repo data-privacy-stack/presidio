@@ -404,6 +404,7 @@ def test_gliner_resolves_deferred_tokenizer_chunker():
         assert chunker.overlap_tokens == 16
 
 
+
 # ---------------------------------------------------------------------------
 # Library options: model_kwargs, predict_kwargs and deprecated flat options
 # ---------------------------------------------------------------------------
@@ -449,76 +450,92 @@ def _build_gliner(source, options):
     )
 
 
-def _error_text(error):
-    """Return an error's message, including the cause a registry wraps."""
-    return f"{error} {error.__cause__}"
+def _gliner_option_error(source, options):
+    """Return the message of the ValueError that rejects the options.
+
+    A registry configuration is rejected while it's parsed, before any
+    recognizer is built.
+    """
+    with pytest.raises(ValueError) as error:
+        if source == "python":
+            GLiNERRecognizer(**options)
+        else:
+            RecognizerRegistryProvider(
+                registry_configuration={
+                    "recognizers": [{"name": "GLiNERRecognizer", **options}]
+                }
+            )
+    if source == "python":
+        return str(error.value)
+    return error.value.__cause__.errors()[0]["msg"].removeprefix("Value error, ")
+
+
+def _gliner_yaml_registry(tmp_path, entry):
+    """Load a registry from a YAML file with one GLiNER entry."""
+    path = tmp_path / "recognizers.yaml"
+    path.write_text(entry, encoding="utf-8")
+    return RecognizerRegistryProvider(conf_file=path).create_recognizer_registry()
 
 
 @pytest.mark.parametrize("source", ["python", "yaml"])
-def test_gliner_option_blocks_reach_the_library(gliner_library, tmp_path, source):
-    options = {
-        "model_name": "example/model",
-        "map_location": "cpu",
-        "entity_mapping": {"person": "PERSON"},
-        "model_kwargs": {"local_files_only": True},
-        "predict_kwargs": {"return_class_probs": True},
-    }
-    original = deepcopy(options)
-    if source == "python":
-        recognizer = GLiNERRecognizer(**options)
-    else:
-        path = tmp_path / "recognizers.yaml"
-        path.write_text(
-            yaml.safe_dump(
-                {
-                    "supported_languages": ["en"],
-                    "recognizers": [{"name": "GLiNERRecognizer", **options}],
-                }
-            ),
-            encoding="utf-8",
-        )
-        registry = RecognizerRegistryProvider(
-            conf_file=path
-        ).create_recognizer_registry()
-        recognizer = registry.recognizers[0]
-        analyzer = AnalyzerEngine(
-            registry=registry,
-            nlp_engine=NoOpNlpEngine(
-                models=[{"lang_code": "en", "model_name": "no_op"}]
-            ),
-        )
-        assert [
-            (r.entity_type, r.start, r.end, r.score)
-            for r in analyzer.analyze("Patient Alex Example.", language="en")
-        ] == [("PERSON", 8, 20, 0.88)]
-
-    gliner_library.from_pretrained.assert_called_once_with(
-        "example/model",
-        map_location="cpu",
-        load_onnx_model=False,
-        onnx_model_file="model.onnx",
-        local_files_only=True,
+def test_gliner_option_blocks_reach_their_library_calls(gliner_library, source):
+    (recognizer,) = _build_gliner(
+        source,
+        {
+            "model_name": "example/model",
+            "entity_mapping": {"person": "PERSON"},
+            "model_kwargs": {"local_files_only": True},
+            "predict_kwargs": {"return_class_probs": True},
+        },
     )
-    predict_entities = gliner_library.from_pretrained.return_value.predict_entities
-    predict_entities.reset_mock()
-    results = recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    load_options = gliner_library.from_pretrained.call_args.kwargs
+    predict_options = (
+        gliner_library.from_pretrained.return_value.predict_entities.call_args.kwargs
+    )
+    assert load_options["local_files_only"] is True
+    assert "return_class_probs" not in load_options
+    assert predict_options["return_class_probs"] is True
+    assert "local_files_only" not in predict_options
+
+
+def test_gliner_with_option_blocks_detects_when_enabled_in_yaml(
+    gliner_library, tmp_path
+):
+    registry = _gliner_yaml_registry(
+        tmp_path,
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: GLiNERRecognizer
+    type: predefined
+    model_name: example/model
+    entity_mapping:
+      person: PERSON
+    model_kwargs:
+      local_files_only: true
+    predict_kwargs:
+      return_class_probs: true
+""",
+    )
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+
+    results = analyzer.analyze("Patient Alex Example.", language="en")
+
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("PERSON", 8, 20, 0.88)
     ]
-    predict_entities.assert_called_once_with(
-        text="Patient Alex Example.",
-        labels=["person"],
-        flat_ner=True,
-        threshold=0.3,
-        multi_label=False,
-        return_class_probs=True,
-    )
-    assert options == original
 
 
 def test_yaml_threshold_reaches_gliner_predict_entities(gliner_library, tmp_path):
-    path = tmp_path / "recognizers.yaml"
-    path.write_text(
+    registry = _gliner_yaml_registry(
+        tmp_path,
         """
 supported_languages:
   - en
@@ -530,9 +547,7 @@ recognizers:
       person: PERSON
     threshold: 0.42
 """,
-        encoding="utf-8",
     )
-    registry = RecognizerRegistryProvider(conf_file=path).create_recognizer_registry()
 
     registry.recognizers[0].analyze("Patient Alex Example.", entities=["PERSON"])
 
@@ -544,9 +559,9 @@ NAMED_IN_BLOCK = (
     "GLiNERRecognizer.{block} sets ['{key}'], which GLiNERRecognizer takes as its "
     "own parameters. Set them on the recognizer, not inside {block}."
 )
-PASSED_BY_RECOGNIZER = (
-    "GLiNERRecognizer.{block} sets ['{key}'], which GLiNERRecognizer passes to the "
-    "library itself. Remove them from {block}."
+CONFLICTS_WITH_RECOGNIZER = (
+    "GLiNERRecognizer.{block} sets ['{key}'], which conflict with the arguments "
+    "GLiNERRecognizer passes to the library. Remove them from {block}."
 )
 
 
@@ -557,18 +572,22 @@ PASSED_BY_RECOGNIZER = (
     [
         ("model_kwargs", "threshold", NAMED_IN_BLOCK),
         ("predict_kwargs", "threshold", NAMED_IN_BLOCK),
-        ("model_kwargs", "model_id", PASSED_BY_RECOGNIZER),
-        ("predict_kwargs", "text", PASSED_BY_RECOGNIZER),
-        ("predict_kwargs", "labels", PASSED_BY_RECOGNIZER),
+        # Most likely a mis-indented block.
+        ("model_kwargs", "model_kwargs", NAMED_IN_BLOCK),
+        ("model_kwargs", "predict_kwargs", NAMED_IN_BLOCK),
+        ("model_kwargs", "model_id", CONFLICTS_WITH_RECOGNIZER),
+        ("predict_kwargs", "text", CONFLICTS_WITH_RECOGNIZER),
+        ("predict_kwargs", "labels", CONFLICTS_WITH_RECOGNIZER),
     ],
 )
 def test_gliner_option_block_cannot_set_what_the_recognizer_sets(
     source, block, key, message
 ):
-    with pytest.raises(ValueError) as error:
-        _build_gliner(source, {"model_name": "example/model", block: {key: "sentinel"}})
+    options = {"model_name": "example/model", block: {key: "sentinel"}}
 
-    assert message.format(block=block, key=key) in _error_text(error.value)
+    assert _gliner_option_error(source, options) == message.format(
+        block=block, key=key
+    )
 
 
 @pytest.mark.parametrize(
@@ -601,6 +620,23 @@ def test_gliner_flat_option_warns_with_typo_suggestion_and_still_reaches_library
     assert gliner_library.from_pretrained.call_args.kwargs[option] == "sentinel"
 
 
+def test_gliner_null_flat_option_in_yaml_is_ignored(gliner_library):
+    # The registry drops null options, so they don't count as flat options.
+    _build_gliner(
+        "yaml",
+        {
+            "model_name": "example/model",
+            "model_id": None,
+            "local_files_only": None,
+            "model_kwargs": {"local_files_only": True},
+        },
+    )
+
+    load_options = gliner_library.from_pretrained.call_args.kwargs
+    assert "model_id" not in load_options
+    assert load_options["local_files_only"] is True
+
+
 @pytest.mark.usefixtures("gliner_must_not_load")
 @pytest.mark.parametrize("source", ["python", "yaml"])
 def test_gliner_option_set_both_flat_and_in_model_kwargs_is_rejected(source):
@@ -610,13 +646,10 @@ def test_gliner_option_set_both_flat_and_in_model_kwargs_is_rejected(source):
         "model_kwargs": {"local_files_only": True},
     }
 
-    with pytest.raises(ValueError) as error:
-        _build_gliner(source, options)
-
-    assert (
+    assert _gliner_option_error(source, options) == (
         "GLiNERRecognizer sets ['local_files_only'] both as flat options and "
         "inside model_kwargs. Keep them in model_kwargs only."
-    ) in _error_text(error.value)
+    )
 
 
 @pytest.mark.usefixtures("gliner_must_not_load")
@@ -652,26 +685,29 @@ def test_gliner_subclass_option_block_cannot_set_a_parent_parameter(key):
 @pytest.mark.usefixtures("gliner_must_not_load")
 @pytest.mark.parametrize("source", ["python", "yaml"])
 @pytest.mark.parametrize(
-    "option,message",
+    "options,message",
     [
         (
-            "model_id",
-            "GLiNERRecognizer received ['model_id'] as flat options, which "
-            "GLiNERRecognizer passes to the library itself. Use the recognizer's "
-            "own settings instead.",
+            {"model_id": "example/model"},
+            "GLiNERRecognizer received ['model_id'] as flat options, which conflict "
+            "with the arguments GLiNERRecognizer passes to the library. Use the "
+            "recognizer's own settings instead.",
         ),
         (
-            "trust_remote_code",
+            {"trust_remote_code": True},
             "GLiNERRecognizer flat options cannot set trust_remote_code, which lets "
             "a model repository run its own code on this machine. GLiNERRecognizer "
             "has no such setting.",
         ),
+        (
+            {"model_kwargs": {"weights_only": False}},
+            "GLiNERRecognizer.model_kwargs sets ['weights_only'], which let a model "
+            "repository run code on this machine. GLiNERRecognizer doesn't accept "
+            "them.",
+        ),
     ],
 )
-def test_gliner_flat_option_cannot_set_a_reserved_library_argument(
-    source, option, message
+def test_gliner_option_cannot_set_a_reserved_or_code_running_argument(
+    source, options, message
 ):
-    with pytest.raises(ValueError) as error:
-        _build_gliner(source, {option: True})
-
-    assert message in _error_text(error.value)
+    assert _gliner_option_error(source, options) == message

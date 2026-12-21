@@ -854,3 +854,22 @@ def test_provider_builds_the_thresholds_it_validated():
     registry = provider.create_recognizer_registry()
 
     assert registry.recognizers[0].score_thresholds == {"CONFIG_EXAMPLE": 0.5}
+
+
+def test_registry_validation_error_does_not_repeat_configured_values():
+    # An option block can hold a secret, such as a model hub token.
+    configuration = {
+        "recognizers": [
+            {
+                "name": "HuggingFaceNerRecognizer",
+                "type": "predefined",
+                "predict_kwargs": {"device": "cpu"},
+                "model_kwargs": {"token": "hf_secret_value"},
+            }
+        ]
+    }
+
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistryProvider(registry_configuration=configuration)
+
+    assert "hf_secret_value" not in f"{error.value} {error.value.__cause__}"

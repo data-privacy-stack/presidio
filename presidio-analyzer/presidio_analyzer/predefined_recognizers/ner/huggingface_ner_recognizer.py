@@ -110,10 +110,13 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         "DATE_TIME": "DATE_TIME",
     }
     DEFAULT_HF_TASK = "token-classification"
-    # Arguments this recognizer passes to transformers itself, which its option
-    # blocks therefore can't set. device_map would conflict with ``device``.
+    # Arguments that conflict with what this recognizer passes to transformers,
+    # which its option blocks therefore can't set. device_map would conflict
+    # with ``device``, also inside the pipeline's own model_kwargs, which
+    # transformers passes on to the model's from_pretrained.
     _MODEL_OPTION_RESERVED_KEYS = {
         "model_kwargs": {"task", "model", "tokenizer", "device_map"},
+        "model_kwargs.model_kwargs": {"device_map"},
         "predict_kwargs": {"inputs"},
     }
 

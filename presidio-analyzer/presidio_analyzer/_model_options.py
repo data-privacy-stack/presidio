@@ -61,12 +61,14 @@ def validate_model_options(
     """Reject option blocks that are malformed or override the recognizer.
 
     A block must map option names to values. It can't set a named parameter of
-    the recognizer, a key the recognizer passes to the library itself (listed in
-    its ``_MODEL_OPTION_RESERVED_KEYS``), or ``trust_remote_code``, at any depth.
-    Other options that let a model repository run code are accepted only when
-    the recognizer's ``trust_remote_code`` parameter is on. Deprecated flat
-    options are merged into ``model_kwargs``, so the same rules apply to them,
-    and a flat option can't repeat a key of ``model_kwargs``.
+    the recognizer, a key that conflicts with the arguments the recognizer
+    passes to the library (listed in its ``_MODEL_OPTION_RESERVED_KEYS``), or
+    ``trust_remote_code``, at any depth. A ``"<block>.<key>"`` entry there
+    declares a block that the library takes inside this one, with the keys
+    reserved in it. Other options that let a model repository run code are
+    accepted only when the recognizer's ``trust_remote_code`` parameter is on.
+    Deprecated flat options are merged into ``model_kwargs``, so the same rules
+    apply to them, and a flat option can't repeat a key of ``model_kwargs``.
 
     :param recognizer_cls: The recognizer class that passes the blocks on.
     :param blocks: Each block's name and its options, or None when it isn't set.
@@ -82,30 +84,27 @@ def validate_model_options(
     for block, options in blocks.items():
         if options is None:
             continue
-        location = f"{name}.{block}"
-        if not isinstance(options, Mapping) or not all(
-            isinstance(key, str) for key in options
-        ):
-            raise ValueError(
-                f"{location} must be a mapping from option names to values."
-            )
+        _require_mapping(f"{name}.{block}", options)
         _reject_repository_code(
-            recognizer_cls, location, options, parameters, trust_remote_code
+            recognizer_cls, f"{name}.{block}", options, parameters, trust_remote_code
         )
-        # A block may hold its own name: transformers.pipeline has a
-        # model_kwargs argument of its own.
-        named = sorted(set(options) & (parameters - {block}))
+        # A block the library itself takes inside this one, declared in the
+        # reserved keys as "<block>.<key>", may share a recognizer parameter's
+        # name: transformers.pipeline has a model_kwargs argument of its own.
+        nested = {
+            path.split(".", 1)[1] for path in reserved if path.startswith(f"{block}.")
+        }
+        named = sorted(set(options) & (parameters - nested))
         if named:
             raise ValueError(
-                f"{location} sets {named}, which {name} takes as its own "
+                f"{name}.{block} sets {named}, which {name} takes as its own "
                 f"parameters. Set them on the recognizer, not inside {block}."
             )
-        passed = sorted(set(options) & set(reserved.get(block, ())))
-        if passed:
-            raise ValueError(
-                f"{location} sets {passed}, which {name} passes to the library "
-                f"itself. Remove them from {block}."
-            )
+        _reject_reserved(name, block, options, reserved)
+        for key in sorted(nested):
+            if options.get(key) is not None:
+                _require_mapping(f"{name}.{block}.{key}", options[key])
+                _reject_reserved(name, f"{block}.{key}", options[key], reserved)
 
     legacy = {
         key: value
@@ -126,8 +125,29 @@ def validate_model_options(
     passed = sorted(set(legacy) & set(reserved.get("model_kwargs", ())))
     if passed:
         raise ValueError(
-            f"{name} received {passed} as flat options, which {name} passes to "
-            "the library itself. Use the recognizer's own settings instead."
+            f"{name} received {passed} as flat options, which conflict with the "
+            f"arguments {name} passes to the library. Use the recognizer's own "
+            "settings instead."
+        )
+
+
+def _require_mapping(location: str, options: Any) -> None:
+    """Raise unless the options map option names to values."""
+    if not isinstance(options, Mapping) or not all(
+        isinstance(key, str) for key in options
+    ):
+        raise ValueError(f"{location} must be a mapping from option names to values.")
+
+
+def _reject_reserved(
+    name: str, path: str, options: Mapping[str, Any], reserved: Mapping[str, Any]
+) -> None:
+    """Raise if the options set a key reserved at this path of the block."""
+    passed = sorted(set(options) & set(reserved.get(path, ())))
+    if passed:
+        raise ValueError(
+            f"{name}.{path} sets {passed}, which conflict with the arguments "
+            f"{name} passes to the library. Remove them from {path}."
         )
 
 

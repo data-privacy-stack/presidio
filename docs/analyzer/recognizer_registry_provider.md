@@ -170,9 +170,9 @@ options to the library they wrap:
 Presidio passes the options on as they are, and the library checks them. A
 block can't set something the recognizer already sets, such as `threshold`,
 `device` or the model: such an entry fails to load, with an error that names
-the key and the block. If the pipeline rejects an option in
-`predict_kwargs`, `HuggingFaceNerRecognizer` raises an error instead of
-skipping the text.
+the key and the block. If the pipeline call doesn't take an option name in
+`predict_kwargs` (a `TypeError`), `HuggingFaceNerRecognizer` raises the error
+instead of skipping the text.
 
 Some options let a model repository run its own code on your machine.
 `trust_remote_code` is never accepted inside a block: `HuggingFaceNerRecognizer`
@@ -193,8 +193,9 @@ ignores options outside its blocks, also with a deprecation warning.
 
 LangExtract recognizers read their model and extraction options from their own
 configuration file, set with `config_path`, under `langextract.model.provider`
-(`kwargs`, `extract_params` and `language_model_params`). Other options on a
-LangExtract entry are ignored, with a warning that names the file to edit.
+(`kwargs`, `extract_params` and `language_model_params`).
+`BasicLangExtractRecognizer` ignores other options on its entry, with a warning
+that names the file to edit; `AzureOpenAILangExtractRecognizer` rejects them.
 
 ## Using a custom registry file with the Presidio Analyzer server
 

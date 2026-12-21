@@ -452,13 +452,18 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
 
         Keys this model doesn't declare are passed to the constructor, which
         forwards the ones that aren't its parameters to GLiNER.from_pretrained.
+        The loader drops null values before that, so they aren't flat options.
         """
         validate_model_options(
             RecognizerListLoader.get_existing_recognizer_cls(
                 self.class_name or self.name
             ),
             {"model_kwargs": self.model_kwargs, "predict_kwargs": self.predict_kwargs},
-            legacy_kwargs=self.model_extra,
+            legacy_kwargs={
+                key: value
+                for key, value in (self.model_extra or {}).items()
+                if value is not None
+            },
         )
         return self
 
