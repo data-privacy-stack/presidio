@@ -110,6 +110,7 @@ class GLiNERRecognizer(LocalRecognizer):
             kwargs,
             "It passes them to GLiNER.from_pretrained; put them in model_kwargs "
             "instead.",
+            receiver=GLiNERRecognizer,
         )
 
         if entity_mapping:

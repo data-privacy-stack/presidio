@@ -620,6 +620,28 @@ def test_gliner_flat_option_warns_with_typo_suggestion_and_still_reaches_library
     assert gliner_library.from_pretrained.call_args.kwargs[option] == "sentinel"
 
 
+def test_gliner_subclass_flat_option_typo_suggests_a_gliner_parameter(
+    gliner_library,
+):
+    class CustomGLiNER(GLiNERRecognizer):
+        def __init__(self, **kwargs):
+            super().__init__(entity_mapping={"person": "PERSON"}, **kwargs)
+
+    with pytest.warns(DeprecationWarning) as caught:
+        CustomGLiNER(thresold=0.5)
+
+    assert [
+        str(warning.message)
+        for warning in caught
+        if str(warning.message).startswith("CustomGLiNER")
+    ] == [
+        "CustomGLiNER received flat options ['thresold']. It passes them to "
+        "GLiNER.from_pretrained; put them in model_kwargs instead. Flat options "
+        "will be rejected in the next major release. 'thresold' is not a "
+        "CustomGLiNER parameter; did you mean 'threshold'?"
+    ]
+
+
 def test_gliner_null_flat_option_in_yaml_is_ignored(gliner_library):
     # The registry drops null options, so they don't count as flat options.
     _build_gliner(

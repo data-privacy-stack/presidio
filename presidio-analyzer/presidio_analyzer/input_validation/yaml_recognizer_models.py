@@ -11,7 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-from presidio_analyzer._model_options import validate_model_options
+from presidio_analyzer._model_options import named_parameters, validate_model_options
 from presidio_analyzer.input_validation import validate_language_codes
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     PredefinedRecognizerNotFoundError,
@@ -58,6 +58,10 @@ class BaseRecognizerConfig(BaseModel):
     :param supported_entity: Supported entity for this recognizer (legacy)
     :param supported_entities: List of supported entities for this recognizer.
     """
+
+    # An entry can hold a secret, such as a token in model_kwargs, so errors
+    # name the key and the problem but don't repeat the configured values.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     name: str = Field(..., description="Instance name for the recognizer")
     class_name: Optional[str] = Field(
@@ -450,19 +454,21 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
     def validate_option_blocks(self):
         """Reject option blocks that override the recognizer, before it loads.
 
-        Keys this model doesn't declare are passed to the constructor, which
-        forwards the ones that aren't its parameters to GLiNER.from_pretrained.
-        The loader drops null values before that, so they aren't flat options.
+        Keys this model doesn't declare are passed to the constructor, and the
+        ones the constructor doesn't take are flat options, forwarded to
+        GLiNER.from_pretrained. The loader drops null values before that.
         """
+        recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
+            self.class_name or self.name
+        )
+        accepted = named_parameters(recognizer_cls, receiver=recognizer_cls)
         validate_model_options(
-            RecognizerListLoader.get_existing_recognizer_cls(
-                self.class_name or self.name
-            ),
+            recognizer_cls,
             {"model_kwargs": self.model_kwargs, "predict_kwargs": self.predict_kwargs},
             legacy_kwargs={
                 key: value
                 for key, value in (self.model_extra or {}).items()
-                if value is not None
+                if value is not None and key not in accepted
             },
         )
         return self
@@ -651,8 +657,8 @@ class RecognizerRegistryConfig(BaseModel):
         ]
     ] = Field(default_factory=list, description="List of recognizer configurations")
 
-    # An entry can hold a secret, such as a token in model_kwargs, so errors
-    # name the key and the problem but don't repeat the configured values.
+    # Recognizer entries are validated as part of this model, so its errors
+    # mustn't repeat their values either (see BaseRecognizerConfig).
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     @field_validator("supported_languages")

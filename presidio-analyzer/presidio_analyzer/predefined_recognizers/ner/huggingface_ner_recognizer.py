@@ -241,6 +241,7 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             kwargs,
             "It ignores them; put transformers.pipeline options in model_kwargs "
             "and pipeline call options in predict_kwargs.",
+            receiver=HuggingFaceNerRecognizer,
         )
         if trust_remote_code:
             message = (

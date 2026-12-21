@@ -182,8 +182,9 @@ turning it on logs a warning. Other options that run repository code, such as
 when that setting is on. Turn it on only for a repository you trust, and pin its
 `revision` in `model_kwargs`; code that the model loads from other repositories
 can't be pinned this way. `GLiNERRecognizer` has no such setting, but the GLiNER
-library itself loads a model's backbone with remote code allowed, so use only
-GLiNER models you trust, with a pinned `revision`.
+library itself loads a model's backbone, from the backbone's own repository,
+with remote code allowed. A `revision` pins only the GLiNER repository, so use
+only GLiNER models whose backbone you trust too.
 
 Options written directly on a `GLiNERRecognizer` entry, outside a block, still
 reach `GLiNER.from_pretrained`, with a deprecation warning: move them into
@@ -191,11 +192,12 @@ reach `GLiNER.from_pretrained`, with a deprecation warning: move them into
 `thresold`, the warning suggests the setting. `HuggingFaceNerRecognizer`
 ignores options outside its blocks, also with a deprecation warning.
 
-LangExtract recognizers read their model and extraction options from their own
+`BasicLangExtractRecognizer` reads its model and extraction options from its own
 configuration file, set with `config_path`, under `langextract.model.provider`
-(`kwargs`, `extract_params` and `language_model_params`).
-`BasicLangExtractRecognizer` ignores other options on its entry, with a warning
-that names the file to edit; `AzureOpenAILangExtractRecognizer` rejects them.
+(`kwargs`, `extract_params` and `language_model_params`). It ignores other
+options on its entry, with a warning that names the file to edit.
+`AzureOpenAILangExtractRecognizer` takes its Azure settings on the entry itself
+and rejects options it doesn't know.
 
 ## Using a custom registry file with the Presidio Analyzer server
 

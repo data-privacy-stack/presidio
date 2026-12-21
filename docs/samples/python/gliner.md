@@ -106,8 +106,9 @@ Settings that `GLiNERRecognizer` has itself, such as `threshold` or
 at the top level that aren't `GLiNERRecognizer` settings still reach
 `GLiNER.from_pretrained`, but they're deprecated: move them into `model_kwargs`.
 
-The GLiNER library loads a model's backbone with remote code allowed, so use
-only GLiNER models you trust, and pin their `revision` in `model_kwargs`.
+The GLiNER library loads a model's backbone, from the backbone's own repository,
+with remote code allowed. A `revision` in `model_kwargs` pins only the GLiNER
+repository, so use only GLiNER models whose backbone you trust too.
 
 ## Text Chunking
 

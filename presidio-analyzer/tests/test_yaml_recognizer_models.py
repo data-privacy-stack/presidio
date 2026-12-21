@@ -1031,3 +1031,22 @@ def test_registry_model_does_not_mutate_recognizer_input_when_inferring_type():
     RecognizerRegistryConfig(recognizers=[recognizer])
 
     assert recognizer == original
+
+
+def test_recognizer_config_error_does_not_repeat_configured_values():
+    """A recognizer config error names the problem, not the configured values."""
+    import pytest
+    from pydantic import ValidationError
+
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        HuggingFaceRecognizerConfig,
+    )
+
+    with pytest.raises(ValidationError) as error:
+        HuggingFaceRecognizerConfig(
+            name="HuggingFaceNerRecognizer",
+            predict_kwargs={"device": "cpu"},
+            model_kwargs={"token": "hf_secret_value"},
+        )
+
+    assert "hf_secret_value" not in str(error.value)

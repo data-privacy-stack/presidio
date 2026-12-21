@@ -819,6 +819,35 @@ def test_langextract_flat_option_warning_names_the_default_config_file(
     ]
 
 
+@pytest.mark.parametrize(
+    "option,suggestion",
+    [
+        (
+            "config_pth",
+            " 'config_pth' is not a BasicLangExtractRecognizer parameter; did you "
+            "mean 'config_path'?",
+        ),
+        # A parameter of a parent class that this recognizer doesn't take.
+        ("extract_param", ""),
+    ],
+)
+def test_langextract_flat_option_typo_suggests_only_parameters_it_takes(
+    langextract_library, langextract_config_path, option, suggestion
+):
+    with pytest.warns(DeprecationWarning) as caught:
+        BasicLangExtractRecognizer(
+            config_path=str(langextract_config_path), **{option: "value"}
+        )
+
+    assert _langextract_flat_option_warnings(caught) == [
+        f"BasicLangExtractRecognizer received flat options ['{option}']. It "
+        "ignores them; set LangExtract options under langextract.model.provider "
+        "(kwargs, extract_params or language_model_params) in its config file "
+        f"{langextract_config_path}. Flat options will be rejected in the next "
+        f"major release.{suggestion}"
+    ]
+
+
 def test_langextract_named_options_do_not_warn(
     langextract_library, langextract_config_path
 ):

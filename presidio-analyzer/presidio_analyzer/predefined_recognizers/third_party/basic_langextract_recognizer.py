@@ -67,6 +67,7 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
             "It ignores them; set LangExtract options under "
             "langextract.model.provider (kwargs, extract_params or "
             f"language_model_params) in {config_file}.",
+            receiver=BasicLangExtractRecognizer,
         )
         if context:
             logger.warning(

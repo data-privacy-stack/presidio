@@ -27,28 +27,32 @@ TYPO_CUTOFF = 0.8
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 
 
-def named_parameters(recognizer_cls: type) -> Set[str]:
+def named_parameters(recognizer_cls: type, receiver: Optional[type] = None) -> Set[str]:
     """Return the named constructor parameters of a class and its ancestors.
 
     A parent's parameter counts even when a subclass doesn't forward
     ``**kwargs``, because the subclass can still set it when calling the parent.
 
     :param recognizer_cls: The recognizer class.
+    :param receiver: The last class to include, going up from recognizer_cls:
+        for example, the class whose constructor takes flat options without
+        passing them on to its parent. By default, every ancestor counts.
     """
     names = set()
     for klass in recognizer_cls.__mro__:
         init = klass.__dict__.get("__init__")
-        if init is None:
-            continue
-        try:
-            parameters = inspect.signature(init).parameters
-        except (TypeError, ValueError):
-            continue
-        names.update(
-            name
-            for name, parameter in parameters.items()
-            if name != "self" and parameter.kind not in _VARIADIC
-        )
+        if init is not None:
+            try:
+                parameters = inspect.signature(init).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            names.update(
+                name
+                for name, parameter in parameters.items()
+                if name != "self" and parameter.kind not in _VARIADIC
+            )
+        if klass is receiver:
+            break
     return names
 
 
@@ -73,7 +77,7 @@ def validate_model_options(
     :param recognizer_cls: The recognizer class that passes the blocks on.
     :param blocks: Each block's name and its options, or None when it isn't set.
     :param legacy_kwargs: Deprecated flat options that the recognizer merges into
-        ``model_kwargs``. Keys that are named parameters are not flat options.
+        ``model_kwargs``.
     :param trust_remote_code: Whether the recognizer's trust_remote_code
         parameter is on.
     :raises ValueError: If a block or a flat option breaks one of these rules.
@@ -106,11 +110,7 @@ def validate_model_options(
                 _require_mapping(f"{name}.{block}.{key}", options[key])
                 _reject_reserved(name, f"{block}.{key}", options[key], reserved)
 
-    legacy = {
-        key: value
-        for key, value in (legacy_kwargs or {}).items()
-        if key not in parameters
-    }
+    legacy = dict(legacy_kwargs or {})
     if not legacy:
         return
     _reject_repository_code(
@@ -152,7 +152,11 @@ def _reject_reserved(
 
 
 def warn_legacy_options(
-    recognizer_cls: type, options: Mapping[str, Any], guidance: str
+    recognizer_cls: type,
+    options: Mapping[str, Any],
+    guidance: str,
+    *,
+    receiver: type,
 ) -> None:
     """Warn that flat options are deprecated, naming them but not their values.
 
@@ -163,21 +167,21 @@ def warn_legacy_options(
     :param options: The deprecated flat options.
     :param guidance: What the recognizer does with the options, and where they
         belong instead.
+    :param receiver: The class whose constructor takes the flat options. Its
+        parameters, and those of the classes between it and recognizer_cls,
+        are the ones a typo can stand for.
     """
     if not options:
         return
     name = recognizer_cls.__name__
-    parameters = [
-        parameter.name
-        for parameter in inspect.signature(recognizer_cls).parameters.values()
-        if parameter.kind not in _VARIADIC
-    ]
+    parameters = sorted(named_parameters(recognizer_cls, receiver))
     message = (
         f"{name} received flat options {sorted(options)}. {guidance} "
         "Flat options will be rejected in the next major release."
     )
     for option in sorted(options):
-        match = get_close_matches(option, parameters, n=1, cutoff=TYPO_CUTOFF)
+        candidates = [parameter for parameter in parameters if parameter != option]
+        match = get_close_matches(option, candidates, n=1, cutoff=TYPO_CUTOFF)
         if match:
             message += (
                 f" '{option}' is not a {name} parameter; did you mean '{match[0]}'?"
