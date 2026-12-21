@@ -1,9 +1,11 @@
 """Tests for HuggingFaceNerRecognizer."""
 
 import logging
+from copy import deepcopy
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import (
@@ -479,17 +481,6 @@ def test_hf_recognizer_device_fallback_and_validation():
 
 @pytest.mark.usefixtures("mock_torch_installed")
 @patch(HF_PIPELINE_PATH, new=MagicMock())
-def test_hf_recognizer_init_logs_warning_for_extra_kwargs(caplog):
-    """Test that valid but unsupported kwargs trigger a warning."""
-    caplog.set_level(logging.WARNING, logger="presidio-analyzer")
-    # Passed 'unsupported_arg' which is not in __init__
-    HuggingFaceNerRecognizer(model_name="test-model", unsupported_arg="some_value")
-
-    assert "Ignoring unsupported kwargs" in caplog.text
-
-
-@pytest.mark.usefixtures("mock_torch_installed")
-@patch(HF_PIPELINE_PATH, new=MagicMock())
 def test_hf_recognizer_init_uses_provided_text_chunker():
     """Test that an external text_chunker can be injected."""
     mock_chunker = MagicMock()
@@ -789,3 +780,321 @@ recognizers:
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("PERSON", 0, 12, 0.9)
     ]
+
+
+# ---------------------------------------------------------------------------
+# Library options: model_kwargs, predict_kwargs and trust_remote_code
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hf_library(monkeypatch):
+    """Fake transformers pipeline that finds one person and records its calls."""
+    factory = MagicMock()
+    factory.return_value.side_effect = lambda text, **kwargs: (
+        [{"entity_group": "PER", "start": 8, "end": 20, "score": 0.91}]
+        if text == "Patient Alex Example."
+        else []
+    )
+    monkeypatch.setattr(hf_ner_module, "hf_pipeline", factory)
+    monkeypatch.setattr(hf_ner_module, "torch", MagicMock())
+    return factory
+
+
+@pytest.fixture
+def hf_must_not_load(monkeypatch):
+    """Fake transformers pipeline that fails the test if a model is loaded."""
+
+    def pipeline(*args, **kwargs):
+        raise AssertionError("the HuggingFace model must not load")
+
+    monkeypatch.setattr(hf_ner_module, "hf_pipeline", pipeline)
+    monkeypatch.setattr(hf_ner_module, "torch", MagicMock())
+
+
+def _build_hf(source, options):
+    """Build HuggingFace recognizers in Python or through a registry configuration."""
+    if source == "python":
+        return [HuggingFaceNerRecognizer(**options)]
+    return (
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "recognizers": [{"name": "HuggingFaceNerRecognizer", **options}]
+            }
+        )
+        .create_recognizer_registry()
+        .recognizers
+    )
+
+
+def _error_text(error):
+    """Return an error's message, including the cause a registry wraps."""
+    return f"{error} {error.__cause__}"
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_option_blocks_reach_the_pipeline(hf_library, tmp_path, source):
+    options = {
+        "model_name": "example/model",
+        "device": "cpu",
+        "model_kwargs": {"revision": "pinned-revision"},
+        "predict_kwargs": {"ignore_labels": ["O"], "batch_size": 1},
+    }
+    original = deepcopy(options)
+    if source == "python":
+        recognizer = HuggingFaceNerRecognizer(**options)
+    else:
+        path = tmp_path / "recognizers.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "supported_languages": ["en"],
+                    "recognizers": [{"name": "HuggingFaceNerRecognizer", **options}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        registry = RecognizerRegistryProvider(
+            conf_file=path
+        ).create_recognizer_registry()
+        recognizer = registry.recognizers[0]
+        analyzer = AnalyzerEngine(
+            registry=registry,
+            nlp_engine=NoOpNlpEngine(
+                models=[{"lang_code": "en", "model_name": "no_op"}]
+            ),
+        )
+        assert [
+            (r.entity_type, r.start, r.end, r.score)
+            for r in analyzer.analyze("Patient Alex Example.", language="en")
+        ] == [("PERSON", 8, 20, 0.91)]
+
+    hf_library.assert_called_once_with(
+        "token-classification",
+        model="example/model",
+        tokenizer="example/model",
+        aggregation_strategy="simple",
+        device=-1,
+        revision="pinned-revision",
+    )
+    hf_library.return_value.reset_mock()
+    results = recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PERSON", 8, 20, 0.91)
+    ]
+    hf_library.return_value.assert_called_once_with(
+        "Patient Alex Example.", ignore_labels=["O"], batch_size=1
+    )
+    assert options == original
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_nested_model_kwargs_reach_the_pipeline(hf_library, source):
+    _build_hf(
+        source,
+        {
+            "model_name": "example/model",
+            "device": "cpu",
+            "model_kwargs": {"model_kwargs": {"cache_dir": "/models/cache"}},
+        },
+    )
+
+    assert hf_library.call_args.kwargs["model_kwargs"] == {"cache_dir": "/models/cache"}
+
+
+def test_hf_pipeline_cannot_change_the_configured_model_options(hf_library):
+    options = {"model_kwargs": {"cache_dir": "/models/cache"}}
+    original = deepcopy(options)
+
+    def build_pipeline(*args, **kwargs):
+        # transformers.pipeline adds keys to the model_kwargs it receives.
+        kwargs["model_kwargs"]["dtype"] = "auto"
+        return MagicMock()
+
+    hf_library.side_effect = build_pipeline
+
+    recognizer = HuggingFaceNerRecognizer(
+        model_name="example/model", device="cpu", model_kwargs=options
+    )
+
+    assert options == original
+    assert recognizer.model_kwargs == original
+
+
+NAMED_IN_BLOCK = (
+    "HuggingFaceNerRecognizer.{block} sets ['{key}'], which HuggingFaceNerRecognizer "
+    "takes as its own parameters. Set them on the recognizer, not inside {block}."
+)
+PASSED_BY_RECOGNIZER = (
+    "HuggingFaceNerRecognizer.{block} sets ['{key}'], which HuggingFaceNerRecognizer "
+    "passes to the library itself. Remove them from {block}."
+)
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "block,key,message",
+    [
+        ("model_kwargs", "device", NAMED_IN_BLOCK),
+        ("model_kwargs", "model", PASSED_BY_RECOGNIZER),
+        ("model_kwargs", "tokenizer", PASSED_BY_RECOGNIZER),
+        ("model_kwargs", "task", PASSED_BY_RECOGNIZER),
+        ("model_kwargs", "device_map", PASSED_BY_RECOGNIZER),
+        ("predict_kwargs", "aggregation_strategy", NAMED_IN_BLOCK),
+        ("predict_kwargs", "inputs", PASSED_BY_RECOGNIZER),
+    ],
+)
+def test_hf_option_block_cannot_set_what_the_recognizer_sets(
+    source, block, key, message
+):
+    with pytest.raises(ValueError) as error:
+        _build_hf(source, {"model_name": "example/model", block: {key: "sentinel"}})
+
+    assert message.format(block=block, key=key) in _error_text(error.value)
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("block", ["model_kwargs", "predict_kwargs"])
+@pytest.mark.parametrize("invalid", [[], "not a mapping", 1, {1: "value"}])
+def test_hf_option_block_must_map_option_names_to_values(block, invalid):
+    with pytest.raises(ValueError) as error:
+        HuggingFaceNerRecognizer(model_name="example/model", **{block: invalid})
+
+    assert str(error.value) == (
+        f"HuggingFaceNerRecognizer.{block} must be a mapping from option names to "
+        "values."
+    )
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_flat_options_warn_and_are_ignored(hf_library, caplog, source):
+    caplog.set_level(logging.DEBUG, logger="presidio-analyzer")
+    options = {
+        "model_name": "example/model",
+        "device": "cpu",
+        "unsupported_option": "value-must-not-be-logged",
+    }
+
+    with pytest.warns(DeprecationWarning) as caught:
+        _build_hf(source, options)
+
+    assert [
+        str(warning.message)
+        for warning in caught
+        if str(warning.message).startswith("HuggingFaceNerRecognizer")
+    ] == [
+        "HuggingFaceNerRecognizer received flat options ['unsupported_option']. It "
+        "ignores them; put transformers.pipeline options in model_kwargs and "
+        "pipeline call options in predict_kwargs. Flat options will be rejected "
+        "in the next major release."
+    ]
+    assert "unsupported_option" not in hf_library.call_args.kwargs
+    assert "value-must-not-be-logged" not in caplog.text
+
+
+def test_hf_prediction_option_rejected_by_the_pipeline_raises(hf_library):
+    recognizer = HuggingFaceNerRecognizer(
+        model_name="example/model",
+        device="cpu",
+        predict_kwargs={"unknown_option": True},
+    )
+    rejection = TypeError("got an unexpected keyword argument 'unknown_option'")
+    hf_library.return_value.side_effect = rejection
+
+    with pytest.raises(TypeError) as error:
+        recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    assert str(error.value) == (
+        "HuggingFaceNerRecognizer 'HuggingFaceNerRecognizer': the pipeline call "
+        "raised a TypeError with predict_kwargs ['unknown_option']. Check that the "
+        "installed transformers version accepts these options."
+    )
+    assert error.value.__cause__ is rejection
+
+
+@pytest.mark.parametrize(
+    "predict_kwargs,failure",
+    [
+        (None, TypeError("pipeline failure")),
+        ({}, TypeError("pipeline failure")),
+        ({"batch_size": 1}, RuntimeError("pipeline failure")),
+    ],
+)
+def test_hf_pipeline_failure_other_than_rejected_prediction_options_skips_chunk(
+    hf_library, predict_kwargs, failure
+):
+    recognizer = HuggingFaceNerRecognizer(
+        model_name="example/model", device="cpu", predict_kwargs=predict_kwargs
+    )
+    hf_library.return_value.side_effect = failure
+
+    assert recognizer.analyze("Patient Alex Example.", entities=["PERSON"]) == []
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "block,options",
+    [
+        ("model_kwargs", {"trust_remote_code": True}),
+        ("model_kwargs", {"trust_remote_code": False}),
+        # transformers passes its own model_kwargs on to from_pretrained.
+        ("model_kwargs", {"model_kwargs": {"trust_remote_code": True}}),
+        ("predict_kwargs", {"trust_remote_code": True}),
+    ],
+)
+def test_hf_trust_remote_code_is_rejected_inside_an_option_block(
+    source, block, options
+):
+    with pytest.raises(ValueError) as error:
+        _build_hf(source, {"model_name": "example/model", block: options})
+
+    assert (
+        f"HuggingFaceNerRecognizer.{block} cannot set trust_remote_code, which lets "
+        "a model repository run its own code on this machine. Set the "
+        "trust_remote_code parameter of HuggingFaceNerRecognizer instead."
+    ) in _error_text(error.value)
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_hf_trust_remote_code_warns_and_reaches_the_pipeline(hf_library, source):
+    with pytest.warns(UserWarning) as caught:
+        _build_hf(
+            source,
+            {"model_name": "example/model", "device": "cpu", "trust_remote_code": True},
+        )
+
+    assert [
+        str(warning.message)
+        for warning in caught
+        if "trust_remote_code" in str(warning.message)
+    ] == [
+        "HuggingFaceNerRecognizer: trust_remote_code is on, so transformers can run "
+        "code from the model repository 'example/model' on this machine. Turn it "
+        "on only for a repository you trust, and pin its revision in model_kwargs."
+    ]
+    assert hf_library.call_args.kwargs["trust_remote_code"] is True
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize(
+    "source,error_type,message",
+    [
+        (
+            "python",
+            TypeError,
+            "HuggingFaceNerRecognizer: trust_remote_code must be True or False, "
+            "got str.",
+        ),
+        ("yaml", ValueError, "trust_remote_code\n  Input should be a valid boolean"),
+    ],
+)
+def test_hf_trust_remote_code_must_be_a_boolean(source, error_type, message):
+    # The string "false" is truthy, so it must not be taken as a setting.
+    with pytest.raises(error_type) as error:
+        _build_hf(
+            source, {"model_name": "example/model", "trust_remote_code": "false"}
+        )
+
+    assert message in _error_text(error.value)

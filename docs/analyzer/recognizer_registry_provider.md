@@ -147,6 +147,50 @@ creating the analyzer, change `analyzer.registry`.
       enabled: false
     ```
 
+## Options for model libraries
+
+`GLiNERRecognizer` and `HuggingFaceNerRecognizer` pass two optional blocks of
+options to the library they wrap:
+
+| Recognizer | `model_kwargs` goes to | `predict_kwargs` goes to |
+|---|---|---|
+| `GLiNERRecognizer` | `GLiNER.from_pretrained`, when the model loads | `predict_entities`, for each text chunk |
+| `HuggingFaceNerRecognizer` | `transformers.pipeline`, when the model loads | the pipeline call, for each text chunk |
+
+```yaml
+- name: HuggingFaceNerRecognizer
+  type: predefined
+  model_name: StanfordAIMI/stanford-deidentifier-base
+  model_kwargs:
+    revision: "<commit to pin>"
+  predict_kwargs:
+    ignore_labels: [O]
+```
+
+Presidio passes the options on as they are, and the library checks them. A
+block can't set something the recognizer already sets, such as `threshold`,
+`device` or the model: such an entry fails to load, with an error that names
+the key and the block. If the pipeline rejects an option in
+`predict_kwargs`, `HuggingFaceNerRecognizer` raises an error instead of
+skipping the text.
+
+`trust_remote_code` lets a model repository run its own code on your machine,
+so it's never accepted inside a block. `HuggingFaceNerRecognizer` has an
+explicit `trust_remote_code` setting instead. It's off by default, and turning
+it on logs a warning. Turn it on only for a repository you trust, and pin its
+revision in `model_kwargs`.
+
+Options written directly on a `GLiNERRecognizer` entry, outside a block, still
+reach `GLiNER.from_pretrained`, with a deprecation warning: move them into
+`model_kwargs`. If such an option looks like a typo of a setting, such as
+`thresold`, the warning suggests the setting. `HuggingFaceNerRecognizer`
+ignores options outside its blocks, also with a deprecation warning.
+
+LangExtract recognizers read their model and extraction options from their own
+configuration file, set with `config_path`, under `langextract.model.provider`
+(`kwargs`, `extract_params` and `language_model_params`). Other options on a
+LangExtract entry are ignored, with a warning that names the file to edit.
+
 ## Using a custom registry file with the Presidio Analyzer server
 
 The Presidio Analyzer server (the `presidio-analyzer` Docker image) selects

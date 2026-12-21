@@ -1,0 +1,194 @@
+"""Checks for the option blocks that recognizers pass to a model library.
+
+``GLiNERRecognizer`` and ``HuggingFaceNerRecognizer`` pass ``model_kwargs`` to the
+call that loads their model and ``predict_kwargs`` to each prediction call.
+Presidio doesn't check the options inside a block. It checks that a block can't
+override a setting of the recognizer or turn on ``trust_remote_code``.
+"""
+
+import inspect
+import logging
+import warnings
+from difflib import get_close_matches
+from typing import Any, Mapping, Optional, Set
+
+logger = logging.getLogger("presidio-analyzer")
+
+# Lets a model repository run its own code on this machine. Only an explicit
+# recognizer parameter may turn it on, never a key inside an option block.
+REMOTE_CODE_OPTION = "trust_remote_code"
+
+# How similar (difflib ratio) a flat option must be to a parameter name to be
+# reported as a likely typo of it. Real library options stay below it, for
+# example GLiNER's "revision" (0.67 to "version").
+TYPO_CUTOFF = 0.8
+
+_VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+
+
+def named_parameters(recognizer_cls: type) -> Set[str]:
+    """Return the named constructor parameters of a class and its ancestors.
+
+    A parent's parameter counts even when a subclass doesn't forward
+    ``**kwargs``, because the subclass can still set it when calling the parent.
+
+    :param recognizer_cls: The recognizer class.
+    """
+    names = set()
+    for klass in recognizer_cls.__mro__:
+        init = klass.__dict__.get("__init__")
+        if init is None:
+            continue
+        try:
+            parameters = inspect.signature(init).parameters
+        except (TypeError, ValueError):
+            continue
+        names.update(
+            name
+            for name, parameter in parameters.items()
+            if name != "self" and parameter.kind not in _VARIADIC
+        )
+    return names
+
+
+def validate_model_options(
+    recognizer_cls: type,
+    blocks: Mapping[str, Optional[Mapping[str, Any]]],
+    legacy_kwargs: Optional[Mapping[str, Any]] = None,
+) -> None:
+    """Reject option blocks that are malformed or override the recognizer.
+
+    A block must map option names to values. It can't set a named parameter of
+    the recognizer, a key the recognizer passes to the library itself (listed in
+    its ``_MODEL_OPTION_RESERVED_KEYS``), or ``trust_remote_code`` at any depth.
+    Deprecated flat options are merged into ``model_kwargs``, so the same rules
+    apply to them, and a flat option can't repeat a key of ``model_kwargs``.
+
+    :param recognizer_cls: The recognizer class that passes the blocks on.
+    :param blocks: Each block's name and its options, or None when it isn't set.
+    :param legacy_kwargs: Deprecated flat options that the recognizer merges into
+        ``model_kwargs``. Keys that are named parameters are not flat options.
+    :raises ValueError: If a block or a flat option breaks one of these rules.
+    """
+    name = recognizer_cls.__name__
+    parameters = named_parameters(recognizer_cls)
+    reserved = getattr(recognizer_cls, "_MODEL_OPTION_RESERVED_KEYS", {})
+    for block, options in blocks.items():
+        if options is None:
+            continue
+        location = f"{name}.{block}"
+        if not isinstance(options, Mapping) or not all(
+            isinstance(key, str) for key in options
+        ):
+            raise ValueError(
+                f"{location} must be a mapping from option names to values."
+            )
+        _reject_remote_code(recognizer_cls, location, options, parameters)
+        # A block may hold its own name: transformers.pipeline has a
+        # model_kwargs argument of its own.
+        named = sorted(set(options) & (parameters - {block}))
+        if named:
+            raise ValueError(
+                f"{location} sets {named}, which {name} takes as its own "
+                f"parameters. Set them on the recognizer, not inside {block}."
+            )
+        passed = sorted(set(options) & set(reserved.get(block, ())))
+        if passed:
+            raise ValueError(
+                f"{location} sets {passed}, which {name} passes to the library "
+                f"itself. Remove them from {block}."
+            )
+
+    legacy = {
+        key: value
+        for key, value in (legacy_kwargs or {}).items()
+        if key not in parameters
+    }
+    if not legacy:
+        return
+    _reject_remote_code(recognizer_cls, f"{name} flat options", legacy, parameters)
+    repeated = sorted(set(legacy) & set(blocks.get("model_kwargs") or ()))
+    if repeated:
+        raise ValueError(
+            f"{name} sets {repeated} both as flat options and inside model_kwargs. "
+            "Keep them in model_kwargs only."
+        )
+    passed = sorted(set(legacy) & set(reserved.get("model_kwargs", ())))
+    if passed:
+        raise ValueError(
+            f"{name} received {passed} as flat options, which {name} passes to "
+            "the library itself. Use the recognizer's own settings instead."
+        )
+
+
+def warn_legacy_options(
+    recognizer_cls: type, options: Mapping[str, Any], guidance: str
+) -> None:
+    """Warn that flat options are deprecated, naming them but not their values.
+
+    An option whose name is close to a parameter of the recognizer is reported
+    as a likely typo of that parameter.
+
+    :param recognizer_cls: The recognizer class that received the options.
+    :param options: The deprecated flat options.
+    :param guidance: What the recognizer does with the options, and where they
+        belong instead.
+    """
+    if not options:
+        return
+    name = recognizer_cls.__name__
+    parameters = [
+        parameter.name
+        for parameter in inspect.signature(recognizer_cls).parameters.values()
+        if parameter.kind not in _VARIADIC
+    ]
+    message = (
+        f"{name} received flat options {sorted(options)}. {guidance} "
+        "Flat options will be rejected in the next major release."
+    )
+    for option in sorted(options):
+        match = get_close_matches(option, parameters, n=1, cutoff=TYPO_CUTOFF)
+        if match:
+            message += (
+                f" '{option}' is not a {name} parameter; did you mean '{match[0]}'?"
+            )
+    warnings.warn(message, DeprecationWarning, stacklevel=3)
+    logger.warning(message)
+
+
+def _reject_remote_code(
+    recognizer_cls: type,
+    location: str,
+    options: Mapping[str, Any],
+    parameters: Set[str],
+) -> None:
+    """Raise if trust_remote_code is set in the options, at any depth."""
+    if not _contains_key(options, REMOTE_CODE_OPTION):
+        return
+    name = recognizer_cls.__name__
+    remedy = (
+        f"Set the {REMOTE_CODE_OPTION} parameter of {name} instead."
+        if REMOTE_CODE_OPTION in parameters
+        else f"{name} does not support it."
+    )
+    raise ValueError(
+        f"{location} cannot set {REMOTE_CODE_OPTION}, which lets a model "
+        f"repository run its own code on this machine. {remedy}"
+    )
+
+
+def _contains_key(options: Mapping[str, Any], key: str) -> bool:
+    """Return True if key is in the options or in a mapping nested in them."""
+    pending, seen = [options], set()
+    while pending:
+        mapping = pending.pop()
+        # YAML aliases can make a mapping contain itself.
+        if id(mapping) in seen:
+            continue
+        seen.add(id(mapping))
+        if key in mapping:
+            return True
+        pending.extend(
+            value for value in mapping.values() if isinstance(value, Mapping)
+        )
+    return False

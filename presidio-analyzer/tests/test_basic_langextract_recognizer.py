@@ -1,7 +1,22 @@
 """Tests for LangExtract recognizer hierarchy using mocks."""
+import logging
+import warnings
+from types import SimpleNamespace
+
 import pytest
 import urllib.error
+import yaml
 from unittest.mock import Mock, patch, MagicMock
+
+from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
+from presidio_analyzer.llm_utils import examples_loader, langextract_helper
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
+from presidio_analyzer.predefined_recognizers import BasicLangExtractRecognizer
+from presidio_analyzer.predefined_recognizers.third_party import (
+    basic_langextract_recognizer,
+    langextract_recognizer,
+)
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 def create_test_config(
@@ -669,3 +684,180 @@ class TestBasicLangExtractRecognizerParameterConfiguration:
         assert "timeout" in provider_kwargs
         assert "num_ctx" in provider_kwargs
 
+
+
+# ---------------------------------------------------------------------------
+# Options outside the LangExtract config file
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def langextract_library(monkeypatch):
+    """Fake LangExtract SDK that finds one person and records its calls."""
+    library = SimpleNamespace(
+        data=SimpleNamespace(Extraction=SimpleNamespace, ExampleData=SimpleNamespace),
+        extract=MagicMock(),
+    )
+    library.extract.side_effect = lambda **kwargs: SimpleNamespace(
+        extractions=(
+            [
+                SimpleNamespace(
+                    extraction_class="person",
+                    extraction_text="Alex Example",
+                    char_interval=SimpleNamespace(start_pos=8, end_pos=20),
+                    alignment_status="MATCH_EXACT",
+                    attributes={},
+                )
+            ]
+            if kwargs["text_or_documents"] == "Patient Alex Example."
+            else []
+        )
+    )
+    monkeypatch.setattr(langextract_helper, "lx", library)
+    monkeypatch.setattr(examples_loader, "lx", library)
+    monkeypatch.setattr(langextract_recognizer, "lx", library)
+    monkeypatch.setattr(
+        basic_langextract_recognizer,
+        "lx_factory",
+        SimpleNamespace(ModelConfig=SimpleNamespace),
+    )
+    monkeypatch.delenv("LANGEXTRACT_API_KEY", raising=False)
+    return library
+
+
+@pytest.fixture
+def langextract_config_path(tmp_path):
+    """A copy of the default config file that detects PERSON only."""
+    configuration = yaml.safe_load(
+        BasicLangExtractRecognizer.DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
+    )
+    configuration["lm_recognizer"]["supported_entities"] = ["PERSON"]
+    provider = configuration["langextract"]["model"]["provider"]
+    provider["extract_params"]["max_workers"] = 1
+    provider["language_model_params"]["timeout"] = 12
+    path = tmp_path / "model.yaml"
+    path.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+    return path
+
+
+def _langextract_flat_option_warnings(caught):
+    return [
+        str(warning.message)
+        for warning in caught
+        if issubclass(warning.category, DeprecationWarning)
+        and str(warning.message).startswith("BasicLangExtractRecognizer")
+    ]
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+def test_langextract_flat_options_warn_naming_the_config_file_and_are_ignored(
+    tmp_path, langextract_library, langextract_config_path, caplog, source
+):
+    caplog.set_level(logging.DEBUG, logger="presidio-analyzer")
+    options = {
+        "config_path": str(langextract_config_path),
+        "unsupported_option": "value-must-not-be-logged",
+    }
+    with pytest.warns(DeprecationWarning) as caught:
+        if source == "python":
+            registry = RecognizerRegistry(
+                recognizers=[BasicLangExtractRecognizer(**options)]
+            )
+        else:
+            path = tmp_path / "registry.yaml"
+            path.write_text(
+                yaml.safe_dump(
+                    {
+                        "supported_languages": ["en"],
+                        "recognizers": [
+                            {"name": "BasicLangExtractRecognizer", **options}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            registry = RecognizerRegistryProvider(
+                conf_file=path
+            ).create_recognizer_registry()
+
+    assert _langextract_flat_option_warnings(caught) == [
+        "BasicLangExtractRecognizer received flat options ['unsupported_option']. "
+        "It ignores them; set LangExtract options under langextract.model.provider "
+        "(kwargs, extract_params or language_model_params) in its config file "
+        f"{langextract_config_path}. Flat options will be rejected in the next "
+        "major release."
+    ]
+    assert "value-must-not-be-logged" not in caplog.text
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+    )
+    results = analyzer.analyze("Patient Alex Example.", language="en")
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PERSON", 8, 20, 0.95)
+    ]
+    call = langextract_library.extract.call_args.kwargs
+    assert call["max_workers"] == 1
+    assert call["config"].provider_kwargs["timeout"] == 12
+    assert "unsupported_option" not in call
+    assert "unsupported_option" not in call["config"].provider_kwargs
+
+
+def test_langextract_flat_option_warning_names_the_default_config_file(
+    langextract_library,
+):
+    with pytest.warns(DeprecationWarning) as caught:
+        BasicLangExtractRecognizer(unsupported_option="value")
+
+    assert _langextract_flat_option_warnings(caught) == [
+        "BasicLangExtractRecognizer received flat options ['unsupported_option']. "
+        "It ignores them; set LangExtract options under langextract.model.provider "
+        "(kwargs, extract_params or language_model_params) in a copy of the "
+        f"default config file {BasicLangExtractRecognizer.DEFAULT_CONFIG_PATH}, and "
+        "pass the copy as config_path. Flat options will be rejected in the next "
+        "major release."
+    ]
+
+
+def test_langextract_named_options_do_not_warn(
+    langextract_library, langextract_config_path
+):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", DeprecationWarning)
+        BasicLangExtractRecognizer(config_path=str(langextract_config_path))
+
+    assert _langextract_flat_option_warnings(caught) == []
+
+
+def test_langextract_registry_entity_keys_are_not_reported_as_flat_options(
+    langextract_library, langextract_config_path
+):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", DeprecationWarning)
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "recognizers": [
+                    {
+                        "name": "BasicLangExtractRecognizer",
+                        "config_path": str(langextract_config_path),
+                        "supported_entities": ["PERSON"],
+                    }
+                ]
+            }
+        ).create_recognizer_registry()
+
+    assert _langextract_flat_option_warnings(caught) == []
+
+
+def test_langextract_ignores_context_without_logging_its_words(
+    langextract_library, langextract_config_path, caplog
+):
+    caplog.set_level(logging.DEBUG, logger="presidio-analyzer")
+
+    recognizer = BasicLangExtractRecognizer(
+        config_path=str(langextract_config_path),
+        context=["context-value-not-logged"],
+    )
+
+    assert recognizer.context == []
+    assert "context-value-not-logged" not in caplog.text

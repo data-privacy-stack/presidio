@@ -407,12 +407,10 @@ REQUIRED_ENV: Dict[str, Dict[str, str]] = {
 }
 
 # Classes whose constructor accepts `context` but do not apply it to the
-# constructed instance. Pre-existing behavior this turn does not change --
-# see BasicLangExtractRecognizer's own docstring ("context ... optional,
-# currently not used by LLM recognizers"). The round-trip test below skips
-# only the context assertion for these classes. Classes that do not accept
-# `context` at all are handled dynamically: the loader drops the key with a
-# warning and the instance keeps the base-class default, ``[]``.
+# constructed instance -- see BasicLangExtractRecognizer's own docstring
+# ("context ... optional, currently not used by LLM recognizers"). Like a class
+# that does not accept `context` at all, such a class logs a WARNING naming
+# itself and the key, and the instance keeps the base-class default, ``[]``.
 CONTEXT_NOT_APPLIED = {"BasicLangExtractRecognizer"}
 
 # Classes that cannot be constructed through a `type: predefined` registry
@@ -530,6 +528,8 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
     For a class that does not accept ``context`` (a multi-entity recognizer),
     the entry must still load: the loader drops the key, logs a WARNING
     naming the class, and the instance keeps the base-class default ``[]``.
+    A class in ``CONTEXT_NOT_APPLIED`` accepts the key but logs the same kind
+    of WARNING itself.
     """
     _skip_if_optional_dependency_missing(cls)
     for name, value in REQUIRED_ENV.get(cls.__name__, {}).items():
@@ -569,9 +569,9 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
         and cls.__name__ in r.getMessage()
         and "'context'" in r.getMessage()
     ]
-    if not accepts_context:
+    if not accepts_context or cls.__name__ in CONTEXT_NOT_APPLIED:
         assert instance.context == [], (
-            f"{cls.__name__}: does not accept context, so the instance must "
+            f"{cls.__name__}: does not apply context, so the instance must "
             f"keep the base-class default"
         )
         assert context_warnings, (
@@ -582,10 +582,9 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
         assert not context_warnings, (
             f"{cls.__name__}: accepts context but the loader warned anyway"
         )
-        if cls.__name__ not in CONTEXT_NOT_APPLIED:
-            assert instance.context == ["zeta"], (
-                f"{cls.__name__}: context did not reach the constructed instance"
-            )
+        assert instance.context == ["zeta"], (
+            f"{cls.__name__}: context did not reach the constructed instance"
+        )
     assert instance.score_thresholds == {"default": 0.42}
 
 

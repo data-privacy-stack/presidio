@@ -75,6 +75,37 @@ results = analyzer_engine.analyze(
 print(results)
 ```
 
+## Model loading and prediction options
+
+To pass options to the GLiNER library, use `model_kwargs` for
+`GLiNER.from_pretrained` and `predict_kwargs` for `predict_entities`:
+
+```python
+gliner_recognizer = GLiNERRecognizer(
+    model_name="urchade/gliner_multi_pii-v1",
+    entity_mapping=entity_mapping,
+    model_kwargs={"local_files_only": True},
+    predict_kwargs={"return_class_probs": True},
+)
+```
+
+In a recognizer registry YAML file, the blocks are keys of the recognizer
+entry:
+
+```yaml
+- name: GLiNERRecognizer
+  type: predefined
+  model_name: urchade/gliner_multi_pii-v1
+  threshold: 0.5
+  model_kwargs:
+    local_files_only: true
+```
+
+Settings that `GLiNERRecognizer` has itself, such as `threshold` or
+`map_location`, stay at the top level; a block can't set them. Options written
+at the top level that aren't `GLiNERRecognizer` settings still reach
+`GLiNER.from_pretrained`, but they're deprecated: move them into `model_kwargs`.
+
 ## Text Chunking
 
 By default, GLiNERRecognizer splits long texts into character-based chunks (250 chars, 50 overlap). You can customize this via `text_chunker`:

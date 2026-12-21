@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from presidio_analyzer._model_options import warn_legacy_options
 from presidio_analyzer.llm_utils import lx_factory
 from presidio_analyzer.predefined_recognizers.third_party.\
     langextract_recognizer import LangExtractRecognizer
@@ -42,7 +43,38 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
             (optional, default: "en").
         :param context: List of context words
             (optional, currently not used by LLM recognizers).
+        :param name: Name of the recognizer.
+        :param kwargs: Deprecated. Ignored, with a warning that names the
+            LangExtract config file to set provider options in.
         """
+        # The registry also passes the entity keys here, and warns itself that
+        # this recognizer takes its entities from its config file.
+        ignored = {
+            key: value
+            for key, value in kwargs.items()
+            if key not in ("supported_entity", "supported_entities")
+        }
+        if config_path:
+            config_file = f"its config file {config_path}"
+        else:
+            config_file = (
+                f"a copy of the default config file {self.DEFAULT_CONFIG_PATH}, "
+                "and pass the copy as config_path"
+            )
+        warn_legacy_options(
+            type(self),
+            ignored,
+            "It ignores them; set LangExtract options under "
+            "langextract.model.provider (kwargs, extract_params or "
+            f"language_model_params) in {config_file}.",
+        )
+        if context:
+            logger.warning(
+                "%s does not apply 'context'; ignoring the context words "
+                "configured for it. Put contextual guidance in the LangExtract "
+                "prompt file instead.",
+                type(self).__name__,
+            )
         actual_config_path = (
             config_path if config_path else str(self.DEFAULT_CONFIG_PATH)
         )

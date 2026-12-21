@@ -2,8 +2,16 @@
 
 from typing import Annotated, Any, Dict, List, Literal, Optional, Type, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 
+from presidio_analyzer._model_options import validate_model_options
 from presidio_analyzer.input_validation import validate_language_codes
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     PredefinedRecognizerNotFoundError,
@@ -330,6 +338,15 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
     model_config = ConfigDict(extra="allow")
 
     model_name: Optional[str] = Field(None, description="HuggingFace model name")
+    model_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options passed to transformers.pipeline"
+    )
+    predict_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options passed to the pipeline call for each text chunk"
+    )
+    trust_remote_code: Optional[StrictBool] = Field(
+        None, description="Let the model repository run its own code on this machine"
+    )
     tokenizer_name: Optional[str] = Field(
         None, description="HuggingFace tokenizer name"
     )
@@ -356,6 +373,17 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
             return TextChunkerConfig(**v)
         return v
 
+    @model_validator(mode="after")
+    def validate_option_blocks(self):
+        """Reject option blocks that override the recognizer, before it loads."""
+        validate_model_options(
+            RecognizerListLoader.get_existing_recognizer_cls(
+                self.class_name or self.name
+            ),
+            {"model_kwargs": self.model_kwargs, "predict_kwargs": self.predict_kwargs},
+        )
+        return self
+
     def model_dump(self, *args, **kwargs) -> Dict[str, Any]:
         """Serialize the config without None values by default.
 
@@ -379,6 +407,12 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
     model_config = ConfigDict(extra="allow")
 
     model_name: Optional[str] = Field(None, description="GLiNER model name")
+    model_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options passed to GLiNER.from_pretrained"
+    )
+    predict_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options passed to predict_entities for each text chunk"
+    )
     flat_ner: Optional[bool] = Field(None, description="Use flat NER")
     multi_label: Optional[bool] = Field(
         None, description="Use multi-label classification"
@@ -409,6 +443,22 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
                 "'entity_mapping' and 'supported_entities'; these fields are "
                 "mutually exclusive."
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_option_blocks(self):
+        """Reject option blocks that override the recognizer, before it loads.
+
+        Keys this model doesn't declare are passed to the constructor, which
+        forwards the ones that aren't its parameters to GLiNER.from_pretrained.
+        """
+        validate_model_options(
+            RecognizerListLoader.get_existing_recognizer_cls(
+                self.class_name or self.name
+            ),
+            {"model_kwargs": self.model_kwargs, "predict_kwargs": self.predict_kwargs},
+            legacy_kwargs=self.model_extra,
+        )
         return self
 
     def model_dump(self, *args, **kwargs) -> Dict[str, Any]:
@@ -595,7 +645,9 @@ class RecognizerRegistryConfig(BaseModel):
         ]
     ] = Field(default_factory=list, description="List of recognizer configurations")
 
-    model_config = ConfigDict(extra="forbid")
+    # An entry can hold a secret, such as a token in model_kwargs, so errors
+    # name the key and the problem but don't repeat the configured values.
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     @field_validator("supported_languages")
     @classmethod

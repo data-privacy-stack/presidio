@@ -15,6 +15,8 @@ own tokenizer and returning results directly without spaCy alignment.
 """
 
 import logging
+import warnings
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Union
 
 from presidio_analyzer import (
@@ -22,6 +24,7 @@ from presidio_analyzer import (
     LocalRecognizer,
     RecognizerResult,
 )
+from presidio_analyzer._model_options import validate_model_options, warn_legacy_options
 from presidio_analyzer.chunkers import (
     BaseTextChunker,
     CharacterBasedTextChunker,
@@ -107,6 +110,12 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         "DATE_TIME": "DATE_TIME",
     }
     DEFAULT_HF_TASK = "token-classification"
+    # Arguments this recognizer passes to transformers itself, which its option
+    # blocks therefore can't set. device_map would conflict with ``device``.
+    _MODEL_OPTION_RESERVED_KEYS = {
+        "model_kwargs": {"task", "model", "tokenizer", "device_map"},
+        "predict_kwargs": {"inputs"},
+    }
 
     def __init__(
         self,
@@ -125,6 +134,9 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         tokenizer_name: Optional[str] = None,
         text_chunker: Optional[BaseTextChunker] = None,
         label_prefixes: Optional[List[str]] = None,
+        model_kwargs: Optional[Dict[str, Any]] = None,
+        predict_kwargs: Optional[Dict[str, Any]] = None,
+        trust_remote_code: bool = False,
         **kwargs,
     ):
         """Initialize the HuggingFace NER Recognizer.
@@ -158,8 +170,34 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             loader converts the ``text_chunker`` dict to a chunker instance
             automatically.
         :param label_prefixes: List of label prefixes to strip (e.g., B-, I-).
+        :param model_kwargs: Options passed to ``transformers.pipeline()`` when
+            the model loads, for example ``revision`` or ``token``. Its own
+            ``model_kwargs`` key is passed on to the model's ``from_pretrained()``.
+        :param predict_kwargs: Options passed to the pipeline call for each text
+            chunk, for example ``ignore_labels``. When set, a TypeError from the
+            pipeline call is raised instead of skipping the chunk.
+        :param trust_remote_code: Let transformers run code from the model
+            repository on this machine. Off by default; a warning is issued when
+            it's on. Turn it on only for a repository you trust, and pin its
+            revision in ``model_kwargs``.
+        :param kwargs: Deprecated. Ignored, with a warning; use ``model_kwargs``
+            or ``predict_kwargs`` instead.
         :raises ImportError: If transformers or torch libraries are not installed.
+        :raises TypeError: If trust_remote_code isn't True or False.
+        :raises ValueError: If an option block isn't a mapping, or sets one of
+            this recognizer's parameters, an argument it passes to transformers
+            itself, or ``trust_remote_code``.
         """
+        validate_model_options(
+            type(self),
+            {"model_kwargs": model_kwargs, "predict_kwargs": predict_kwargs},
+        )
+        # A non-boolean such as the string "false" would be truthy.
+        if not isinstance(trust_remote_code, bool):
+            raise TypeError(
+                f"{type(self).__name__}: trust_remote_code must be True or False, "
+                f"got {type(trust_remote_code).__name__}."
+            )
         # Early check for required dependencies
         if hf_pipeline is None:
             raise ImportError(
@@ -187,13 +225,25 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         self.device = self._parse_device(device)
         self.label_prefixes = label_prefixes or ["B-", "I-", "U-", "L-"]
         self.ner_pipeline = None
+        self.model_kwargs = dict(model_kwargs or {})
+        self.predict_kwargs = dict(predict_kwargs or {})
+        self.trust_remote_code = trust_remote_code
 
-        if kwargs:
-            logger.warning(
-                "Ignoring unsupported kwargs in %s: %s",
-                name,
-                sorted(kwargs.keys()),
+        warn_legacy_options(
+            type(self),
+            kwargs,
+            "It ignores them; put transformers.pipeline options in model_kwargs "
+            "and pipeline call options in predict_kwargs.",
+        )
+        if trust_remote_code:
+            message = (
+                f"{name}: trust_remote_code is on, so transformers can run code "
+                f"from the model repository {model_name!r} on this machine. Turn "
+                "it on only for a repository you trust, and pin its revision in "
+                "model_kwargs."
             )
+            warnings.warn(message, UserWarning, stacklevel=2)
+            logger.warning(message)
 
         # Derive supported entities from label mapping
         if supported_entities:
@@ -289,6 +339,13 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
 
         logger.info(f"Loading HuggingFace model: {self.model_name}, device={device}")
 
+        pipeline_options = dict(self.model_kwargs)
+        # transformers.pipeline adds keys to its model_kwargs argument, so it
+        # gets a copy and this recognizer's options stay as configured.
+        if isinstance(pipeline_options.get("model_kwargs"), Mapping):
+            pipeline_options["model_kwargs"] = dict(pipeline_options["model_kwargs"])
+        if self.trust_remote_code:
+            pipeline_options["trust_remote_code"] = True
         try:
             self.ner_pipeline = hf_pipeline(
                 self.DEFAULT_HF_TASK,
@@ -296,6 +353,7 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
                 tokenizer=self.tokenizer_name,
                 aggregation_strategy=self.aggregation_strategy,
                 device=device,
+                **pipeline_options,
             )
             logger.info(f"Successfully loaded {self.model_name}")
         except Exception:
@@ -337,8 +395,17 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         chunk_results = []
         # Run inference on the chunk
         try:
-            preds = self.ner_pipeline(chunk_text)
+            preds = self.ner_pipeline(chunk_text, **self.predict_kwargs)
         except Exception as e:
+            # With predict_kwargs, a TypeError most likely means the pipeline
+            # rejects one of them, which would skip every chunk without notice.
+            if isinstance(e, TypeError) and self.predict_kwargs:
+                raise TypeError(
+                    f"{type(self).__name__} '{self.name}': the pipeline call "
+                    f"raised a TypeError with predict_kwargs "
+                    f"{sorted(self.predict_kwargs)}. Check that the installed "
+                    "transformers version accepts these options."
+                ) from e
             logger.warning(f"NER prediction failed for chunk: {e}", exc_info=True)
             return []
 

@@ -1,12 +1,13 @@
 import json
 import logging
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from presidio_analyzer import (
     AnalysisExplanation,
     LocalRecognizer,
     RecognizerResult,
 )
+from presidio_analyzer._model_options import validate_model_options, warn_legacy_options
 from presidio_analyzer.chunkers import BaseTextChunker
 from presidio_analyzer.nlp_engine import (
     NerModelConfiguration,
@@ -26,6 +27,13 @@ logger = logging.getLogger("presidio-analyzer")
 class GLiNERRecognizer(LocalRecognizer):
     """GLiNER model based entity recognizer."""
 
+    # Arguments this recognizer passes to GLiNER itself, which its option
+    # blocks therefore can't set.
+    _MODEL_OPTION_RESERVED_KEYS = {
+        "model_kwargs": {"model_id"},
+        "predict_kwargs": {"text", "labels"},
+    }
+
     def __init__(
         self,
         supported_entities: Optional[List[str]] = None,
@@ -44,7 +52,9 @@ class GLiNERRecognizer(LocalRecognizer):
         chunk_overlap: int = 50,
         load_onnx_model: bool = False,
         onnx_model_file: str = "model.onnx",
-        **model_kwargs,
+        model_kwargs: Optional[Dict[str, Any]] = None,
+        predict_kwargs: Optional[Dict[str, Any]] = None,
+        **kwargs,
     ):
         """GLiNER model based entity recognizer.
 
@@ -79,12 +89,28 @@ class GLiNERRecognizer(LocalRecognizer):
             Only used when load_onnx_model is True. This is passed directly to
             GLiNER.from_pretrained(). GLiNER looks for this file in the model
             directory (downloaded or cached model path). Default is "model.onnx".
-        :param model_kwargs: Additional keyword arguments to pass to
-            GLiNER.from_pretrained(). This allows passing future parameters
-            to the GLiNER model without explicit support in this recognizer.
-
-
+        :param model_kwargs: Options passed to ``GLiNER.from_pretrained()`` when
+            the model loads, for example ``local_files_only``.
+        :param predict_kwargs: Options passed to ``predict_entities()`` for each
+            text chunk.
+        :param kwargs: Deprecated. Options passed to ``GLiNER.from_pretrained()``
+            as before, with a warning; put them in ``model_kwargs`` instead.
+        :raises ValueError: If an option block isn't a mapping, or sets one of
+            this recognizer's parameters, an argument it passes to GLiNER itself,
+            or ``trust_remote_code``; or if an option is set both as a flat
+            option and inside ``model_kwargs``.
         """
+        validate_model_options(
+            type(self),
+            {"model_kwargs": model_kwargs, "predict_kwargs": predict_kwargs},
+            legacy_kwargs=kwargs,
+        )
+        warn_legacy_options(
+            type(self),
+            kwargs,
+            "It passes them to GLiNER.from_pretrained; put them in model_kwargs "
+            "instead.",
+        )
 
         if entity_mapping:
             if supported_entities:
@@ -120,7 +146,8 @@ class GLiNERRecognizer(LocalRecognizer):
         self.threshold = threshold
         self.load_onnx_model = load_onnx_model
         self.onnx_model_file = onnx_model_file
-        self.model_kwargs = model_kwargs
+        self.model_kwargs = {**kwargs, **(model_kwargs or {})}
+        self.predict_kwargs = dict(predict_kwargs or {})
 
         # Initialize text chunker (instance or default)
         if text_chunker is not None:
@@ -193,6 +220,7 @@ class GLiNERRecognizer(LocalRecognizer):
                 flat_ner=self.flat_ner,
                 threshold=self.threshold,
                 multi_label=self.multi_label,
+                **self.predict_kwargs,
             )
 
             # Convert dicts to RecognizerResult objects
