@@ -285,6 +285,7 @@ def test_load_invokes_hf_pipeline_with_expected_args():
             tokenizer="test-model",
             aggregation_strategy="simple",
             device=-1,
+            trust_remote_code=False,
         )
 
 
@@ -876,6 +877,7 @@ def test_hf_option_blocks_reach_the_pipeline(hf_library, tmp_path, source):
         aggregation_strategy="simple",
         device=-1,
         revision="pinned-revision",
+        trust_remote_code=False,
     )
     hf_library.return_value.reset_mock()
     results = recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
@@ -1072,9 +1074,62 @@ def test_hf_trust_remote_code_warns_and_reaches_the_pipeline(hf_library, source)
     ] == [
         "HuggingFaceNerRecognizer: trust_remote_code is on, so transformers can run "
         "code from the model repository 'example/model' on this machine. Turn it "
-        "on only for a repository you trust, and pin its revision in model_kwargs."
+        "on only for a repository you trust, and pin its revision and "
+        "code_revision in model_kwargs."
     ]
     assert hf_library.call_args.kwargs["trust_remote_code"] is True
+
+
+@pytest.mark.usefixtures("hf_must_not_load")
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "block,options,keys",
+    [
+        # transformers unpickles the checkpoint with torch.load.
+        ("model_kwargs", {"model_kwargs": {"weights_only": False}}, "['weights_only']"),
+        # transformers loads kernels from any Hub repository.
+        ("model_kwargs", {"allow_all_kernels": True}, "['allow_all_kernels']"),
+    ],
+)
+def test_hf_option_running_repository_code_needs_trust_remote_code(
+    source, block, options, keys
+):
+    with pytest.raises(ValueError) as error:
+        _build_hf(source, {"model_name": "example/model", block: options})
+
+    assert (
+        f"HuggingFaceNerRecognizer.{block} sets {keys}, which let a model "
+        "repository run code on this machine. They're accepted only when the "
+        "trust_remote_code parameter of HuggingFaceNerRecognizer is on."
+    ) in _error_text(error.value)
+
+
+@pytest.mark.parametrize("source", ["python", "yaml"])
+@pytest.mark.parametrize(
+    "trust_remote_code,model_kwargs",
+    [
+        (True, {"model_kwargs": {"weights_only": False}}),
+        (True, {"allow_all_kernels": True}),
+        # weights_only=True is the safe default, so it needs no trust.
+        (False, {"model_kwargs": {"weights_only": True}}),
+    ],
+)
+def test_hf_option_running_repository_code_reaches_the_pipeline_when_trusted(
+    hf_library, source, trust_remote_code, model_kwargs
+):
+    _build_hf(
+        source,
+        {
+            "model_name": "example/model",
+            "device": "cpu",
+            "trust_remote_code": trust_remote_code,
+            "model_kwargs": model_kwargs,
+        },
+    )
+
+    pipeline_kwargs = hf_library.call_args.kwargs
+    assert {key: pipeline_kwargs[key] for key in model_kwargs} == model_kwargs
+    assert pipeline_kwargs["trust_remote_code"] is trust_remote_code
 
 
 @pytest.mark.usefixtures("hf_must_not_load")

@@ -3,14 +3,15 @@
 ``GLiNERRecognizer`` and ``HuggingFaceNerRecognizer`` pass ``model_kwargs`` to the
 call that loads their model and ``predict_kwargs`` to each prediction call.
 Presidio doesn't check the options inside a block. It checks that a block can't
-override a setting of the recognizer or turn on ``trust_remote_code``.
+override a setting of the recognizer, or let the model repository run code
+unless the recognizer's ``trust_remote_code`` setting is on.
 """
 
 import inspect
 import logging
 import warnings
 from difflib import get_close_matches
-from typing import Any, Mapping, Optional, Set
+from typing import Any, Iterator, Mapping, Optional, Set, Tuple
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -55,19 +56,24 @@ def validate_model_options(
     recognizer_cls: type,
     blocks: Mapping[str, Optional[Mapping[str, Any]]],
     legacy_kwargs: Optional[Mapping[str, Any]] = None,
+    trust_remote_code: bool = False,
 ) -> None:
     """Reject option blocks that are malformed or override the recognizer.
 
     A block must map option names to values. It can't set a named parameter of
     the recognizer, a key the recognizer passes to the library itself (listed in
-    its ``_MODEL_OPTION_RESERVED_KEYS``), or ``trust_remote_code`` at any depth.
-    Deprecated flat options are merged into ``model_kwargs``, so the same rules
-    apply to them, and a flat option can't repeat a key of ``model_kwargs``.
+    its ``_MODEL_OPTION_RESERVED_KEYS``), or ``trust_remote_code``, at any depth.
+    Other options that let a model repository run code are accepted only when
+    the recognizer's ``trust_remote_code`` parameter is on. Deprecated flat
+    options are merged into ``model_kwargs``, so the same rules apply to them,
+    and a flat option can't repeat a key of ``model_kwargs``.
 
     :param recognizer_cls: The recognizer class that passes the blocks on.
     :param blocks: Each block's name and its options, or None when it isn't set.
     :param legacy_kwargs: Deprecated flat options that the recognizer merges into
         ``model_kwargs``. Keys that are named parameters are not flat options.
+    :param trust_remote_code: Whether the recognizer's trust_remote_code
+        parameter is on.
     :raises ValueError: If a block or a flat option breaks one of these rules.
     """
     name = recognizer_cls.__name__
@@ -83,7 +89,9 @@ def validate_model_options(
             raise ValueError(
                 f"{location} must be a mapping from option names to values."
             )
-        _reject_remote_code(recognizer_cls, location, options, parameters)
+        _reject_repository_code(
+            recognizer_cls, location, options, parameters, trust_remote_code
+        )
         # A block may hold its own name: transformers.pipeline has a
         # model_kwargs argument of its own.
         named = sorted(set(options) & (parameters - {block}))
@@ -106,7 +114,9 @@ def validate_model_options(
     }
     if not legacy:
         return
-    _reject_remote_code(recognizer_cls, f"{name} flat options", legacy, parameters)
+    _reject_repository_code(
+        recognizer_cls, f"{name} flat options", legacy, parameters, trust_remote_code
+    )
     repeated = sorted(set(legacy) & set(blocks.get("model_kwargs") or ()))
     if repeated:
         raise ValueError(
@@ -156,29 +166,62 @@ def warn_legacy_options(
     logger.warning(message)
 
 
-def _reject_remote_code(
+def _reject_repository_code(
     recognizer_cls: type,
     location: str,
     options: Mapping[str, Any],
     parameters: Set[str],
+    trust_remote_code: bool,
 ) -> None:
-    """Raise if trust_remote_code is set in the options, at any depth."""
-    if not _contains_key(options, REMOTE_CODE_OPTION):
-        return
+    """Raise if the options let a model repository run code, at any depth.
+
+    trust_remote_code is never accepted inside the options. Other options that
+    run repository code are accepted only when trust_remote_code is on.
+    """
     name = recognizer_cls.__name__
-    remedy = (
-        f"Set the {REMOTE_CODE_OPTION} parameter of {name} instead."
-        if REMOTE_CODE_OPTION in parameters
-        else f"{name} does not support it."
+    has_setting = REMOTE_CODE_OPTION in parameters
+    nested = list(_nested_options(options))
+    if any(key == REMOTE_CODE_OPTION for key, _ in nested):
+        remedy = (
+            f"Set the {REMOTE_CODE_OPTION} parameter of {name} instead."
+            if has_setting
+            else f"{name} has no such setting."
+        )
+        raise ValueError(
+            f"{location} cannot set {REMOTE_CODE_OPTION}, which lets a model "
+            f"repository run its own code on this machine. {remedy}"
+        )
+    if trust_remote_code:
+        return
+    running = sorted(
+        {key for key, value in nested if _runs_repository_code(key, value)}
     )
-    raise ValueError(
-        f"{location} cannot set {REMOTE_CODE_OPTION}, which lets a model "
-        f"repository run its own code on this machine. {remedy}"
-    )
+    if running:
+        remedy = (
+            f"They're accepted only when the {REMOTE_CODE_OPTION} parameter of "
+            f"{name} is on."
+            if has_setting
+            else f"{name} doesn't accept them."
+        )
+        raise ValueError(
+            f"{location} sets {running}, which let a model repository run code "
+            f"on this machine. {remedy}"
+        )
 
 
-def _contains_key(options: Mapping[str, Any], key: str) -> bool:
-    """Return True if key is in the options or in a mapping nested in them."""
+def _runs_repository_code(key: str, value: Any) -> bool:
+    """Return True if a transformers loading option runs repository code.
+
+    weights_only other than True unpickles the model checkpoint with
+    torch.load, and allow_all_kernels loads kernels from any Hub repository.
+    """
+    if key == "weights_only":
+        return value is not True
+    return key == "allow_all_kernels" and bool(value)
+
+
+def _nested_options(options: Mapping[str, Any]) -> Iterator[Tuple[str, Any]]:
+    """Yield the key and value of every option, including nested mappings."""
     pending, seen = [options], set()
     while pending:
         mapping = pending.pop()
@@ -186,9 +229,7 @@ def _contains_key(options: Mapping[str, Any], key: str) -> bool:
         if id(mapping) in seen:
             continue
         seen.add(id(mapping))
-        if key in mapping:
-            return True
-        pending.extend(
-            value for value in mapping.values() if isinstance(value, Mapping)
-        )
-    return False
+        for key, value in mapping.items():
+            yield key, value
+            if isinstance(value, Mapping):
+                pending.append(value)

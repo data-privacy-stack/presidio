@@ -664,7 +664,7 @@ def test_gliner_subclass_option_block_cannot_set_a_parent_parameter(key):
             "trust_remote_code",
             "GLiNERRecognizer flat options cannot set trust_remote_code, which lets "
             "a model repository run its own code on this machine. GLiNERRecognizer "
-            "does not support it.",
+            "has no such setting.",
         ),
     ],
 )

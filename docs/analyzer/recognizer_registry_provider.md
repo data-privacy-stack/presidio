@@ -174,11 +174,15 @@ the key and the block. If the pipeline rejects an option in
 `predict_kwargs`, `HuggingFaceNerRecognizer` raises an error instead of
 skipping the text.
 
-`trust_remote_code` lets a model repository run its own code on your machine,
-so it's never accepted inside a block. `HuggingFaceNerRecognizer` has an
-explicit `trust_remote_code` setting instead. It's off by default, and turning
-it on logs a warning. Turn it on only for a repository you trust, and pin its
-revision in `model_kwargs`.
+Some options let a model repository run its own code on your machine.
+`trust_remote_code` is never accepted inside a block: `HuggingFaceNerRecognizer`
+has an explicit `trust_remote_code` setting instead. It's off by default, and
+turning it on logs a warning. Other options that run repository code, such as
+`weights_only: false` or `allow_all_kernels: true`, are accepted in a block only
+when that setting is on. Turn it on only for a repository you trust, and pin its
+`revision` and `code_revision` in `model_kwargs`. `GLiNERRecognizer` has no such
+setting, but the GLiNER library itself loads a model's backbone with remote code
+allowed, so use only GLiNER models you trust, with a pinned `revision`.
 
 Options written directly on a `GLiNERRecognizer` entry, outside a block, still
 reach `GLiNER.from_pretrained`, with a deprecation warning: move them into

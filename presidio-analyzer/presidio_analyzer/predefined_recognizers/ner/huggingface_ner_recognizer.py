@@ -177,27 +177,31 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             chunk, for example ``ignore_labels``. When set, a TypeError from the
             pipeline call is raised instead of skipping the chunk.
         :param trust_remote_code: Let transformers run code from the model
-            repository on this machine. Off by default; a warning is issued when
-            it's on. Turn it on only for a repository you trust, and pin its
-            revision in ``model_kwargs``.
+            repository on this machine; this also allows option-block settings
+            that run repository code, such as ``weights_only: False``. Off by
+            default; a warning is issued when it's on. Turn it on only for a
+            repository you trust, and pin its ``revision`` and ``code_revision``
+            in ``model_kwargs``.
         :param kwargs: Deprecated. Ignored, with a warning; use ``model_kwargs``
             or ``predict_kwargs`` instead.
         :raises ImportError: If transformers or torch libraries are not installed.
         :raises TypeError: If trust_remote_code isn't True or False.
         :raises ValueError: If an option block isn't a mapping, or sets one of
             this recognizer's parameters, an argument it passes to transformers
-            itself, or ``trust_remote_code``.
+            itself, ``trust_remote_code``, or, unless trust_remote_code is on,
+            an option that runs repository code.
         """
-        validate_model_options(
-            type(self),
-            {"model_kwargs": model_kwargs, "predict_kwargs": predict_kwargs},
-        )
         # A non-boolean such as the string "false" would be truthy.
         if not isinstance(trust_remote_code, bool):
             raise TypeError(
                 f"{type(self).__name__}: trust_remote_code must be True or False, "
                 f"got {type(trust_remote_code).__name__}."
             )
+        validate_model_options(
+            type(self),
+            {"model_kwargs": model_kwargs, "predict_kwargs": predict_kwargs},
+            trust_remote_code=trust_remote_code,
+        )
         # Early check for required dependencies
         if hf_pipeline is None:
             raise ImportError(
@@ -239,8 +243,8 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             message = (
                 f"{name}: trust_remote_code is on, so transformers can run code "
                 f"from the model repository {model_name!r} on this machine. Turn "
-                "it on only for a repository you trust, and pin its revision in "
-                "model_kwargs."
+                "it on only for a repository you trust, and pin its revision and "
+                "code_revision in model_kwargs."
             )
             warnings.warn(message, UserWarning, stacklevel=2)
             logger.warning(message)
@@ -344,8 +348,9 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         # gets a copy and this recognizer's options stay as configured.
         if isinstance(pipeline_options.get("model_kwargs"), Mapping):
             pipeline_options["model_kwargs"] = dict(pipeline_options["model_kwargs"])
-        if self.trust_remote_code:
-            pipeline_options["trust_remote_code"] = True
+        # False, not transformers' default None: with None, transformers asks in
+        # an interactive session whether to run the repository's code.
+        pipeline_options["trust_remote_code"] = self.trust_remote_code
         try:
             self.ner_pipeline = hf_pipeline(
                 self.DEFAULT_HF_TASK,

@@ -381,6 +381,7 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
                 self.class_name or self.name
             ),
             {"model_kwargs": self.model_kwargs, "predict_kwargs": self.predict_kwargs},
+            trust_remote_code=self.trust_remote_code is True,
         )
         return self
 
