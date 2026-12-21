@@ -326,3 +326,20 @@ def test_batch_analyze_iterator_returns_list_of_recognizer_results(
     assert len(results) == len(expected_output)
     for result, expected_result in zip(results, expected_output):
         assert result == expected_result
+
+
+def test_nested_lists_use_requested_batch_settings(analyzer_engine_simple):
+    class RecordingBatchAnalyzer(BatchAnalyzerEngine):
+        def analyze_iterator(self, texts, language, batch_size=1, n_process=1, **kwargs):
+            self.settings = (batch_size, n_process)
+            return super().analyze_iterator(
+                texts, language, batch_size=batch_size, n_process=n_process, **kwargs
+            )
+
+    engine = RecordingBatchAnalyzer(analyzer_engine_simple)
+    [parent] = engine.analyze_dict(
+        {"parent": {"items": ["one", "two"]}}, "en", batch_size=8, n_process=2
+    )
+    [child] = parent.recognizer_results
+    assert child.recognizer_results == [[], []]
+    assert engine.settings == (8, 2)
