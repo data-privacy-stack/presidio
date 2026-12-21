@@ -5,7 +5,6 @@ from copy import deepcopy
 from unittest.mock import MagicMock, patch
 
 import pytest
-import yaml
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import (
@@ -781,7 +780,6 @@ recognizers:
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("PERSON", 0, 12, 0.9)
     ]
-
 
 
 # ---------------------------------------------------------------------------

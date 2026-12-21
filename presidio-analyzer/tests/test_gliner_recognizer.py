@@ -1,9 +1,7 @@
-from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-import yaml
 
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.chunkers import CharacterBasedTextChunker
@@ -404,7 +402,6 @@ def test_gliner_resolves_deferred_tokenizer_chunker():
         assert chunker.overlap_tokens == 16
 
 
-
 # ---------------------------------------------------------------------------
 # Library options: model_kwargs, predict_kwargs and deprecated flat options
 # ---------------------------------------------------------------------------
@@ -585,9 +582,7 @@ def test_gliner_option_block_cannot_set_what_the_recognizer_sets(
 ):
     options = {"model_name": "example/model", block: {key: "sentinel"}}
 
-    assert _gliner_option_error(source, options) == message.format(
-        block=block, key=key
-    )
+    assert _gliner_option_error(source, options) == message.format(block=block, key=key)
 
 
 @pytest.mark.parametrize(
@@ -674,15 +669,28 @@ def test_gliner_flat_options_and_model_kwargs_both_reach_from_pretrained(
     assert load_options["cache_dir"] == "/models/cache"
 
 
+@pytest.mark.filterwarnings("ignore:GLiNERRecognizer received flat options")
 @pytest.mark.parametrize(
-    "stage,block,call",
+    "stage,options,block,call",
     [
-        ("load", "model_kwargs", "GLiNER.from_pretrained"),
-        ("predict", "predict_kwargs", "predict_entities"),
+        (
+            "load",
+            {"model_kwargs": {"unknown_option": True}},
+            "model_kwargs",
+            "GLiNER.from_pretrained",
+        ),
+        ("load", {"unknown_option": True}, "model_kwargs", "GLiNER.from_pretrained"),
+        (
+            "predict",
+            {"predict_kwargs": {"unknown_option": True}},
+            "predict_kwargs",
+            "predict_entities",
+        ),
     ],
+    ids=["load", "load-flat-option", "predict"],
 )
 def test_gliner_library_type_error_names_the_recognizer_and_block_keys(
-    gliner_library, stage, block, call
+    gliner_library, stage, options, block, call
 ):
     rejection = TypeError("got an unexpected keyword argument 'unknown_option'")
     if stage == "load":
@@ -696,7 +704,7 @@ def test_gliner_library_type_error_names_the_recognizer_and_block_keys(
         recognizer = GLiNERRecognizer(
             model_name="example/model",
             entity_mapping={"person": "PERSON"},
-            **{block: {"unknown_option": True}},
+            **options,
         )
         recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
 
