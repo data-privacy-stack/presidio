@@ -1,5 +1,8 @@
+import copy
+
 import pytest
 from pandas import DataFrame
+from presidio_anonymizer.entities import InvalidParamError, OperatorConfig
 from presidio_structured.config import StructuredAnalysis
 from presidio_structured.data.data_processors import (
     DataProcessorBase,
@@ -54,6 +57,55 @@ class TestPandasDataProcessor:
         with pytest.raises(ValueError):
             processor.operate(sample_json, tabular_analysis, operators)
 
+    def test_when_later_operator_config_invalid_then_pandas_data_unchanged(self):
+        processor = PandasDataProcessor()
+        df = DataFrame({"name": ["John Doe"], "phone": ["555-1234"]})
+        expected = df.copy()
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "phone": "PHONE_NUMBER"}
+        )
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "PHONE_NUMBER": OperatorConfig(
+                "mask", {"masking_char": "*", "from_end": False}
+            ),
+        }
+
+        with pytest.raises(InvalidParamError, match="chars_to_mask"):
+            processor.operate(df, analysis, operators)
+
+        assert df.equals(expected)
+
+    def test_when_invalid_default_operator_selected_then_pandas_data_unchanged(self):
+        processor = PandasDataProcessor()
+        df = DataFrame({"name": ["John Doe"], "phone": ["555-1234"]})
+        expected = df.copy()
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "phone": "PHONE_NUMBER"}
+        )
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "DEFAULT": OperatorConfig("hash", {"hash_type": "md5"}),
+        }
+
+        with pytest.raises(InvalidParamError, match="hash_type"):
+            processor.operate(df, analysis, operators)
+
+        assert df.equals(expected)
+
+    def test_when_unused_operator_config_invalid_then_pandas_process_succeeds(self):
+        processor = PandasDataProcessor()
+        df = DataFrame({"name": ["John Doe"]})
+        analysis = StructuredAnalysis(entity_mapping={"name": "PERSON"})
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "PHONE_NUMBER": OperatorConfig("mask", {"masking_char": "*"}),
+        }
+
+        result = processor.operate(df, analysis, operators)
+
+        assert result["name"].tolist() == ["ANON"]
+
 
 class TestJsonDataProcessor:
     def test_process(self, sample_json, operators, json_analysis):
@@ -79,3 +131,59 @@ class TestJsonDataProcessor:
         processor = JsonDataProcessor()
         with pytest.raises(ValueError):
             processor.operate(sample_df, json_analysis, operators)
+
+    def test_when_later_operator_config_invalid_then_json_data_unchanged(self):
+        processor = JsonDataProcessor()
+        data = {"name": "John Doe", "contact": {"phone": "555-1234"}}
+        expected = copy.deepcopy(data)
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "contact.phone": "PHONE_NUMBER"}
+        )
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "PHONE_NUMBER": OperatorConfig(
+                "mask", {"masking_char": "*", "from_end": False}
+            ),
+        }
+
+        with pytest.raises(InvalidParamError, match="chars_to_mask"):
+            processor.operate(data, analysis, operators)
+
+        assert data == expected
+
+    def test_when_invalid_operator_selected_for_json_list_then_list_unchanged(self):
+        processor = JsonDataProcessor()
+        data = [
+            {"name": "John Doe", "phone": "555-1234"},
+            {"name": "Jane Doe", "phone": "555-5678"},
+        ]
+        expected = copy.deepcopy(data)
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "phone": "PHONE_NUMBER"}
+        )
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "PHONE_NUMBER": OperatorConfig("encrypt", {"key": "short"}),
+        }
+
+        with pytest.raises(InvalidParamError, match="key"):
+            processor.operate(data, analysis, operators)
+
+        assert data == expected
+
+    def test_when_invalid_default_operator_selected_then_json_data_unchanged(self):
+        processor = JsonDataProcessor()
+        data = {"name": "John Doe", "phone": "555-1234"}
+        expected = copy.deepcopy(data)
+        analysis = StructuredAnalysis(
+            entity_mapping={"name": "PERSON", "phone": "PHONE_NUMBER"}
+        )
+        operators = {
+            "PERSON": OperatorConfig("replace", {"new_value": "ANON"}),
+            "DEFAULT": OperatorConfig("custom", {"lambda": "not_callable"}),
+        }
+
+        with pytest.raises(InvalidParamError, match="callable"):
+            processor.operate(data, analysis, operators)
+
+        assert data == expected

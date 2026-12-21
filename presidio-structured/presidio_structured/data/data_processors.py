@@ -79,9 +79,13 @@ class DataProcessorBase(ABC):
             operator = operators_factory.create_operator_class(
                 operator_config.operator_name, OperatorType.Anonymize
             )
-            operator_callable = self._create_operator_callable(
-                operator, operator_config.params
+            params = (
+                operator_config.params.copy()
+                if operator_config.params is not None
+                else {}
             )
+            operator.validate(params=params)
+            operator_callable = self._create_operator_callable(operator, params)
             key_to_operator_mapping[key] = operator_callable
 
         return key_to_operator_mapping
