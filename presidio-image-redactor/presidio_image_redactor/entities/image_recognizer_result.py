@@ -32,6 +32,24 @@ class ImageRecognizerResult(RecognizerResult):
         self.width = width
         self.height = height
 
+    @classmethod
+    def from_json(cls, data: dict) -> "ImageRecognizerResult":
+        """Restore a detection including its bounding box.
+
+        :param data: Dictionary returned by to_dict().
+        :return: Image detection with the original coordinates.
+        """
+        return cls(
+            entity_type=data["entity_type"],
+            start=data["start"],
+            end=data["end"],
+            score=data["score"],
+            left=data["left"],
+            top=data["top"],
+            width=data["width"],
+            height=data["height"],
+        )
+
     def __eq__(self, other):
         """
         Check two ImageRecognizerResult objects are equal by using all class fields.

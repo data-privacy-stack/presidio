@@ -390,3 +390,8 @@ def test_use_other_language_in_analyze(get_dummy_nlp_engine, get_mock_png):
     )
     # There aren't the dummy pattern in the image, so the redacted should be empty
     assert len(redacted) == 0
+
+
+def test_image_result_round_trip_preserves_bounding_box(get_image_recognizerresult):
+    result = get_image_recognizerresult[0]
+    assert ImageRecognizerResult.from_json(result.to_dict()) == result
