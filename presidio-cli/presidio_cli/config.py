@@ -96,7 +96,9 @@ class PresidioCLIConfig(object):
 
         self.entities = conf.get("entities", {})
 
-        if self.entities == {}:
+        if self.entities is None:
+            self.entities = []
+        elif self.entities == {}:
             self.entities = self.analyzer.get_supported_entities()
 
         if "threshold" in conf:

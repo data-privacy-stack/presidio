@@ -12,6 +12,10 @@ def test_parse_config():
     assert new.entities == ["PERSON", "IP_ADDRESS", "CREDIT_CARD"]
 
 
+def test_blank_entities_matches_empty_list():
+    assert config.PresidioCLIConfig("entities:").entities == []
+
+
 def test_invalid_conf():
     with pytest.raises(config.PresidioCLIConfigError):
         config.PresidioCLIConfig("not: valid: yaml")
