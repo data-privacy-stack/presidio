@@ -13,7 +13,6 @@ from presidio_analyzer import (
     PatternRecognizer,
     RecognizerRegistry,
 )
-from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
@@ -1196,15 +1195,44 @@ def test_registry_created_with_recognizers_it_cant_tell_apart_warns():
     ]
 
 
-def test_registry_created_from_an_iterator_keeps_its_recognizers():
+class _OneShotIterable:
+    """An iterable that can be read only once."""
+
+    def __init__(self, items):
+        self._items = iter(items)
+
+    def __iter__(self):
+        return self._items
+
+
+@pytest.mark.parametrize(
+    "one_shot", [iter, _OneShotIterable], ids=["iterator", "one-shot-iterable"]
+)
+def test_registry_created_from_a_one_shot_iterable_keeps_its_recognizers(one_shot):
     registry = RecognizerRegistry(
-        recognizers=iter([UsSsnRecognizer(), PatternRecognizer("X", deny_list=["a"])])
+        recognizers=one_shot(
+            [UsSsnRecognizer(), PatternRecognizer("X", deny_list=["a"])]
+        )
     )
 
     assert [r.name for r in registry.recognizers] == [
         "UsSsnRecognizer",
         "PatternRecognizer",
     ]
+
+
+def test_recognizers_of_one_model_named_in_python_are_told_apart():
+    messages = _added_with_identity_warnings(
+        None,
+        lambda _: RecognizerRegistry(
+            recognizers=[
+                IdentityModelRecognizer(name="IdentityModelRecognizer"),
+                IdentityModelRecognizer(name="other"),
+            ]
+        ),
+    )
+
+    assert messages == []
 
 
 def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():
@@ -1252,14 +1280,12 @@ def test_strict_registry_rejects_an_addition_it_cant_tell_apart():
 
 
 def test_strict_registry_that_rejects_predefined_recognizers_is_unchanged():
-    """The NLP recognizer is checked with the predefined ones, before any is added."""
+    """The predefined recognizers are checked together, before any is added."""
     registry = RecognizerRegistryProvider(
         registry_configuration={
             "supported_languages": ["en"],
             "strict": True,
-            "recognizers": [
-                {"name": "SpacyRecognizer", "class_name": "CreditCardRecognizer"}
-            ],
+            "recognizers": ["UsSsnRecognizer"],
         }
     ).create_recognizer_registry()
 
@@ -1268,24 +1294,18 @@ def test_strict_registry_that_rejects_predefined_recognizers_is_unchanged():
 
     assert str(error.value) == (
         IDENTITY_PREFIX
-        + "2 recognizers are named 'SpacyRecognizer' in one language. Give each "
+        + "2 recognizers are named 'UsSsnRecognizer' in one language. Give each "
         "recognizer its own name, and list each language once."
     )
-    assert [(type(r).__name__, r.name) for r in registry.recognizers] == [
-        ("CreditCardRecognizer", "SpacyRecognizer")
-    ]
+    assert [r.name for r in registry.recognizers] == ["UsSsnRecognizer"]
 
 
-def test_predefined_recognizers_loaded_for_the_no_op_engine_get_no_nlp_recognizer():
-    with_no_op_engine = RecognizerRegistry()
-    with_no_op_engine.load_predefined_recognizers(
-        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
-    )
-    with_default_engine = RecognizerRegistry()
-    with_default_engine.load_predefined_recognizers()
+def test_predefined_recognizers_get_the_nlp_recognizer_of_add_nlp_recognizer():
+    class RegistryWithoutNlpRecognizer(RecognizerRegistry):
+        def add_nlp_recognizer(self, nlp_engine):
+            pass
 
-    assert [r.name for r in with_no_op_engine.recognizers] == [
-        r.name
-        for r in with_default_engine.recognizers
-        if not isinstance(r, SpacyRecognizer)
-    ]
+    registry = RegistryWithoutNlpRecognizer()
+    registry.load_predefined_recognizers()
+
+    assert [r for r in registry.recognizers if isinstance(r, SpacyRecognizer)] == []

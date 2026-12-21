@@ -71,9 +71,10 @@ def name_source(recognizer: Any) -> str:
     """Return how a recognizer got its name: given, derived or by default.
 
     It's what the recognizer recorded (see ``EntityRecognizer.name_source``).
-    One that recorded nothing, because its constructor passed on a name of its
-    own, counts as given a name unless that name is its class's default: the
-    default of its constructor's ``name`` parameter, or else the class name.
+    One that recorded nothing got a name from its constructor. It counts as
+    given unless the name is the default of the constructor's ``name``
+    parameter, or the class name for a constructor without one. A ``name``
+    parameter without a text default records a missing name itself.
 
     :param recognizer: The recognizer.
     :return: GIVEN_NAME, DERIVED_NAME or DEFAULT_NAME.
@@ -82,9 +83,12 @@ def name_source(recognizer: Any) -> str:
     if source is not None:
         return source
     parameter = constructor_parameters(type(recognizer)).get("name")
-    default = None if parameter is None else parameter.default
-    if not isinstance(default, str) or not default:
+    if parameter is None:
         default = type(recognizer).__name__
+    elif isinstance(parameter.default, str) and parameter.default:
+        default = parameter.default
+    else:
+        return GIVEN_NAME
     return DEFAULT_NAME if recognizer.name == default else GIVEN_NAME
 
 

@@ -1,5 +1,6 @@
 import copy
 import logging
+from collections.abc import Collection
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Type, Union
 
@@ -74,8 +75,8 @@ class RecognizerRegistry:
         global_regex_flags: Optional[int] = re.DOTALL | re.MULTILINE | re.IGNORECASE,
         supported_languages: Optional[List[str]] = None,
     ):
-        if recognizers is not None and iter(recognizers) is recognizers:
-            # Read once below, so keep what a one-shot iterator holds.
+        if recognizers is not None and not isinstance(recognizers, Collection):
+            # Read once below, so keep what a one-shot iterable holds.
             recognizers = list(recognizers)
         if recognizers:
             self.recognizers = recognizers
@@ -137,23 +138,19 @@ class RecognizerRegistry:
             logger.info("Skipping NLP recognizer registration for no-op NLP engine.")
             return
 
-        self._add_checked(self._nlp_recognizers(nlp_engine))
-
-    def _nlp_recognizers(
-        self, nlp_engine: Optional[NlpEngine]
-    ) -> List[SpacyRecognizer]:
-        """Create the NLP recognizer for each language of the engine."""
         if not nlp_engine:
             supported_languages = self.supported_languages
         else:
             supported_languages = nlp_engine.get_supported_languages()
 
-        return [
-            self._create_nlp_recognizer(
-                nlp_engine=nlp_engine, supported_language=supported_language
-            )
-            for supported_language in supported_languages
-        ]
+        self._add_checked(
+            [
+                self._create_nlp_recognizer(
+                    nlp_engine=nlp_engine, supported_language=supported_language
+                )
+                for supported_language in supported_languages
+            ]
+        )
 
     def load_predefined_recognizers(
         self,
@@ -183,6 +180,10 @@ class RecognizerRegistry:
             preserves the previous behavior of loading every predefined
             recognizer.
         :return: None
+        :raises ValueError: If the registry is ``strict`` and a recognizer
+            can't be told apart from another. The predefined recognizers are
+            checked together before any is added; the NLP recognizer is then
+            added with :meth:`add_nlp_recognizer`.
         """
 
         registry_configuration = {"global_regex_flags": self.global_regex_flags}
@@ -198,14 +199,10 @@ class RecognizerRegistry:
         configuration = RecognizerConfigurationLoader.get(
             registry_configuration=registry_configuration
         )
-        recognizers = list(RecognizerListLoader.get(**configuration))
+        recognizers = RecognizerListLoader.get(**configuration)
 
-        if isinstance(nlp_engine, NoOpNlpEngine):
-            self._add_checked(recognizers)
-            self.add_nlp_recognizer(nlp_engine=nlp_engine)
-            return
-        # Checked together, so a strict registry that rejects them is unchanged.
-        self._add_checked(recognizers + self._nlp_recognizers(nlp_engine))
+        self._add_checked(list(recognizers))
+        self.add_nlp_recognizer(nlp_engine=nlp_engine)
 
     @staticmethod
     def get_nlp_recognizer(
