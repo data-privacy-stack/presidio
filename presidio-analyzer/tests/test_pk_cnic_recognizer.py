@@ -1,7 +1,8 @@
 import pytest
+import spacy
 
-from presidio_analyzer import AnalyzerEngine
-from presidio_analyzer.nlp_engine import NoOpNlpEngine
+from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
+from presidio_analyzer.nlp_engine import NlpArtifacts, NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import PkCnicRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
@@ -40,6 +41,30 @@ def test_invalid_shapes_do_not_match(value):
 
 def test_long_digit_run_does_not_match():
     assert PkCnicRecognizer().analyze("1" * 100_000, ["PK_CNIC"]) == []
+
+
+@pytest.mark.parametrize(
+    "text, score", [("cnic 3520212345671", 0.4), ("3520212345671 cnic", 0.05)]
+)
+def test_context_in_text_uses_prefix_by_default(text, score):
+    nlp = NoOpNlpEngine(models=[{"lang_code": "en", "model_name": ""}])
+    nlp.load()
+    registry = RecognizerRegistry(recognizers=[PkCnicRecognizer()])
+    analyzer = AnalyzerEngine(registry=registry, nlp_engine=nlp)
+    tokens = spacy.blank("en").make_doc(text)
+    artifacts = NlpArtifacts(
+        entities=[],
+        tokens=tokens,
+        tokens_indices=[token.idx for token in tokens],
+        lemmas=[token.text.lower() for token in tokens],
+        nlp_engine=nlp,
+        language="en",
+    )
+    results = analyzer.analyze(
+        text=text, language="en", entities=["PK_CNIC"], nlp_artifacts=artifacts
+    )
+    assert len(results) == 1
+    assert results[0].score == pytest.approx(score)
 
 
 @pytest.mark.parametrize("language, context", [("en", "cnic"), ("ur", "شناختی کارڈ")])
