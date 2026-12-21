@@ -136,3 +136,14 @@ def test_remove_deanonymizer_removes_anonymizer():
     engine.remove_deanonymizer(DeanonymizeKeep)
     deanonymizers = engine.get_deanonymizers()
     assert len(deanonymizers) == num_of_deanonymizers - 1
+
+
+def test_keep_does_not_duplicate_text_after_empty_entity():
+    entities = [
+        OperatorResult(start=0, end=0, entity_type="EMPTY"),
+        OperatorResult(start=0, end=3, entity_type="WORD"),
+    ]
+    result = DeanonymizeEngine().deanonymize(
+        "abc", entities, {"DEFAULT": OperatorConfig("deanonymize_keep")}
+    )
+    assert result.text == "abc"

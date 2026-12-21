@@ -42,7 +42,12 @@ class EngineBase(ABC):
         """
         text_replace_builder = TextReplaceBuilder(original_text=text)
         engine_result = EngineResult()
-        sorted_pii_entities = sorted(pii_entities, reverse=True)
+        # At a shared start, replace the span before inserting at its boundary.
+        sorted_pii_entities = sorted(
+            pii_entities,
+            key=lambda entity: (entity.start, entity.end > entity.start),
+            reverse=True,
+        )
 
         for entity in sorted_pii_entities:
             text_to_operate_on = text_replace_builder.get_text_in_position(
