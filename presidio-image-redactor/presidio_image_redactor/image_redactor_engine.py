@@ -69,6 +69,9 @@ class ImageRedactorEngine:
                 **text_analyzer_kwargs,
             )
 
+        # Pillow expects a scalar for black on single-channel images.
+        if image.mode in ("1", "L") and fill == (0, 0, 0):
+            fill = 0
         draw = ImageDraw.Draw(image)
 
         for box in bboxes:
