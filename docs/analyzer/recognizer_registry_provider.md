@@ -99,6 +99,11 @@ The recognizer list comprises of both the predefined and custom recognizers, for
     device: "cpu"
 ```
 
+A predefined recognizer can also be listed by its class name alone, for example
+`- CreditCardRecognizer`, to use its default settings. An NLP recognizer listed
+this way, such as `- SpacyRecognizer`, stands for the NLP engine's own
+recognizer, which detects the entities that the NLP engine configuration maps.
+
 ### The recognizer parameters
 
   - `supported_languages`: A list of supported languages that the analyzer will support. In case this field is missing, a recognizer will be created for each supported language provided to the `AnalyzerEngine`. 

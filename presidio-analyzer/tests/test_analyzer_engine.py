@@ -21,7 +21,10 @@ from presidio_analyzer.nlp_engine import (
     NoOpNlpEngine,
     SpacyNlpEngine,
 )
-from presidio_analyzer.predefined_recognizers import CreditCardRecognizer
+from presidio_analyzer.predefined_recognizers import (
+    CreditCardRecognizer,
+    SpacyRecognizer,
+)
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 # noqa: F401
@@ -821,6 +824,53 @@ def test_configured_registry_without_recognizers_raises_instead_of_loading_defau
         "'supported_countries', if set, includes the countries of the recognizers "
         "you need, and that at least one recognizer is enabled."
     )
+
+
+@pytest.mark.parametrize(
+    "recognizers, nlp_engine_fixture, expected_recognizers",
+    [
+        (
+            ["SpacyRecognizer"],
+            "patient_name_spacy_engine",
+            [("SpacyRecognizer", ["LOCATION", "PATIENT_NAME"])],
+        ),
+        (
+            ["SpacyRecognizer", {"name": "CreditCardRecognizer", "type": "predefined"}],
+            "no_op_nlp_engine",
+            [("CreditCardRecognizer", ["CREDIT_CARD"])],
+        ),
+        (
+            ["SpacyRecognizer", {"name": "SpacyRecognizer", "type": "predefined"}],
+            "patient_name_spacy_engine",
+            [("SpacyRecognizer", sorted(SpacyRecognizer().supported_entities))],
+        ),
+    ],
+    ids=["bare_name_only", "no_op_engine", "with_mapping_entry"],
+)
+def test_bare_nlp_recognizer_name_gets_the_nlp_engine_recognizer_of_the_analyzer(
+    request, recognizers, nlp_engine_fixture, expected_recognizers
+):
+    """A registry configured without an NLP engine gets the analyzer's one.
+
+    A bare NLP recognizer name stands for the NLP engine's own recognizer, with
+    the entities the engine maps (PERSON -> PATIENT_NAME), or none for the no-op
+    engine. An NLP recognizer listed as a mapping is used instead.
+    """
+    nlp_engine = request.getfixturevalue(nlp_engine_fixture)
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "global_regex_flags": 26,
+            "recognizers": recognizers,
+        }
+    ).create_recognizer_registry()
+
+    analyzer = AnalyzerEngine(registry=registry, nlp_engine=nlp_engine)
+
+    assert [
+        (type(recognizer).__name__, sorted(recognizer.supported_entities))
+        for recognizer in analyzer.registry.recognizers
+    ] == expected_recognizers
 
 
 def test_duplicate_results_keep_recognizers_that_meet_their_thresholds():

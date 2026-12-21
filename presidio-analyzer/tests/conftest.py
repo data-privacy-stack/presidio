@@ -85,6 +85,24 @@ def spacy_nlp_engine(nlp_engines):
 
 
 @pytest.fixture(scope="session")
+def patient_name_spacy_engine() -> NlpEngine:
+    """A spaCy engine whose entity mapping renames PERSON to PATIENT_NAME."""
+    nlp_engine = NlpEngineProvider(
+        nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+            "ner_model_configuration": {
+                "model_to_presidio_entity_mapping": {
+                    "PERSON": "PATIENT_NAME",
+                    "GPE": "LOCATION",
+                }
+            },
+        }
+    ).create_engine()
+    return nlp_engine
+
+
+@pytest.fixture(scope="session")
 def nlp_recognizers() -> Dict[str, EntityRecognizer]:
     return {name: rec_cls() for name, rec_cls in NLP_RECOGNIZERS.items()}
 

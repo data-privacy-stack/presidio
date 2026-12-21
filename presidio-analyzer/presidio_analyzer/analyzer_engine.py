@@ -25,6 +25,7 @@ from presidio_analyzer.nlp_engine import (
     NlpEngineProvider,
     NoOpNlpEngine,
 )
+from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import (
     RecognizerRegistry,
     RecognizerRegistryProvider,
@@ -49,7 +50,9 @@ class AnalyzerEngine:
     :param registry: instance of type RecognizerRegistry. An empty registry is
     filled with the predefined recognizers, unless it was loaded from a
     configuration (for example by RecognizerRegistryProvider): then a ValueError
-    is raised, since the configuration loaded no recognizers.
+    is raised, since the configuration loaded no recognizers. If that
+    configuration lists an NLP recognizer only by name, the recognizer of
+    nlp_engine is added.
     :param nlp_engine: instance of type NlpEngine
     (for example SpacyNlpEngine)
     :param app_tracer: instance of type AppTracer, used to trace the logic
@@ -100,6 +103,22 @@ class AnalyzerEngine:
         if not self.nlp_engine.is_loaded():
             self.nlp_engine.load()
 
+        # getattr: a registry object may not inherit RecognizerRegistry.
+        if getattr(registry, "loaded_from_configuration", False):
+            if getattr(registry, "nlp_recognizer_from_engine", False) and not any(
+                isinstance(recognizer, SpacyRecognizer)
+                for recognizer in registry.recognizers
+            ):
+                registry.add_nlp_recognizer(nlp_engine=self.nlp_engine)
+            if not registry.recognizers:
+                raise ValueError(
+                    "The recognizer registry configuration loaded no recognizers. "
+                    "Check that its 'supported_languages' lists the languages to "
+                    "analyze, that 'supported_countries', if set, includes the "
+                    "countries of the recognizers you need, and that at least one "
+                    "recognizer is enabled."
+                )
+
         if not registry:
             logger.info("registry not provided, creating default.")
             provider = RecognizerRegistryProvider(
@@ -109,16 +128,6 @@ class AnalyzerEngine:
             registry.loaded_from_configuration = False
             registry.add_nlp_recognizer(nlp_engine=self.nlp_engine)
         else:
-            # getattr: a registry object may not inherit RecognizerRegistry.
-            configured = getattr(registry, "loaded_from_configuration", False)
-            if configured and not registry.recognizers:
-                raise ValueError(
-                    "The recognizer registry configuration loaded no recognizers. "
-                    "Check that its 'supported_languages' lists the languages to "
-                    "analyze, that 'supported_countries', if set, includes the "
-                    "countries of the recognizers you need, and that at least one "
-                    "recognizer is enabled."
-                )
             if Counter(registry.supported_languages) != Counter(
                 self.supported_languages
             ):

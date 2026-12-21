@@ -334,13 +334,14 @@ class RecognizerListLoader:
         Prepare kwargs for recognizer instantiation.
 
         Converts supported_entities -> supported_entity for a constructor that
-        declares only the singular key. Drops supported_entity, and
-        ``context``, when no constructor in the **kwargs-forwarding chain takes
-        it (see ``_reachable_init_param_names``), and supported_entities when
-        the constructor neither declares it nor takes **kwargs. A **kwargs
-        constructor gets the remaining entity key as configured (see
-        ``_instantiate_recognizer``). A key unreachable anywhere in the chain
-        logs a warning naming the class instead of failing silently.
+        declares the singular key when no constructor in the **kwargs-forwarding
+        chain takes the plural one (see ``_reachable_init_param_names``). Drops
+        supported_entity, and ``context``, when no constructor in that chain
+        takes it, and supported_entities when the constructor neither declares
+        it nor takes **kwargs. A **kwargs constructor gets the remaining entity
+        key as configured (see ``_instantiate_recognizer``). A key unreachable
+        anywhere in the chain logs a warning naming the class instead of
+        failing silently.
         """
         kwargs = {**recognizer_conf, **language_conf}
 
@@ -407,22 +408,18 @@ class RecognizerListLoader:
                     recognizer_cls.__name__,
                 )
 
-        # 1. Normalize the plural key when only the singular one is reachable.
-        # A constructor that declares supported_entity gets the first entity.
-        # A **kwargs constructor gets the list as configured, because it may
-        # read the key itself; _instantiate_recognizer converts the list only
-        # if construction rejects it. An empty list sets nothing.
+        # 1. Normalize the plural key for a constructor that declares the
+        # singular one: it gets the first entity. A **kwargs constructor gets
+        # the key as configured, even an empty list, because it may read the key
+        # itself; _instantiate_recognizer handles a key that is rejected.
         accepts_supported_entity = RecognizerListLoader.SUPPORTED_ENTITY in params
         if (
-            entity_singular_reachable
+            accepts_supported_entity
             and not entity_plural_reachable
             and RecognizerListLoader.SUPPORTED_ENTITIES in kwargs
         ):
-            supported_entities = kwargs[RecognizerListLoader.SUPPORTED_ENTITIES]
-            if not (isinstance(supported_entities, list) and supported_entities):
-                kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
-            elif accepts_supported_entity:
-                kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
+            supported_entities = kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
+            if isinstance(supported_entities, list) and supported_entities:
                 kwargs.setdefault(
                     RecognizerListLoader.SUPPORTED_ENTITY, supported_entities[0]
                 )
@@ -528,25 +525,46 @@ class RecognizerListLoader:
         recognizer_cls: Type[EntityRecognizer],
         kwargs: Dict[str, Any],
     ) -> Optional[str]:
-        """Return the forwarded entity key that Python refused to bind, if any.
+        """Return the forwarded entity key that a constructor refused, if any.
 
-        Python reports an argument it cannot bind, because no constructor takes
-        it or it is given twice, as "argument '<name>'". Only a key the class's
-        own constructor does not declare counts: it came from the
-        configuration through ``**kwargs``.
+        Python reports a keyword argument that a call cannot bind, because the
+        function doesn't take it or gets it twice, as "<function>() got an
+        unexpected keyword argument '<name>'" or "got multiple values for
+        [keyword] argument '<name>'". Only such an error from an ``__init__`` in
+        the class's MRO counts, for a key that the class's own constructor
+        doesn't declare: that key came from the configuration through
+        ``**kwargs``. Errors that the class raises itself, or that come from
+        other functions it calls, are not matched.
 
         :param error: The error raised while constructing the recognizer.
         :param recognizer_cls: The recognizer class being constructed.
         :param kwargs: The kwargs it was constructed with.
         """
         message = str(error)
+        constructors = tuple(
+            name
+            for klass in recognizer_cls.__mro__
+            if "__init__" in vars(klass)
+            for name in (
+                f"{klass.__qualname__}.__init__() got ",
+                f"{klass.__module__}.{klass.__qualname__}.__init__() got ",
+            )
+        )
+        if not message.startswith(constructors):
+            return None
+        declared = inspect.signature(recognizer_cls.__init__).parameters
         for key in (
             RecognizerListLoader.SUPPORTED_ENTITY,
             RecognizerListLoader.SUPPORTED_ENTITIES,
         ):
-            if key in kwargs and f"argument '{key}'" in message:
-                declared = inspect.signature(recognizer_cls.__init__).parameters
-                return None if key in declared else key
+            if key in kwargs and key not in declared:
+                for binding_error in (
+                    f"got an unexpected keyword argument '{key}'",
+                    f"got multiple values for keyword argument '{key}'",
+                    f"got multiple values for argument '{key}'",
+                ):
+                    if binding_error in message:
+                        return key
         return None
 
     @staticmethod

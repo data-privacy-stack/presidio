@@ -108,20 +108,6 @@ class ChildForwardsKwargs(StrictParent):
         super().__init__(**kwargs)
 
 
-class StrictSingularParent:
-    """Parent class that accepts only supported_entity (no **kwargs)."""
-
-    def __init__(self, supported_entity=None):
-        self.supported_entity = supported_entity
-
-
-class ChildForwardsKwargsToSingularParent(StrictSingularParent):
-    """Child class that accepts **kwargs and forwards to a singular-only parent."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-
 # Helper: partial to avoid passing empty lang_conf every time
 prepare = functools.partial(
     RecognizerListLoader._prepare_recognizer_kwargs, language_conf={}
@@ -639,61 +625,6 @@ def test_context_dropped_for_leaf_forwarding_kwargs_to_a_strict_parent(caplog):
     ChildForwardsKwargs(**kwargs)
 
 
-def test_plural_converted_to_singular_when_only_singular_is_reachable():
-    """A leaf forwarding **kwargs to a singular-only parent gets the
-    plural-to-singular conversion, not just the leaf's own signature.
-
-    Before this fix, the conversion (step 1) and the singular-drop safety net
-    (step 3) both looked only at the leaf's own signature. A leaf like
-    ``ChildForwardsKwargsToSingularParent`` declares neither key itself, so
-    the plural form was left unconverted and, because the leaf has
-    **kwargs, kept in the returned kwargs (the plural-compat rule) -- then
-    forwarded to ``StrictSingularParent``, which only accepts the singular
-    form, raising TypeError. Reproduced directly before this fix:
-    ``ChildForwardsKwargsToSingularParent(supported_entities=["PERSON"])``
-    raised "unexpected keyword argument 'supported_entities'". Asserted here
-    by actually constructing the class with the prepared kwargs.
-
-    The loader passes the list as configured, because a **kwargs leaf may
-    read ``supported_entities`` itself, and converts it when construction
-    rejects it.
-    """
-    kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
-        recognizer_conf={"supported_entities": ["PERSON"]},
-        language_conf={},
-        recognizer_cls=ChildForwardsKwargsToSingularParent,
-    )
-
-    recognizer = RecognizerListLoader._instantiate_recognizer(
-        ChildForwardsKwargsToSingularParent, kwargs
-    )
-
-    assert recognizer.supported_entity == "PERSON"
-
-
-def test_empty_plural_dropped_when_only_singular_is_reachable():
-    """An explicitly empty ``supported_entities`` list must still be dropped.
-
-    Before this fix, the plural key was only removed when the list was
-    truthy (``isinstance(x, list) and x``), so ``supported_entities: []``
-    left the plural key in the returned kwargs -- kept by the leaf's
-    **kwargs-compat filter (step 3) since the leaf itself declares neither
-    key -- and then forwarded to ``StrictSingularParent``, which does not
-    accept it. Reproduced directly before this fix:
-    ``ChildForwardsKwargsToSingularParent(supported_entities=[])`` raised
-    "unexpected keyword argument 'supported_entities'". Asserted here by
-    actually constructing the class with the prepared kwargs.
-    """
-    kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
-        recognizer_conf={"supported_entities": []},
-        language_conf={},
-        recognizer_cls=ChildForwardsKwargsToSingularParent,
-    )
-
-    assert kwargs == {}
-    ChildForwardsKwargsToSingularParent(**kwargs)
-
-
 def test_no_warning_when_entity_key_is_reachable_through_kwargs_forwarding(caplog):
     """A subclass whose own signature names neither entity key but forwards
     **kwargs to a parent that accepts one (StanzaRecognizer -> SpacyRecognizer)
@@ -852,13 +783,37 @@ class OwnEntityForwardsKwargsRecognizer(PatternRecognizer):
         )
 
 
+class EntityWithDefaultParentRecognizer(PatternRecognizer):
+    """Takes ``supported_entity``, with a default."""
+
+    def __init__(
+        self,
+        supported_entity="PARENT_ENTITY",
+        supported_language="en",
+        name=None,
+        context=None,
+    ):
+        super().__init__(
+            supported_entity=supported_entity,
+            patterns=[Pattern("fixed", r"\bFIX\d{4}\b", 0.5)],
+            supported_language=supported_language,
+            name=name,
+            context=context,
+        )
+
+
+class ForwardsKwargsToEntityParentRecognizer(EntityWithDefaultParentRecognizer):
+    """Forwards every keyword to a parent that takes ``supported_entity``."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
 class EntitiesFromKwargsRecognizer(FixedEntityParentRecognizer):
-    """Reads ``supported_entities`` from its keywords instead of forwarding it."""
+    """Reads ``supported_entities`` from its keywords; its parent takes no entity key."""
 
     def __init__(self, **kwargs):
         entities = kwargs.pop("supported_entities", ["PARENT_ENTITY"])
-        if len(entities) != 1:
-            raise TypeError("EntitiesFromKwargsRecognizer takes exactly one entity")
         super().__init__(entity_label=entities[0], **kwargs)
 
 
@@ -867,12 +822,59 @@ class EntitiesFromKwargsPatternRecognizer(PatternRecognizer):
 
     def __init__(self, supported_language="en", **kwargs):
         entities = kwargs.pop("supported_entities")
+        if len(entities) > 1:
+            raise TypeError("Expected one value for argument 'supported_entities'")
         super().__init__(
-            supported_entity=entities[0],
+            supported_entity=entities[0] if entities else "ANY_ENTITY",
             patterns=[Pattern("fixed", r"\bFIX\d{4}\b", 0.5)],
             supported_language=supported_language,
             **kwargs,
         )
+
+
+def _first_entity(values):
+    return values[0]
+
+
+class PassesEntitiesToHelperRecognizer(FixedEntityParentRecognizer):
+    """Passes its entities to a helper under a keyword the helper doesn't take."""
+
+    def __init__(self, **kwargs):
+        entity = _first_entity(supported_entities=kwargs.pop("supported_entities"))
+        super().__init__(entity_label=entity, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "entity_key,expected_entity",
+    [
+        ({"supported_entities": ["CONFIGURED"]}, "CONFIGURED"),
+        ({"supported_entity": "CONFIGURED"}, "CONFIGURED"),
+        ({"supported_entities": []}, "PARENT_ENTITY"),
+    ],
+)
+def test_kwargs_forwarder_gets_the_configured_entity_its_parent_takes(
+    entity_key, expected_entity
+):
+    """The parent takes only supported_entity: a configured list gives its first
+    entity, and an empty list leaves the parent's default.
+    """
+    recognizers = _build_registry(
+        [
+            {
+                "name": "ForwardsKwargsToEntityParentRecognizer",
+                "type": "predefined",
+                **entity_key,
+            }
+        ]
+    )
+
+    assert [recognizer.supported_entities for recognizer in recognizers] == [
+        [expected_entity]
+    ]
+    results = recognizers[0].analyze("Code FIX1234.", entities=[expected_entity])
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        (expected_entity, 5, 12, 0.5)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -917,35 +919,64 @@ def test_class_rejecting_the_configured_entity_key_loads_with_its_own_entity(
 
 
 @pytest.mark.parametrize(
-    "name", ["EntitiesFromKwargsRecognizer", "EntitiesFromKwargsPatternRecognizer"]
+    "name,supported_entities,expected_entity",
+    [
+        ("EntitiesFromKwargsRecognizer", ["CONFIGURED"], "CONFIGURED"),
+        ("EntitiesFromKwargsPatternRecognizer", ["CONFIGURED"], "CONFIGURED"),
+        ("EntitiesFromKwargsPatternRecognizer", [], "ANY_ENTITY"),
+    ],
 )
-def test_class_reading_entities_from_its_kwargs_gets_the_configured_entity(name):
+def test_class_reading_entities_from_its_kwargs_gets_the_configured_list(
+    name, supported_entities, expected_entity
+):
     """No constructor declares supported_entities, but the class reads the key
-    from its own **kwargs, so the configured entity applies.
+    from its own **kwargs, so it gets the configured list, even an empty one.
     """
     recognizers = _build_registry(
-        [{"name": name, "type": "predefined", "supported_entities": ["CONFIGURED"]}]
+        [
+            {
+                "name": name,
+                "type": "predefined",
+                "supported_entities": supported_entities,
+            }
+        ]
     )
 
     assert [recognizer.supported_entities for recognizer in recognizers] == [
-        ["CONFIGURED"]
+        [expected_entity]
     ]
 
 
-def test_class_rejecting_its_configured_entities_raises_its_own_error():
-    """A TypeError the class raises itself is not taken for a rejected key."""
+@pytest.mark.parametrize(
+    "name,expected_message",
+    [
+        (
+            "EntitiesFromKwargsPatternRecognizer",
+            "Expected one value for argument 'supported_entities'",
+        ),
+        (
+            "PassesEntitiesToHelperRecognizer",
+            "_first_entity() got an unexpected keyword argument 'supported_entities'",
+        ),
+    ],
+    ids=["raised_by_the_class", "raised_by_a_helper"],
+)
+def test_type_error_from_inside_the_class_is_raised_unchanged(name, expected_message):
+    """Only a constructor in the class's chain refusing the key counts as a
+    rejected entity key; other TypeErrors are not retried.
+    """
     with pytest.raises(TypeError) as exc_info:
         _build_registry(
             [
                 {
-                    "name": "EntitiesFromKwargsRecognizer",
+                    "name": name,
                     "type": "predefined",
                     "supported_entities": ["FIRST", "SECOND"],
                 }
             ]
         )
 
-    assert str(exc_info.value) == "EntitiesFromKwargsRecognizer takes exactly one entity"
+    assert str(exc_info.value) == expected_message
 
 
 def test_loader_builds_mapping_entries_that_are_not_dicts():
