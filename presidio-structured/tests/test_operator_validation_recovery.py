@@ -12,6 +12,7 @@ from presidio_structured.data.data_processors import (
 
 @pytest.mark.parametrize("kind", ["json", "pandas"])
 def test_when_valid_mask_then_expected_output_without_config_mutation(kind):
+    """Mask the requested characters without changing the caller’s configuration."""
     data = {"name": "Alpha", "email": "test@example.com"}
     if kind == "pandas":
         data = pd.DataFrame({key: [value] for key, value in data.items()})
@@ -30,6 +31,7 @@ def test_when_valid_mask_then_expected_output_without_config_mutation(kind):
 
 @pytest.mark.parametrize("kind", ["json", "pandas"])
 def test_when_invalid_later_operator_then_validation_precedes_any_mutation(kind):
+    """Reject an invalid mask before rewriting any field in the input."""
     original = {"name": "Alpha", "email": "test@example.com"}
     data = copy.deepcopy(original)
     if kind == "pandas":
@@ -49,31 +51,5 @@ def test_when_invalid_later_operator_then_validation_precedes_any_mutation(kind)
         processor.operate(data, analysis, operators)
     if kind == "json":
         assert data == before, "Invalid operator allowed earlier fields to be rewritten"
-    else:
-        pd.testing.assert_frame_equal(data, before)
-
-
-@pytest.mark.parametrize("kind", ["json", "pandas"])
-def test_when_invalid_later_operator_then_input_is_not_partly_rewritten(kind):
-    data = {"name": "Alpha", "email": "test@example.com"}
-    if kind == "pandas":
-        data = pd.DataFrame({key: [value] for key, value in data.items()})
-    before = copy.deepcopy(data)
-    processor = JsonDataProcessor() if kind == "json" else PandasDataProcessor()
-    analysis = StructuredAnalysis(
-        entity_mapping={"name": "PERSON", "email": "EMAIL_ADDRESS"}
-    )
-    operators = {
-        "PERSON": OperatorConfig("replace", {"new_value": "REDACTED"}),
-        "EMAIL_ADDRESS": OperatorConfig(
-            "mask", {"masking_char": "*", "from_end": False}
-        ),
-    }
-    try:
-        processor.operate(data, analysis, operators)
-    except (TypeError, InvalidParamError):
-        pass
-    if kind == "json":
-        assert data == before
     else:
         pd.testing.assert_frame_equal(data, before)
