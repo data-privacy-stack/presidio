@@ -1,7 +1,7 @@
 import datetime
 import logging
 import os
-from typing import TYPE_CHECKING, Dict, List, Optional
+from typing import TYPE_CHECKING, ClassVar, Dict, List, Optional
 
 import regex as re
 
@@ -46,6 +46,11 @@ class PatternRecognizer(LocalRecognizer):
     constructor kwarg; see :class:`EntityRecognizer` for the full
     reconciliation rules.
     """
+
+    #: The constructor parameter that sets ``global_regex_flags``. A registry
+    #: entry that sets it keeps its flags; other pattern recognizers get the
+    #: registry's ``global_regex_flags``.
+    REGEX_FLAGS_PARAMETER: ClassVar[str] = "global_regex_flags"
 
     def __init__(
         self,

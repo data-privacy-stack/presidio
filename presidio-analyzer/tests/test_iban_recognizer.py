@@ -473,3 +473,20 @@ def test_yaml_bos_eos_takes_only_regex_anchors():
         "Value error, 'bos_eos' takes only regex anchors: '^', '\\A' or '' before "
         "the IBAN, and '$', '\\Z' or '' after it."
     )
+
+
+def test_yaml_regex_flags_are_kept_over_the_registry_flags():
+    """regex_flags sets IbanRecognizer's flags, as global_regex_flags does for others."""
+    (recognizer,) = (
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "global_regex_flags": 26,
+                "recognizers": [{"name": "IbanRecognizer", "regex_flags": re.MULTILINE}],
+            }
+        )
+        .create_recognizer_registry()
+        .recognizers
+    )
+
+    assert recognizer.global_regex_flags == re.MULTILINE

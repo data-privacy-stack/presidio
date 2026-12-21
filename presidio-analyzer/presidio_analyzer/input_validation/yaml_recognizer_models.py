@@ -47,10 +47,15 @@ def _reject_normalize_text(entry: Any) -> None:
     :raises ValueError: If the entry sets normalize_text.
     """
     if isinstance(entry, dict) and "normalize_text" in entry:
+        # The name isn't validated yet, and a mistaken one may hold anything.
+        name = entry.get("name")
+        subject = (
+            f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
+        )
         raise ValueError(
-            f"Recognizer '{entry.get('name')}' sets 'normalize_text', which is "
-            "not a recognizer setting. Add a 'text_normalizer' section to the "
-            "analyzer configuration instead, next to 'context_aware_enhancer'."
+            f"{subject} sets 'normalize_text', which is not a recognizer setting. "
+            "Add a 'text_normalizer' section to the analyzer configuration "
+            "instead, next to 'context_aware_enhancer'."
         )
 
 

@@ -215,6 +215,21 @@ def test_strict_registry_rejects_an_unknown_key_while_parsing():
     )
 
 
+def test_unknown_key_message_does_not_repeat_a_name_that_is_not_text():
+    """A mistaken name may hold anything, such as a token."""
+    entry = {
+        "name": {"token": "hf_value-not-repeated"},
+        "class_name": "DerivedOptionRecognizer",
+        "custom_optino": "value",
+    }
+
+    assert _rejection(entry, strict=True) == (
+        "A DerivedOptionRecognizer entry doesn't take ['custom_optino']. Did you "
+        "mean 'custom_option' instead of 'custom_optino'? Accepted keys: "
+        f"{DERIVED_OPTION_KEYS}."
+    )
+
+
 def test_config_model_rules_validate_entries():
     recognizer = _build({"name": "ExclusiveOptionsRecognizer", "left": True})
 

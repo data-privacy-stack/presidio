@@ -544,6 +544,21 @@ def test_recognizer_level_normalize_text_points_to_analyzer_setting():
         )
 
 
+def test_normalize_text_error_does_not_repeat_a_name_that_is_not_text():
+    """A mistaken name may hold anything, such as a token."""
+    with pytest.raises(ValidationError) as error:
+        PredefinedRecognizerConfig(
+            name={"token": "hf_value-not-repeated"}, normalize_text=True
+        )
+
+    assert error.value.errors()[0]["msg"] == (
+        "Value error, A recognizer entry sets 'normalize_text', which is not a "
+        "recognizer setting. Add a 'text_normalizer' section to the analyzer "
+        "configuration instead, next to 'context_aware_enhancer'."
+    )
+    assert "hf_value-not-repeated" not in str(error.value)
+
+
 def test_recognizer_registry_config_valid_languages():
     """Test registry with valid languages."""
     config = RecognizerRegistryConfig(

@@ -9,16 +9,36 @@ try:
 except ImportError:
     TextAnalyticsClient = None
     AzureKeyCredential = None
+from pydantic import BaseModel, field_validator
+
 from presidio_analyzer import AnalysisExplanation, RecognizerResult, RemoteRecognizer
+from presidio_analyzer._model_options import is_malformed_secret
 from presidio_analyzer.nlp_engine import NlpArtifacts
 
 logger = logging.getLogger("presidio-analyzer")
+
+
+class AzureAILanguageRecognizerConfigRules(BaseModel):
+    """Rules for AzureAILanguageRecognizer registry entries that types can't express."""
+
+    @field_validator("azure_ai_key", check_fields=False)
+    @classmethod
+    def validate_azure_ai_key(cls, key: Optional[str]) -> Optional[str]:
+        """Reject a key that the HTTP client would repeat in its error messages."""
+        if is_malformed_secret(key):
+            raise ValueError(
+                "'azure_ai_key' has surrounding whitespace or control characters. "
+                "Remove them: the HTTP client would repeat such a key in its error "
+                "messages."
+            )
+        return key
 
 
 class AzureAILanguageRecognizer(RemoteRecognizer):
     """Wrapper for PII detection using Azure AI Language."""
 
     OPTIONAL_DEPENDENCY_MODULES = ("azure.ai.textanalytics", "azure.core.credentials")
+    CONFIG_MODEL = AzureAILanguageRecognizerConfigRules
 
     def __init__(
         self,

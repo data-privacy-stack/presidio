@@ -285,19 +285,30 @@ def _reject_repository_code(
         )
 
 
+def is_malformed_secret(value: Any) -> bool:
+    """Return True if a secret has surrounding whitespace or control characters.
+
+    Such a secret, for example a token or key read from a file with its final
+    newline, is invalid in an HTTP header, and the HTTP client repeats it in its
+    error.
+
+    :param value: The configured secret.
+    """
+    return isinstance(value, str) and (
+        value != value.strip() or not value.isprintable()
+    )
+
+
 def _reject_malformed_tokens(location: str, options: Mapping[str, Any]) -> None:
     """Raise if an access token has surrounding whitespace or control characters.
 
-    Such a token, for example one read from a file with its final newline, is
-    invalid in an HTTP header, and the HTTP client repeats it in its error.
+    See is_malformed_secret.
     """
     malformed = sorted(
         {
             key
             for key, value in _nested_options(options)
-            if key in TOKEN_OPTIONS
-            and isinstance(value, str)
-            and (value != value.strip() or not value.isprintable())
+            if key in TOKEN_OPTIONS and is_malformed_secret(value)
         }
     )
     if malformed:

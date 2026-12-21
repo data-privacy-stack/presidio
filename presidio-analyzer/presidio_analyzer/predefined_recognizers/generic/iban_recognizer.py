@@ -83,6 +83,7 @@ class IbanRecognizer(PatternRecognizer):
 
     CONTEXT = ["iban", "bank", "transaction"]
     CONFIG_MODEL = IbanRecognizerConfigRules
+    REGEX_FLAGS_PARAMETER = "regex_flags"
 
     LETTERS: Dict[int, str] = {
         ord(d): str(i) for i, d in enumerate(string.digits + string.ascii_uppercase)

@@ -720,11 +720,12 @@ class RecognizerListLoader:
     ) -> None:
         """Give a pattern recognizer the registry's regex flags.
 
-        An entry that sets its own ``global_regex_flags`` keeps them.
+        An entry that sets the recognizer's own flags
+        (``REGEX_FLAGS_PARAMETER``) keeps them.
         """
         if (
             isinstance(recognizer, PatternRecognizer)
-            and "global_regex_flags" not in recognizer_conf
+            and recognizer.REGEX_FLAGS_PARAMETER not in recognizer_conf
         ):
             recognizer.global_regex_flags = global_regex_flags
 

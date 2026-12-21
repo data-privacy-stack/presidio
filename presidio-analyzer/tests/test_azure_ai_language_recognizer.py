@@ -6,6 +6,7 @@ import pytest
 import dotenv
 
 from presidio_analyzer.predefined_recognizers import AzureAILanguageRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 dotenv.load_dotenv()
 
@@ -123,3 +124,33 @@ def test_context_is_accepted():
         ta_client=_mock_ta_client(), context=["patient", "record"]
     )
     assert recognizer.context == ["patient", "record"]
+
+
+def test_yaml_azure_ai_key_with_surrounding_whitespace_is_rejected():
+    """The HTTP client would repeat such a key in its error messages."""
+    pytest.importorskip("azure.ai.textanalytics")
+
+    def azure_registry(key):
+        return RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "recognizers": [
+                    {
+                        "name": "AzureAILanguageRecognizer",
+                        "azure_ai_key": key,
+                        "azure_ai_endpoint": "https://example.cognitiveservices.azure.com/",
+                    }
+                ],
+            }
+        )
+
+    (recognizer,) = azure_registry("key-0123").create_recognizer_registry().recognizers
+    assert isinstance(recognizer, AzureAILanguageRecognizer)
+    with pytest.raises(ValueError) as error:
+        azure_registry("key-0123\n")
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, 'azure_ai_key' has surrounding whitespace or control "
+        "characters. Remove them: the HTTP client would repeat such a key in its "
+        "error messages."
+    )
+    assert "key-0123" not in str(error.value)

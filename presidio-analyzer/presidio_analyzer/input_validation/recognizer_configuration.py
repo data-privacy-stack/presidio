@@ -392,7 +392,14 @@ def _unknown_keys_message(
     """Name the unknown keys, likely typos and the accepted keys, not values."""
     recognizer = model.recognizer_class.__name__
     accepted = sorted(model.model_fields)
-    message = f"{recognizer} entry '{entry.get('name')}' doesn't take {unknown}."
+    # The name isn't validated yet, and a mistaken one may hold anything.
+    name = entry.get("name")
+    subject = (
+        f"{recognizer} entry '{name}'"
+        if isinstance(name, str)
+        else f"A {recognizer} entry"
+    )
+    message = f"{subject} doesn't take {unknown}."
     for key in unknown:
         match = get_close_matches(str(key), accepted, n=1, cutoff=TYPO_CUTOFF)
         if match:
