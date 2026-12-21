@@ -16,6 +16,7 @@ from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
 from presidio_analyzer import LocalRecognizer, RecognizerResult
 from presidio_analyzer.predefined_recognizers import (
     CreditCardRecognizer,
+    PhoneRecognizer,
     UsSsnRecognizer,
 )
 from presidio_analyzer.predefined_recognizers.third_party.basic_langextract_recognizer import (  # noqa: E501
@@ -1673,3 +1674,21 @@ def test_custom_entry_keeps_its_own_regex_flags():
         (result.start, result.end, result.score)
         for result in recognizer.analyze("REF1234", entities=["REFERENCE"])
     ] == [(0, 7, 1.0)]
+
+
+def test_loader_passes_a_null_only_to_a_parameter_that_accepts_none():
+    phone, spacy = RecognizerListLoader.get(
+        [
+            {"name": "PhoneRecognizer", "type": "predefined", "supported_regions": None},
+            {
+                "name": "SpacyRecognizer",
+                "type": "predefined",
+                "date_time_digit_length_limit": None,
+            },
+        ],
+        ["en"],
+        26,
+    )
+
+    assert phone.supported_regions == PhoneRecognizer.DEFAULT_SUPPORTED_REGIONS
+    assert spacy.date_time_digit_length_limit is None

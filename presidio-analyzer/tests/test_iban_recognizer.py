@@ -459,11 +459,11 @@ def test_yaml_bos_eos_takes_only_regex_anchors():
             }
         )
 
-    (recognizer,) = iban_registry(["^", "$"]).create_recognizer_registry().recognizers
+    (recognizer,) = iban_registry(["\\A", "\\Z"]).create_recognizer_registry().recognizers
     results = recognizer.analyze(
         "My IBAN is GB82 WEST 1234 5698 7654 32 today", ["IBAN_CODE"]
     )
-    assert recognizer.BOSEOS == ("^", "$")
+    assert recognizer.BOSEOS == ("\\A", "\\Z")
     assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
         ("IBAN_CODE", 11, 38, 1.0)
     ]

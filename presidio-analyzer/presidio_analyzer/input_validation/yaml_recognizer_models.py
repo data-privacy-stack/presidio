@@ -20,9 +20,11 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
     StrictBool,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -37,6 +39,15 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
 _OPTION_BLOCKS = ("model_kwargs", "predict_kwargs", "tokenizer_kwargs")
 
 
+def _entry_subject(entry: Dict[Any, Any]) -> str:
+    """Name a recognizer entry in a message, by its name only if that's text.
+
+    The name isn't validated yet, and a mistaken one may hold anything.
+    """
+    name = entry.get("name")
+    return f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
+
+
 def _reject_normalize_text(entry: Any) -> None:
     """Point to the analyzer setting when a recognizer entry sets normalize_text.
 
@@ -47,13 +58,9 @@ def _reject_normalize_text(entry: Any) -> None:
     :raises ValueError: If the entry sets normalize_text.
     """
     if isinstance(entry, dict) and "normalize_text" in entry:
-        # The name isn't validated yet, and a mistaken one may hold anything.
-        name = entry.get("name")
-        subject = (
-            f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
-        )
         raise ValueError(
-            f"{subject} sets 'normalize_text', which is not a recognizer setting. "
+            f"{_entry_subject(entry)} sets 'normalize_text', which is not a "
+            "recognizer setting. "
             "Add a 'text_normalizer' section to the analyzer configuration "
             "instead, next to 'context_aware_enhancer'."
         )
@@ -165,7 +172,8 @@ class BaseRecognizerConfig(BaseModel):
     @classmethod
     def validate_single_language(cls, v: Optional[str]) -> Optional[str]:
         """Validate single language code format."""
-        validate_language_codes([v])
+        if v is not None:
+            validate_language_codes([v])
         return v
 
     @model_validator(mode="after")
@@ -236,6 +244,11 @@ class TextChunkerConfig(BaseModel):
     tokenizer: Optional[Any] = Field(None, description="Tokenizer name or instance")
     max_tokens: Optional[int] = Field(None, description="Max tokens per chunk")
     overlap_tokens: Optional[int] = Field(None, description="Token overlap")
+
+    @model_serializer(mode="wrap")
+    def drop_unset_parameters(self, handler: SerializerFunctionWrapHandler):
+        """Leave out the parameters that are None: the chunker's defaults apply."""
+        return {key: value for key, value in handler(self).items() if value is not None}
 
     @model_validator(mode="after")
     def validate_params_match_chunker_type(self):
@@ -845,11 +858,17 @@ class RecognizerRegistryConfig(BaseModel):
                 "Found an empty recognizers list."
             )
 
+        strict = info.data.get("strict", False)
         parsed_recognizers = []
         for recognizer in recognizers:
             if isinstance(recognizer, str):
                 parsed_recognizers.append(recognizer)
                 continue
+
+            if strict and isinstance(recognizer, BaseRecognizerConfig):
+                # Validated again from what it sets, so that strict applies to
+                # an entry built in Python as well.
+                recognizer = recognizer.model_dump(exclude_unset=True)
 
             if isinstance(recognizer, dict):
                 recognizer = recognizer.copy()
@@ -860,7 +879,7 @@ class RecognizerRegistryConfig(BaseModel):
                     "patterns" in recognizer or "deny_list" in recognizer
                 ):
                     raise ValueError(
-                        f"Recognizer '{recognizer.get('name')}' is marked "
+                        f"{_entry_subject(recognizer)} is marked "
                         f"as 'predefined' but contains 'patterns' or 'deny_list' "
                         f"which are only valid for custom recognizers. "
                         f"Either use type: 'custom' or remove these fields."
@@ -907,9 +926,7 @@ class RecognizerRegistryConfig(BaseModel):
                         f"Must be 'predefined' or 'custom'."
                     )
                 parsed_recognizers.append(
-                    validate_recognizer_entry(
-                        model, recognizer, strict=info.data.get("strict", False)
-                    )
+                    validate_recognizer_entry(model, recognizer, strict=strict)
                 )
                 continue
 

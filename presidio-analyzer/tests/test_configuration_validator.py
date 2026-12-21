@@ -832,3 +832,44 @@ def test_when_context_aware_enhancer_section_is_not_a_dict_then_raises(
     assert "context_aware_enhancer configuration must be a dictionary" in str(
         exc_info.value
     )
+
+
+def test_validated_configuration_validates_again_unchanged():
+    configuration = {
+        "supported_languages": ["en"],
+        "recognizers": [
+            {"name": "CreditCardRecognizer"},
+            {
+                "name": "HuggingFaceNerRecognizer",
+                "model_name": "dslim/bert-base-NER",
+                "supported_entities": ["PERSON"],
+            },
+        ],
+    }
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        configuration
+    )
+
+    assert (
+        ConfigurationValidator.validate_recognizer_registry_configuration(validated)
+        == validated
+    )
+
+
+def test_validated_text_chunker_has_only_the_parameters_it_sets():
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        {
+            "supported_languages": ["en"],
+            "recognizers": [
+                {
+                    "name": "GLiNERRecognizer",
+                    "text_chunker": {"chunker_type": "character", "chunk_size": 200},
+                }
+            ],
+        }
+    )
+
+    assert validated["recognizers"][0]["text_chunker"] == {
+        "chunker_type": "character",
+        "chunk_size": 200,
+    }

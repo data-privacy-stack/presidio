@@ -11,6 +11,7 @@ from presidio_analyzer.predefined_recognizers import (
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
     BaseRecognizerConfig,
     CustomRecognizerConfig,
+    HuggingFaceRecognizerConfig,
     LangExtractRecognizerConfig,
     LanguageContextConfig,
     PredefinedRecognizerConfig,
@@ -544,19 +545,48 @@ def test_recognizer_level_normalize_text_points_to_analyzer_setting():
         )
 
 
-def test_normalize_text_error_does_not_repeat_a_name_that_is_not_text():
+@pytest.mark.parametrize(
+    "entry, message",
+    [
+        (
+            {"normalize_text": True},
+            "A recognizer entry sets 'normalize_text', which is not a recognizer "
+            "setting. Add a 'text_normalizer' section to the analyzer "
+            "configuration instead, next to 'context_aware_enhancer'.",
+        ),
+        (
+            {"type": "predefined", "deny_list": ["x"]},
+            "A recognizer entry is marked as 'predefined' but contains 'patterns' "
+            "or 'deny_list' which are only valid for custom recognizers. Either "
+            "use type: 'custom' or remove these fields.",
+        ),
+    ],
+)
+def test_entry_errors_do_not_repeat_a_name_that_is_not_text(entry, message):
     """A mistaken name may hold anything, such as a token."""
     with pytest.raises(ValidationError) as error:
-        PredefinedRecognizerConfig(
-            name={"token": "hf_value-not-repeated"}, normalize_text=True
+        RecognizerRegistryConfig(
+            recognizers=[{"name": {"token": "hf_value-not-repeated"}, **entry}]
         )
 
-    assert error.value.errors()[0]["msg"] == (
-        "Value error, A recognizer entry sets 'normalize_text', which is not a "
-        "recognizer setting. Add a 'text_normalizer' section to the analyzer "
-        "configuration instead, next to 'context_aware_enhancer'."
-    )
+    assert error.value.errors()[0]["msg"] == f"Value error, {message}"
     assert "hf_value-not-repeated" not in str(error.value)
+
+
+def test_strict_registry_checks_entries_built_in_python():
+    entry = HuggingFaceRecognizerConfig(
+        name="HuggingFaceNerRecognizer", model_name="dslim/bert-base-NER", thresold=0.5
+    )
+
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(strict=True, recognizers=[entry])
+
+    accepted = sorted(derive_config_model(HuggingFaceNerRecognizer).model_fields)
+    assert error.value.errors()[0]["msg"] == (
+        "Value error, HuggingFaceNerRecognizer entry 'HuggingFaceNerRecognizer' "
+        "doesn't take ['thresold']. Did you mean 'threshold' instead of "
+        f"'thresold'? Accepted keys: {accepted}."
+    )
 
 
 def test_recognizer_registry_config_valid_languages():

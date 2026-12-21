@@ -353,14 +353,18 @@ class RecognizerListLoader:
         """
         kwargs = {**recognizer_conf, **language_conf}
 
-        # A null registry key means the entry doesn't set it, so the constructor
-        # keeps its default. Other keys reach the constructor as configured: the
-        # configuration layer keeps a null only for a parameter that accepts None.
-        kwargs = {
-            k: v
-            for k, v in kwargs.items()
-            if v is not None or k not in RecognizerListLoader._REGISTRY_KEYS
-        }
+        # Imported here: the configuration layer builds on this module.
+        from presidio_analyzer.input_validation.recognizer_configuration import (
+            nullable_settings,
+        )
+
+        # A null registry key means the entry doesn't set it, and a null for a
+        # parameter that doesn't accept None keeps its default, as the
+        # configuration layer does. Other nulls reach the constructor.
+        nullable = (
+            nullable_settings(recognizer_cls) - RecognizerListLoader._REGISTRY_KEYS
+        )
+        kwargs = {k: v for k, v in kwargs.items() if v is not None or k in nullable}
 
         try:
             params = inspect.signature(recognizer_cls.__init__).parameters

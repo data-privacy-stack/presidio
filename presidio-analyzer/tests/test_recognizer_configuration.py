@@ -2,11 +2,16 @@
 
 import enum
 import logging
-from typing import Set, Tuple
+import pickle
+from typing import Optional, Set, Tuple
 
 import pytest
+import yaml
 from presidio_analyzer import PatternRecognizer
-from presidio_analyzer.input_validation import derive_config_model
+from presidio_analyzer.input_validation import (
+    RecognizerRegistryConfig,
+    derive_config_model,
+)
 from presidio_analyzer.predefined_recognizers import CreditCardRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from pydantic import BaseModel, model_validator
@@ -83,6 +88,55 @@ class AnnotatedOptionsRecognizer(DerivedOptionRecognizer):
         self.pairs = pairs
         self.labels = labels
         self.speed = speed
+        self.unresolved = unresolved
+        super().__init__(**kwargs)
+
+
+class RequiredOptionRecognizer(DerivedOptionRecognizer):
+    """Has an option without a default."""
+
+    def __init__(self, required_option, **kwargs):
+        self.required_option = required_option
+        super().__init__(**kwargs)
+
+
+class BindingOptionRecognizer(RequiredOptionRecognizer):
+    """Sets its parent's required option and passes the rest on."""
+
+    def __init__(self, **kwargs):
+        super().__init__(required_option="bound", **kwargs)
+
+
+class RemoteCodeOptionRecognizer(DerivedOptionRecognizer):
+    """Takes trust_remote_code with a plain bool annotation."""
+
+    def __init__(self, trust_remote_code: bool = False, **kwargs):
+        self.trust_remote_code = trust_remote_code
+        super().__init__(**kwargs)
+
+
+# The class of an optional dependency that isn't installed.
+MissingClient = None
+
+
+class ClientOptionRecognizer(DerivedOptionRecognizer):
+    """Takes a client whose class comes from an optional dependency."""
+
+    def __init__(self, client: Optional["MissingClient"] = None, **kwargs):
+        self.client = client
+        super().__init__(**kwargs)
+
+
+class TextAnnotatedOptionsRecognizer(DerivedOptionRecognizer):
+    """Annotations written as text, as with from __future__ import annotations."""
+
+    def __init__(
+        self,
+        ratio: "float" = 0.5,
+        unresolved: "NotImportedAtRuntime" = None,  # noqa: F821
+        **kwargs,
+    ):
+        self.ratio = ratio
         self.unresolved = unresolved
         super().__init__(**kwargs)
 
@@ -293,9 +347,15 @@ def test_custom_entry_sets_pattern_recognizer_parameters():
 
 
 def test_enabled_entry_must_set_the_parameters_without_a_default():
-    entry = {"name": "ZaPhoneNumberRecognizer", "supported_entity": "ZA_PHONE"}
+    entry = {"name": "ZaPhoneNumberRecognizer"}
 
     assert _rejection(entry) == (
+        "ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' doesn't set "
+        "['supported_entity', 'target_classification'], which "
+        "ZaPhoneNumberRecognizer requires."
+    )
+    # Either entity key sets the entity.
+    assert _rejection({**entry, "supported_entities": ["ZA_PHONE"]}) == (
         "ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' doesn't set "
         "['target_classification'], which ZaPhoneNumberRecognizer requires."
     )
@@ -310,3 +370,54 @@ def test_predefined_entry_model_leaves_out_custom_only_settings():
     assert {"patterns", "deny_list"}.isdisjoint(
         derive_config_model(CreditCardRecognizer).model_fields
     )
+
+
+def test_parent_parameter_set_by_a_forwarding_constructor_is_not_required():
+    assert _build({"name": "BindingOptionRecognizer"}).required_option == "bound"
+
+
+def test_trust_remote_code_takes_only_a_yaml_boolean():
+    entry = {"name": "RemoteCodeOptionRecognizer"}
+
+    assert _build({**entry, "trust_remote_code": True}).trust_remote_code is True
+    assert _rejection({**entry, "trust_remote_code": "false"}) == (
+        "Input should be a valid boolean"
+    )
+
+
+def test_entry_key_that_is_not_text_is_rejected():
+    entry = yaml.safe_load("name: DerivedOptionRecognizer\non: false\n")
+
+    assert _rejection(entry) == (
+        "DerivedOptionRecognizer entry 'DerivedOptionRecognizer' has keys that "
+        "aren't text: [True]. Quote them: YAML reads unquoted on, off, yes and no "
+        "as booleans."
+    )
+
+
+def test_validated_configuration_can_be_pickled():
+    configuration = RecognizerRegistryConfig(
+        supported_languages=["en"],
+        recognizers=[
+            {"name": "CreditCardRecognizer", "replacement_pairs": [["-", ""]]},
+            {"name": "zip", "supported_entity": "ZIP", "deny_list": ["12345"]},
+        ],
+    )
+
+    assert pickle.loads(pickle.dumps(configuration)) == configuration
+
+
+def test_class_typed_setting_takes_any_value_without_its_optional_dependency():
+    client = object()
+
+    assert _build({"name": "ClientOptionRecognizer", "client": client}).client is client
+
+
+def test_annotation_that_cannot_be_resolved_leaves_the_others_typed():
+    entry = {"name": "TextAnnotatedOptionsRecognizer"}
+
+    assert _rejection({**entry, "ratio": "not-numeric"}) == (
+        "Input should be a valid number, unable to parse string as a number"
+    )
+    # A null for a parameter that doesn't accept None keeps its default.
+    assert _build({**entry, "ratio": None}).ratio == 0.5

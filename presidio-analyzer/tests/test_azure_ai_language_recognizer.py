@@ -153,4 +153,4 @@ def test_yaml_azure_ai_key_with_surrounding_whitespace_is_rejected():
         "characters. Remove them: the HTTP client would repeat such a key in its "
         "error messages."
     )
-    assert "key-0123" not in str(error.value)
+    assert "key-0123" not in f"{error.value} {error.value.__cause__}"
