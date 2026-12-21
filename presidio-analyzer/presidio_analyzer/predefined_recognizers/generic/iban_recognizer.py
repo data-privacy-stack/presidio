@@ -4,6 +4,7 @@ import string
 from typing import Dict, List, Optional, Tuple
 
 import regex as re
+from pydantic import BaseModel, field_validator
 
 from presidio_analyzer import (
     EntityRecognizer,
@@ -21,6 +22,26 @@ from presidio_analyzer.predefined_recognizers.generic.iban_patterns import (
 logger = logging.getLogger("presidio-analyzer")
 
 REGEX_TIMEOUT_SECONDS = int(os.environ.get("REGEX_TIMEOUT_SECONDS", 60))
+
+# The anchors bos_eos can take from a registry entry, before and after the IBAN.
+_START_ANCHORS = ("", BOS, r"\A")
+_END_ANCHORS = ("", EOS, r"\Z")
+
+
+class IbanRecognizerConfigRules(BaseModel):
+    """Rules for IbanRecognizer registry entries that types can't express."""
+
+    @field_validator("bos_eos", check_fields=False)
+    @classmethod
+    def validate_bos_eos(cls, bos_eos: Tuple[str, str]) -> Tuple[str, str]:
+        """Accept only anchors: bos_eos becomes part of a regular expression."""
+        if bos_eos[0] not in _START_ANCHORS or bos_eos[1] not in _END_ANCHORS:
+            raise ValueError(
+                "'bos_eos' takes only regex anchors: '^', '\\A' or '' before the "
+                "IBAN, and '$', '\\Z' or '' after it."
+            )
+        return bos_eos
+
 
 class IbanRecognizer(PatternRecognizer):
     """
@@ -61,6 +82,7 @@ class IbanRecognizer(PatternRecognizer):
     ]
 
     CONTEXT = ["iban", "bank", "transaction"]
+    CONFIG_MODEL = IbanRecognizerConfigRules
 
     LETTERS: Dict[int, str] = {
         ord(d): str(i) for i, d in enumerate(string.digits + string.ascii_uppercase)

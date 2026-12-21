@@ -6,6 +6,7 @@ import pytest
 
 from tests import assert_result
 from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -443,3 +444,32 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+def test_yaml_bos_eos_takes_only_regex_anchors():
+    """bos_eos becomes part of a regex, so YAML may set only anchors."""
+
+    def iban_registry(bos_eos):
+        return RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "recognizers": [
+                    {"name": "IbanRecognizer", "exact_match": True, "bos_eos": bos_eos}
+                ],
+            }
+        )
+
+    (recognizer,) = iban_registry(["^", "$"]).create_recognizer_registry().recognizers
+    results = recognizer.analyze(
+        "My IBAN is GB82 WEST 1234 5698 7654 32 today", ["IBAN_CODE"]
+    )
+    assert recognizer.BOSEOS == ("^", "$")
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("IBAN_CODE", 11, 38, 1.0)
+    ]
+    with pytest.raises(ValueError) as error:
+        iban_registry(["(a+)+", "$"])
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, 'bos_eos' takes only regex anchors: '^', '\\A' or '' before "
+        "the IBAN, and '$', '\\Z' or '' after it."
+    )
