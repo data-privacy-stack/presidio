@@ -933,11 +933,21 @@ def _provider_registry(recognizers, nlp_engine, **settings):
     ).create_recognizer_registry()
 
 
-def test_disabled_entry_removes_only_the_recognizer_it_names(en_es_spacy_engine):
+@pytest.mark.parametrize(
+    "disabled_entry",
+    [
+        {"name": "CreditCardRecognizer", "enabled": False},
+        {"class_name": "CreditCardRecognizer", "enabled": False},
+    ],
+    ids=["named", "derived-name"],
+)
+def test_disabled_entry_removes_only_the_recognizer_it_names(
+    en_es_spacy_engine, disabled_entry
+):
     """Another instance of the disabled entry's class stays."""
     registry = _provider_registry(
         [
-            {"name": "CreditCardRecognizer", "enabled": False},
+            disabled_entry,
             {"name": "MyCards", "class_name": "CreditCardRecognizer"},
         ],
         en_es_spacy_engine,
