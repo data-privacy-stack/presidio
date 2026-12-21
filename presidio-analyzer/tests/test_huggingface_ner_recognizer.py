@@ -972,17 +972,25 @@ def test_hf_option_block_cannot_set_what_the_recognizer_sets(
 
 @pytest.mark.usefixtures("hf_must_not_load")
 @pytest.mark.parametrize("source", ["python", "yaml"])
-def test_hf_nested_model_kwargs_cannot_set_device_map(source):
-    # transformers can't move a model loaded with a device_map to ``device``.
+@pytest.mark.parametrize(
+    "key,message",
+    [
+        # transformers can't move a model loaded with a device_map to ``device``.
+        ("device_map", CONFLICTS_WITH_RECOGNIZER),
+        ("threshold", NAMED_IN_BLOCK),
+        ("predict_kwargs", NAMED_IN_BLOCK),
+    ],
+)
+def test_hf_nested_model_kwargs_cannot_set_what_the_recognizer_sets(
+    source, key, message
+):
     options = {
         "model_name": "example/model",
-        "model_kwargs": {"model_kwargs": {"device_map": "auto"}},
+        "model_kwargs": {"model_kwargs": {key: "sentinel"}},
     }
 
-    assert _hf_option_error(source, options) == (
-        "HuggingFaceNerRecognizer.model_kwargs.model_kwargs sets ['device_map'], "
-        "which conflict with the arguments HuggingFaceNerRecognizer passes to the "
-        "library. Remove them from model_kwargs.model_kwargs."
+    assert _hf_option_error(source, options) == message.format(
+        block="model_kwargs.model_kwargs", key=key
     )
 
 
@@ -1025,22 +1033,34 @@ def test_hf_flat_options_warn_and_are_ignored(hf_library, caplog, source):
     assert "value-must-not-be-logged" not in caplog.text
 
 
-def test_hf_prediction_option_rejected_by_the_pipeline_raises(hf_library):
-    recognizer = HuggingFaceNerRecognizer(
-        model_name="example/model",
-        device="cpu",
-        predict_kwargs={"unknown_option": True},
-    )
+@pytest.mark.parametrize(
+    "stage,block,call",
+    [
+        ("load", "model_kwargs", "transformers.pipeline"),
+        ("predict", "predict_kwargs", "the pipeline call"),
+    ],
+)
+def test_hf_library_type_error_names_the_recognizer_and_block_keys(
+    hf_library, stage, block, call
+):
     rejection = TypeError("got an unexpected keyword argument 'unknown_option'")
-    hf_library.return_value.side_effect = rejection
+    if stage == "load":
+        hf_library.side_effect = rejection
+    else:
+        hf_library.return_value.side_effect = rejection
 
     with pytest.raises(TypeError) as error:
+        recognizer = HuggingFaceNerRecognizer(
+            model_name="example/model",
+            device="cpu",
+            **{block: {"unknown_option": True}},
+        )
         recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
 
     assert str(error.value) == (
-        "HuggingFaceNerRecognizer 'HuggingFaceNerRecognizer': the pipeline call "
-        "raised a TypeError with predict_kwargs ['unknown_option']. Check that the "
-        "installed transformers version accepts these options."
+        f"HuggingFaceNerRecognizer 'HuggingFaceNerRecognizer': {call} raised a "
+        f"TypeError with {block} ['unknown_option']. Check that the installed "
+        "library version accepts these options."
     )
     assert error.value.__cause__ is rejection
 
@@ -1073,6 +1093,7 @@ def test_hf_pipeline_failure_other_than_rejected_prediction_options_skips_chunk(
         ("model_kwargs", {"trust_remote_code": False}),
         # transformers passes its own model_kwargs on to from_pretrained.
         ("model_kwargs", {"model_kwargs": {"trust_remote_code": True}}),
+        ("model_kwargs", {"model_kwargs": {"options": [{"trust_remote_code": True}]}}),
         ("predict_kwargs", {"trust_remote_code": True}),
     ],
 )

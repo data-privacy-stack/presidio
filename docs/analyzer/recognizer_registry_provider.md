@@ -170,9 +170,10 @@ options to the library they wrap:
 Presidio passes the options on as they are, and the library checks them. A
 block can't set something the recognizer already sets, such as `threshold`,
 `device` or the model: such an entry fails to load, with an error that names
-the key and the block. If the pipeline call doesn't take an option name in
-`predict_kwargs` (a `TypeError`), `HuggingFaceNerRecognizer` raises the error
-instead of skipping the text.
+the key and the block. If the library raises a `TypeError` for a call that got
+a block, usually for an option name it doesn't take, the error names the
+recognizer and the block's keys. For `predict_kwargs` on
+`HuggingFaceNerRecognizer`, that error is raised instead of skipping the text.
 
 Some options let a model repository run its own code on your machine.
 `trust_remote_code` is never accepted inside a block: `HuggingFaceNerRecognizer`
@@ -193,9 +194,10 @@ reach `GLiNER.from_pretrained`, with a deprecation warning: move them into
 ignores options outside its blocks, also with a deprecation warning.
 
 `BasicLangExtractRecognizer` reads its model and extraction options from its own
-configuration file, set with `config_path`, under `langextract.model.provider`
-(`kwargs`, `extract_params` and `language_model_params`). It ignores other
-options on its entry, with a warning that names the file to edit.
+configuration file, set with `config_path`: the model under `langextract.model`,
+provider options under `langextract.model.provider` (`kwargs`, `extract_params`
+and `language_model_params`), and detection settings under `lm_recognizer`. It
+ignores other options on its entry, with a warning that names the file to edit.
 `AzureOpenAILangExtractRecognizer` takes its Azure settings on the entry itself
 and rejects options it doesn't know.
 

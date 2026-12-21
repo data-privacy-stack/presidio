@@ -92,23 +92,7 @@ def validate_model_options(
         _reject_repository_code(
             recognizer_cls, f"{name}.{block}", options, parameters, trust_remote_code
         )
-        # A block the library itself takes inside this one, declared in the
-        # reserved keys as "<block>.<key>", may share a recognizer parameter's
-        # name: transformers.pipeline has a model_kwargs argument of its own.
-        nested = {
-            path.split(".", 1)[1] for path in reserved if path.startswith(f"{block}.")
-        }
-        named = sorted(set(options) & (parameters - nested))
-        if named:
-            raise ValueError(
-                f"{name}.{block} sets {named}, which {name} takes as its own "
-                f"parameters. Set them on the recognizer, not inside {block}."
-            )
-        _reject_reserved(name, block, options, reserved)
-        for key in sorted(nested):
-            if options.get(key) is not None:
-                _require_mapping(f"{name}.{block}.{key}", options[key])
-                _reject_reserved(name, f"{block}.{key}", options[key], reserved)
+        _check_block(name, block, options, parameters, reserved)
 
     legacy = dict(legacy_kwargs or {})
     if not legacy:
@@ -129,6 +113,64 @@ def validate_model_options(
             f"arguments {name} passes to the library. Use the recognizer's own "
             "settings instead."
         )
+
+
+def _check_block(
+    name: str,
+    path: str,
+    options: Mapping[str, Any],
+    parameters: Set[str],
+    reserved: Mapping[str, Any],
+) -> None:
+    """Raise if a block, or a block nested in it, sets a key it can't set."""
+    _require_mapping(f"{name}.{path}", options)
+    # A block the library itself takes inside this one, declared in the
+    # reserved keys as "<path>.<key>", may share a recognizer parameter's name:
+    # transformers.pipeline has a model_kwargs argument of its own.
+    prefix = f"{path}."
+    nested = {
+        declared[len(prefix) :]
+        for declared in reserved
+        if declared.startswith(prefix) and "." not in declared[len(prefix) :]
+    }
+    named = sorted(set(options) & (parameters - nested))
+    if named:
+        raise ValueError(
+            f"{name}.{path} sets {named}, which {name} takes as its own "
+            f"parameters. Set them on the recognizer, not inside {path}."
+        )
+    _reject_reserved(name, path, options, reserved)
+    for key in sorted(nested):
+        if options.get(key) is not None:
+            _check_block(name, f"{path}.{key}", options[key], parameters, reserved)
+
+
+def raise_for_rejected_options(
+    error: Exception,
+    recognizer: Any,
+    call: str,
+    block: str,
+    options: Mapping[str, Any],
+) -> None:
+    """Raise a clearer error when a library call rejects options from a block.
+
+    A TypeError from a library call that received options most likely means
+    the library doesn't take one of them. It's raised again with the
+    recognizer's name and the block's keys, never their values.
+
+    :param error: The error that the library call raised.
+    :param recognizer: The recognizer that made the call.
+    :param call: The library call, as shown to users.
+    :param block: The block that the options come from.
+    :param options: The options that the call received.
+    :raises TypeError: If error is a TypeError and options isn't empty.
+    """
+    if isinstance(error, TypeError) and options:
+        raise TypeError(
+            f"{type(recognizer).__name__} '{recognizer.name}': {call} raised a "
+            f"TypeError with {block} {sorted(options)}. Check that the installed "
+            "library version accepts these options."
+        ) from error
 
 
 def _require_mapping(location: str, options: Any) -> None:
@@ -245,15 +287,22 @@ def _runs_repository_code(key: str, value: Any) -> bool:
 
 
 def _nested_options(options: Mapping[str, Any]) -> Iterator[Tuple[str, Any]]:
-    """Yield the key and value of every option, including nested mappings."""
+    """Yield the key and value of every option, also inside nested containers.
+
+    Nested mappings and the mappings inside lists are searched as well.
+    """
     pending, seen = [options], set()
     while pending:
-        mapping = pending.pop()
-        # YAML aliases can make a mapping contain itself.
-        if id(mapping) in seen:
+        container = pending.pop()
+        # YAML aliases can make a container contain itself.
+        if id(container) in seen:
             continue
-        seen.add(id(mapping))
-        for key, value in mapping.items():
-            yield key, value
-            if isinstance(value, Mapping):
-                pending.append(value)
+        seen.add(id(container))
+        if isinstance(container, Mapping):
+            yield from container.items()
+            values = container.values()
+        else:
+            values = container
+        pending.extend(
+            value for value in values if isinstance(value, (Mapping, list, tuple))
+        )

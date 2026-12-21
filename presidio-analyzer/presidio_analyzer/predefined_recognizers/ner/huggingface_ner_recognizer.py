@@ -24,7 +24,11 @@ from presidio_analyzer import (
     LocalRecognizer,
     RecognizerResult,
 )
-from presidio_analyzer._model_options import validate_model_options, warn_legacy_options
+from presidio_analyzer._model_options import (
+    raise_for_rejected_options,
+    validate_model_options,
+    warn_legacy_options,
+)
 from presidio_analyzer.chunkers import (
     BaseTextChunker,
     CharacterBasedTextChunker,
@@ -365,8 +369,11 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
                 **pipeline_options,
             )
             logger.info(f"Successfully loaded {self.model_name}")
-        except Exception:
+        except Exception as error:
             logger.exception(f"Failed to load model {self.model_name}")
+            raise_for_rejected_options(
+                error, self, "transformers.pipeline", "model_kwargs", self.model_kwargs
+            )
             raise
 
         # Resolve deferred tokenizer chunker using the pipeline's tokenizer
@@ -408,13 +415,9 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         except Exception as e:
             # With predict_kwargs, a TypeError most likely means the pipeline
             # rejects one of them, which would skip every chunk without notice.
-            if isinstance(e, TypeError) and self.predict_kwargs:
-                raise TypeError(
-                    f"{type(self).__name__} '{self.name}': the pipeline call "
-                    f"raised a TypeError with predict_kwargs "
-                    f"{sorted(self.predict_kwargs)}. Check that the installed "
-                    "transformers version accepts these options."
-                ) from e
+            raise_for_rejected_options(
+                e, self, "the pipeline call", "predict_kwargs", self.predict_kwargs
+            )
             logger.warning(f"NER prediction failed for chunk: {e}", exc_info=True)
             return []
 

@@ -64,9 +64,10 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
         warn_legacy_options(
             type(self),
             ignored,
-            "It ignores them; set LangExtract options under "
+            f"It ignores them; set LangExtract options in {config_file}. The model "
+            "goes under langextract.model, provider options under "
             "langextract.model.provider (kwargs, extract_params or "
-            f"language_model_params) in {config_file}.",
+            "language_model_params), and detection settings under lm_recognizer.",
             receiver=BasicLangExtractRecognizer,
         )
         if context:

@@ -7,7 +7,11 @@ from presidio_analyzer import (
     LocalRecognizer,
     RecognizerResult,
 )
-from presidio_analyzer._model_options import validate_model_options, warn_legacy_options
+from presidio_analyzer._model_options import (
+    raise_for_rejected_options,
+    validate_model_options,
+    warn_legacy_options,
+)
 from presidio_analyzer.chunkers import BaseTextChunker
 from presidio_analyzer.nlp_engine import (
     NerModelConfiguration,
@@ -178,13 +182,19 @@ class GLiNERRecognizer(LocalRecognizer):
         if not GLiNER:
             raise ImportError("GLiNER is not installed. Please install it.")
 
-        self.gliner = GLiNER.from_pretrained(
-            self.model_name,
-            map_location=self.map_location,
-            load_onnx_model=self.load_onnx_model,
-            onnx_model_file=self.onnx_model_file,
-            **self.model_kwargs,
-        )
+        try:
+            self.gliner = GLiNER.from_pretrained(
+                self.model_name,
+                map_location=self.map_location,
+                load_onnx_model=self.load_onnx_model,
+                onnx_model_file=self.onnx_model_file,
+                **self.model_kwargs,
+            )
+        except TypeError as error:
+            raise_for_rejected_options(
+                error, self, "GLiNER.from_pretrained", "model_kwargs", self.model_kwargs
+            )
+            raise
 
         # Resolve deferred tokenizer chunker using the model's own tokenizer
         from presidio_analyzer.chunkers import TokenizerBasedTextChunker
@@ -215,14 +225,24 @@ class GLiNERRecognizer(LocalRecognizer):
         # Process text with automatic chunking
         def predict_func(text: str) -> List[RecognizerResult]:
             # Get predictions from GLiNER (returns dicts)
-            gliner_predictions = self.gliner.predict_entities(
-                text=text,
-                labels=labels,
-                flat_ner=self.flat_ner,
-                threshold=self.threshold,
-                multi_label=self.multi_label,
-                **self.predict_kwargs,
-            )
+            try:
+                gliner_predictions = self.gliner.predict_entities(
+                    text=text,
+                    labels=labels,
+                    flat_ner=self.flat_ner,
+                    threshold=self.threshold,
+                    multi_label=self.multi_label,
+                    **self.predict_kwargs,
+                )
+            except TypeError as error:
+                raise_for_rejected_options(
+                    error,
+                    self,
+                    "predict_entities",
+                    "predict_kwargs",
+                    self.predict_kwargs,
+                )
+                raise
 
             # Convert dicts to RecognizerResult objects
             results = []

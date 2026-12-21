@@ -782,10 +782,11 @@ def test_langextract_flat_options_warn_naming_the_config_file_and_are_ignored(
 
     assert _langextract_flat_option_warnings(caught) == [
         "BasicLangExtractRecognizer received flat options ['unsupported_option']. "
-        "It ignores them; set LangExtract options under langextract.model.provider "
-        "(kwargs, extract_params or language_model_params) in its config file "
-        f"{langextract_config_path}. Flat options will be rejected in the next "
-        "major release."
+        "It ignores them; set LangExtract options in its config file "
+        f"{langextract_config_path}. The model goes under langextract.model, "
+        "provider options under langextract.model.provider (kwargs, "
+        "extract_params or language_model_params), and detection settings under "
+        "lm_recognizer. Flat options will be rejected in the next major release."
     ]
     assert "value-must-not-be-logged" not in caplog.text
     analyzer = AnalyzerEngine(
@@ -811,11 +812,12 @@ def test_langextract_flat_option_warning_names_the_default_config_file(
 
     assert _langextract_flat_option_warnings(caught) == [
         "BasicLangExtractRecognizer received flat options ['unsupported_option']. "
-        "It ignores them; set LangExtract options under langextract.model.provider "
-        "(kwargs, extract_params or language_model_params) in a copy of the "
-        f"default config file {BasicLangExtractRecognizer.DEFAULT_CONFIG_PATH}, and "
-        "pass the copy as config_path. Flat options will be rejected in the next "
-        "major release."
+        "It ignores them; set LangExtract options in a copy of the default config "
+        f"file {BasicLangExtractRecognizer.DEFAULT_CONFIG_PATH}, and pass the copy "
+        "as config_path. The model goes under langextract.model, provider options "
+        "under langextract.model.provider (kwargs, extract_params or "
+        "language_model_params), and detection settings under lm_recognizer. Flat "
+        "options will be rejected in the next major release."
     ]
 
 
@@ -841,10 +843,12 @@ def test_langextract_flat_option_typo_suggests_only_parameters_it_takes(
 
     assert _langextract_flat_option_warnings(caught) == [
         f"BasicLangExtractRecognizer received flat options ['{option}']. It "
-        "ignores them; set LangExtract options under langextract.model.provider "
-        "(kwargs, extract_params or language_model_params) in its config file "
-        f"{langextract_config_path}. Flat options will be rejected in the next "
-        f"major release.{suggestion}"
+        "ignores them; set LangExtract options in its config file "
+        f"{langextract_config_path}. The model goes under langextract.model, "
+        "provider options under langextract.model.provider (kwargs, "
+        "extract_params or language_model_params), and detection settings under "
+        f"lm_recognizer. Flat options will be rejected in the next major "
+        f"release.{suggestion}"
     ]
 
 

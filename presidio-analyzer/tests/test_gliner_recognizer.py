@@ -659,6 +659,67 @@ def test_gliner_null_flat_option_in_yaml_is_ignored(gliner_library):
     assert load_options["local_files_only"] is True
 
 
+def test_gliner_flat_options_and_model_kwargs_both_reach_from_pretrained(
+    gliner_library,
+):
+    with pytest.warns(DeprecationWarning):
+        GLiNERRecognizer(
+            model_name="example/model",
+            local_files_only=True,
+            model_kwargs={"cache_dir": "/models/cache"},
+        )
+
+    load_options = gliner_library.from_pretrained.call_args.kwargs
+    assert load_options["local_files_only"] is True
+    assert load_options["cache_dir"] == "/models/cache"
+
+
+@pytest.mark.parametrize(
+    "stage,block,call",
+    [
+        ("load", "model_kwargs", "GLiNER.from_pretrained"),
+        ("predict", "predict_kwargs", "predict_entities"),
+    ],
+)
+def test_gliner_library_type_error_names_the_recognizer_and_block_keys(
+    gliner_library, stage, block, call
+):
+    rejection = TypeError("got an unexpected keyword argument 'unknown_option'")
+    if stage == "load":
+        gliner_library.from_pretrained.side_effect = rejection
+    else:
+        gliner_library.from_pretrained.return_value.predict_entities.side_effect = (
+            rejection
+        )
+
+    with pytest.raises(TypeError) as error:
+        recognizer = GLiNERRecognizer(
+            model_name="example/model",
+            entity_mapping={"person": "PERSON"},
+            **{block: {"unknown_option": True}},
+        )
+        recognizer.analyze("Patient Alex Example.", entities=["PERSON"])
+
+    assert str(error.value) == (
+        f"GLiNERRecognizer 'GLiNERRecognizer': {call} raised a TypeError with "
+        f"{block} ['unknown_option']. Check that the installed library version "
+        "accepts these options."
+    )
+    assert error.value.__cause__ is rejection
+
+
+def test_gliner_library_type_error_without_options_is_raised_unchanged(
+    gliner_library,
+):
+    rejection = TypeError("unrelated failure")
+    gliner_library.from_pretrained.side_effect = rejection
+
+    with pytest.raises(TypeError) as error:
+        GLiNERRecognizer(model_name="example/model")
+
+    assert error.value is rejection
+
+
 @pytest.mark.usefixtures("gliner_must_not_load")
 @pytest.mark.parametrize("source", ["python", "yaml"])
 def test_gliner_option_set_both_flat_and_in_model_kwargs_is_rejected(source):
