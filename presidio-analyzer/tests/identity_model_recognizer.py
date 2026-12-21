@@ -23,3 +23,17 @@ class IdentityModelRecognizer(PatternRecognizer):
             supported_language=supported_language,
             deny_list=["REF1234"],
         )
+
+
+class DefaultNamedModelRecognizer(IdentityModelRecognizer):
+    """An IdentityModelRecognizer named by default, as GLiNERRecognizer is."""
+
+    def __init__(
+        self,
+        model_name="example/default",
+        name="DefaultNamedModelRecognizer",
+        supported_language="en",
+    ):
+        super().__init__(
+            model_name=model_name, name=name, supported_language=supported_language
+        )

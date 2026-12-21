@@ -70,9 +70,10 @@ def derived_name(recognizer_cls: type, settings: Mapping[str, Any]) -> str:
 def name_source(recognizer: Any) -> str:
     """Return how a recognizer got its name: given, derived or by default.
 
-    It's what the recognizer recorded (see ``EntityRecognizer.name_source``).
-    One that recorded nothing got a name from its constructor. It counts as
-    given unless the name is the default of the constructor's ``name``
+    It's what the recognizer recorded (see ``EntityRecognizer.name_source``),
+    while it keeps the name it had then: one renamed since has a name of its
+    own. One that recorded nothing got a name from its constructor. It counts
+    as given unless the name is the default of the constructor's ``name``
     parameter, or the class name for a constructor without one. A ``name``
     parameter without a text default records a missing name itself.
 
@@ -80,6 +81,14 @@ def name_source(recognizer: Any) -> str:
     :return: GIVEN_NAME, DERIVED_NAME or DEFAULT_NAME.
     """
     source = getattr(recognizer, "name_source", None)
+    if source in (DEFAULT_NAME, DERIVED_NAME):
+        # Recorded with the class name, or a name derived from it.
+        class_name = type(recognizer).__name__
+        name = getattr(recognizer, "name", None)
+        if not isinstance(name, str) or not (
+            name == class_name or name.startswith(f"{class_name}:")
+        ):
+            return GIVEN_NAME
     if source is not None:
         return source
     parameter = constructor_parameters(type(recognizer)).get("name")
@@ -154,14 +163,11 @@ def check_recognizer_identities(
     for (name, _), group in by_name.items():
         if not involves_new(group):
             continue
-        # A custom pattern recognizer that recorded getting no name.
+        # A custom pattern recognizer that was given no name.
         checked = [
             r
             for r in group
-            if not (
-                type(r) is PatternRecognizer
-                and getattr(r, "name_source", None) == DEFAULT_NAME
-            )
+            if not (type(r) is PatternRecognizer and source(r) == DEFAULT_NAME)
         ]
         if not involves_new(checked):
             continue

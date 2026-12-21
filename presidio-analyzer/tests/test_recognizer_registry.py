@@ -18,7 +18,10 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer, UsSsnRecognizer
-from tests.identity_model_recognizer import IdentityModelRecognizer
+from tests.identity_model_recognizer import (
+    DefaultNamedModelRecognizer,
+    IdentityModelRecognizer,
+)
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
@@ -1233,6 +1236,47 @@ def test_recognizers_of_one_model_named_in_python_are_told_apart():
     )
 
     assert messages == []
+
+
+def test_recognizers_of_one_model_left_at_the_default_name_in_python_warn():
+    messages = _added_with_identity_warnings(
+        None,
+        lambda _: RecognizerRegistry(
+            recognizers=[
+                DefaultNamedModelRecognizer(),
+                DefaultNamedModelRecognizer(name="b"),
+            ]
+        ),
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "2 DefaultNamedModelRecognizer recognizers run the same model in one "
+        "language, and not every one of them has a name of its own. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
+
+
+def test_custom_pattern_recognizer_renamed_after_it_was_created_is_checked():
+    registry = RecognizerRegistry(
+        recognizers=[PatternRecognizer("FIRST", deny_list=["one"], name="assigned")]
+    )
+    extra = PatternRecognizer("SECOND", deny_list=["two"])
+    extra.name = "assigned"
+
+    messages = _added_with_identity_warnings(
+        registry, lambda r: r.add_recognizer(extra)
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'assigned' in one language. Give each "
+        "recognizer its own name, and list each language once. This will be "
+        "rejected in the next major release; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
 
 
 def test_adding_a_recognizer_whose_name_and_language_are_taken_warns_and_adds_it():

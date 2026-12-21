@@ -90,6 +90,7 @@ class EntityRecognizer:
     #: a registry records what a configuration entry or a dictionary sets: an
     #: entry without ``class_name`` names its class. Otherwise it's None, and a
     #: registry reads the name as given unless it's the class's default name.
+    #: A recognizer renamed after that has a name of its own.
     #: Registries use it to tell apart recognizers that share a name or run the
     #: same model.
     name_source: Optional[str] = None
