@@ -776,7 +776,9 @@ recognizers:
 """,
         encoding="utf-8",
     )
-    registry = RecognizerRegistryProvider(conf_file=conf_file).create_recognizer_registry()
+    registry = RecognizerRegistryProvider(
+        conf_file=conf_file
+    ).create_recognizer_registry()
     analyzer = AnalyzerEngine(
         registry=registry,
         nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),

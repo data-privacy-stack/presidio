@@ -35,10 +35,16 @@ class RecognizerRegistry:
     A registry built from a configuration (for example by
     ``RecognizerRegistryProvider``) has ``loaded_from_configuration`` set to
     True. ``AnalyzerEngine`` then treats an empty registry as a configuration
-    error instead of loading the predefined recognizers into it. If that
-    configuration lists an NLP recognizer only by name (``- SpacyRecognizer``)
-    and was loaded without an NLP engine, ``nlp_recognizer_from_engine`` is True:
-    ``AnalyzerEngine`` adds its NLP engine's recognizer.
+    error instead of loading the predefined recognizers into it.
+
+    If that configuration lists an NLP recognizer only by name
+    (``- SpacyRecognizer``) and was loaded without an NLP engine,
+    ``nlp_recognizer_from_engine`` maps each of its languages to the class names
+    the configuration disables for that language. ``AnalyzerEngine`` then adds
+    its NLP engine's recognizer for each of these languages that the engine
+    supports and that has no NLP recognizer, unless the recognizer's class is
+    disabled there. It adds them to its own copy of the registry, so this
+    registry is not changed.
 
     :param recognizers: An optional list of recognizers,
     that will be available instead of the predefined recognizers
@@ -51,7 +57,7 @@ class RecognizerRegistry:
 
     #: Set on the class so subclasses that override __init__ still have them.
     loaded_from_configuration: bool = False
-    nlp_recognizer_from_engine: bool = False
+    nlp_recognizer_from_engine: Optional[Dict[str, List[str]]] = None
 
     def __init__(
         self,

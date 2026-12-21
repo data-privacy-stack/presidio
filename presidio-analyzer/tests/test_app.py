@@ -109,7 +109,7 @@ def test_analyzer_conf_file_recognizer_thresholds_apply_to_single_and_batch_requ
                             "deny_list_score": 0.6,
                             "score_thresholds": {"BADGE": 0.5},
                         },
-                    ]
+                    ],
                 },
             }
         ),
@@ -129,10 +129,32 @@ def test_analyzer_conf_file_recognizer_thresholds_apply_to_single_and_batch_requ
 
     assert single.status_code == 200
     assert single.get_json() == [
-        {"entity_type": "BADGE", "start": 6, "end": 11, "score": 0.6, "analysis_explanation": None}
+        {
+            "entity_type": "BADGE",
+            "start": 6,
+            "end": 11,
+            "score": 0.6,
+            "analysis_explanation": None,
+        }
     ]
     assert batch.status_code == 200
     assert batch.get_json() == [
-        [{"entity_type": "BADGE", "start": 6, "end": 11, "score": 0.6, "analysis_explanation": None}],
-        [{"entity_type": "BADGE", "start": 0, "end": 5, "score": 0.6, "analysis_explanation": None}],
+        [
+            {
+                "entity_type": "BADGE",
+                "start": 6,
+                "end": 11,
+                "score": 0.6,
+                "analysis_explanation": None,
+            }
+        ],
+        [
+            {
+                "entity_type": "BADGE",
+                "start": 0,
+                "end": 5,
+                "score": 0.6,
+                "analysis_explanation": None,
+            }
+        ],
     ]

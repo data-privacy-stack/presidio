@@ -803,19 +803,13 @@ def en_es_spacy_engine():
             [
                 {"name": "CreditCardRecognizer", "type": "predefined"},
                 {
-                    "name": "Titles",
-                    "supported_entity": "TITLE",
-                    "deny_list": ["Dr."],
+                    "name": "SpacyRecognizer",
+                    "type": "predefined",
                     "supported_languages": [],
                     "enabled": False,
                 },
             ],
-            [
-                ("CreditCardRecognizer", "en"),
-                ("CreditCardRecognizer", "es"),
-                ("SpacyRecognizer", "en"),
-                ("SpacyRecognizer", "es"),
-            ],
+            [("CreditCardRecognizer", "en"), ("CreditCardRecognizer", "es")],
         ),
     ],
     ids=[

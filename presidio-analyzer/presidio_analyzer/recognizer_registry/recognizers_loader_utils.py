@@ -616,6 +616,9 @@ class RecognizerListLoader:
         }
         custom_to_exclude = {"enabled", "type", "class_name", "score_thresholds"}
         for recognizer_conf in predefined:
+            # A disabled entry builds nothing, so its languages aren't read.
+            if not RecognizerListLoader.is_recognizer_enabled(recognizer_conf):
+                continue
             # Only override when the key is present. An absent key means the
             # configuration says nothing about thresholds, so the value the
             # recognizer class set for itself must stand. Assigning the
@@ -627,34 +630,33 @@ class RecognizerListLoader:
             for language_conf in RecognizerListLoader._get_recognizer_languages(
                 recognizer_conf=recognizer_conf, supported_languages=supported_languages
             ):
-                if RecognizerListLoader.is_recognizer_enabled(recognizer_conf):
-                    recognizer_name = RecognizerListLoader.get_recognizer_name(
-                        recognizer_conf=recognizer_conf
-                    )
-                    recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
-                        recognizer_name=recognizer_name
-                    )
+                recognizer_name = RecognizerListLoader.get_recognizer_name(
+                    recognizer_conf=recognizer_conf
+                )
+                recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
+                    recognizer_name=recognizer_name
+                )
 
-                    RecognizerListLoader._validate_yaml_country_code(
-                        recognizer_conf=recognizer_conf,
-                        recognizer_cls=recognizer_cls,
-                        recognizer_name=recognizer_name,
-                    )
+                RecognizerListLoader._validate_yaml_country_code(
+                    recognizer_conf=recognizer_conf,
+                    recognizer_cls=recognizer_cls,
+                    recognizer_name=recognizer_name,
+                )
 
-                    new_conf = RecognizerListLoader._filter_recognizer_fields(
-                        recognizer_conf, to_exclude=predefined_to_exclude
-                    )
+                new_conf = RecognizerListLoader._filter_recognizer_fields(
+                    recognizer_conf, to_exclude=predefined_to_exclude
+                )
 
-                    kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
-                        new_conf, language_conf, recognizer_cls
-                    )
+                kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
+                    new_conf, language_conf, recognizer_cls
+                )
 
-                    recognizer = RecognizerListLoader._instantiate_recognizer(
-                        recognizer_cls, kwargs
-                    )
-                    if has_score_thresholds:
-                        recognizer.score_thresholds = score_thresholds
-                    recognizer_instances.append(recognizer)
+                recognizer = RecognizerListLoader._instantiate_recognizer(
+                    recognizer_cls, kwargs
+                )
+                if has_score_thresholds:
+                    recognizer.score_thresholds = score_thresholds
+                recognizer_instances.append(recognizer)
 
         for recognizer_conf in custom:
             if RecognizerListLoader.is_recognizer_enabled(recognizer_conf):

@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -51,8 +52,10 @@ class AnalyzerEngine:
     filled with the predefined recognizers, unless it was loaded from a
     configuration (for example by RecognizerRegistryProvider): then a ValueError
     is raised, since the configuration loaded no recognizers. If that
-    configuration lists an NLP recognizer only by name, the recognizer of
-    nlp_engine is added.
+    configuration lists an NLP recognizer only by name and was loaded without an
+    NLP engine, the recognizer of nlp_engine is added for each language that has
+    no NLP recognizer, to a copy of the registry: the registry passed in is not
+    changed.
     :param nlp_engine: instance of type NlpEngine
     (for example SpacyNlpEngine)
     :param app_tracer: instance of type AppTracer, used to trace the logic
@@ -105,11 +108,7 @@ class AnalyzerEngine:
 
         # getattr: a registry object may not inherit RecognizerRegistry.
         if getattr(registry, "loaded_from_configuration", False):
-            if getattr(registry, "nlp_recognizer_from_engine", False) and not any(
-                isinstance(recognizer, SpacyRecognizer)
-                for recognizer in registry.recognizers
-            ):
-                registry.add_nlp_recognizer(nlp_engine=self.nlp_engine)
+            registry = self.__add_nlp_recognizer_from_engine(registry)
             if not registry.recognizers:
                 raise ValueError(
                     "The recognizer registry configuration loaded no recognizers. "
@@ -171,6 +170,51 @@ class AnalyzerEngine:
             )
 
         self.context_aware_enhancer = context_aware_enhancer
+
+    def __add_nlp_recognizer_from_engine(
+        self, registry: RecognizerRegistry
+    ) -> RecognizerRegistry:
+        """Add the NLP engine's recognizer a configuration left to the analyzer.
+
+        See RecognizerRegistry.nlp_recognizer_from_engine. The recognizers are
+        added to a copy of the registry, so a registry shared by several
+        analyzers, or one this analyzer then rejects, is not changed.
+        """
+        disabled_by_language = getattr(registry, "nlp_recognizer_from_engine", None)
+        if not disabled_by_language or isinstance(self.nlp_engine, NoOpNlpEngine):
+            return registry
+
+        nlp_recognizer_cls = RecognizerRegistry.get_nlp_recognizer(self.nlp_engine)
+        engine_languages = self.nlp_engine.get_supported_languages()
+        languages = [
+            language
+            for language, disabled_names in disabled_by_language.items()
+            if language in engine_languages
+            and nlp_recognizer_cls.__name__ not in disabled_names
+            and not any(
+                isinstance(recognizer, SpacyRecognizer)
+                and recognizer.supported_language == language
+                for recognizer in registry.recognizers
+            )
+        ]
+        if not languages:
+            return registry
+
+        logger.debug(
+            "Adding %s from the NLP engine for languages %s.",
+            nlp_recognizer_cls.__name__,
+            languages,
+        )
+        registry = copy.copy(registry)
+        registry.recognizers = list(registry.recognizers) + [
+            nlp_recognizer_cls(
+                supported_language=language,
+                supported_entities=self.nlp_engine.get_supported_entities(),
+            )
+            for language in languages
+        ]
+        registry.nlp_recognizer_from_engine = None
+        return registry
 
     @staticmethod
     def _find_token_based_enhancer(

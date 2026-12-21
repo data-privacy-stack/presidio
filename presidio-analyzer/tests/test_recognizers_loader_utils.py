@@ -888,7 +888,10 @@ def test_kwargs_forwarder_gets_the_configured_entity_its_parent_takes(
             "PARENT_ENTITY",
         ),
         (
-            {"name": "OwnEntityForwardsKwargsRecognizer", "supported_entity": "CONFIGURED"},
+            {
+                "name": "OwnEntityForwardsKwargsRecognizer",
+                "supported_entity": "CONFIGURED",
+            },
             "OWN_ENTITY",
         ),
         (
