@@ -20,6 +20,16 @@ class UsNpiRecognizer(PatternRecognizer):
 
     Reference: https://www.cms.gov/Regulations-and-Guidance/Administrative-Simplification/NationalProvIdentStand
 
+    Confidence:
+    - Separated format (``1234-567-893``) that passes the checksum is
+      promoted to ``MAX_SCORE``.
+    - Bare 10-digit numbers keep the weak pattern score (0.2) when they pass
+      the checksum, and are dropped when they fail it. A single Luhn check
+      digit passes for about 1 in 10 arbitrary 10-digit numbers (Unix
+      timestamps, phone numbers, order numbers), so the checksum alone does
+      not justify full confidence. Context words raise a labelled bare NPI
+      above a 0.5 threshold.
+
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
     :param supported_language: Language this recognizer supports
@@ -36,7 +46,7 @@ class UsNpiRecognizer(PatternRecognizer):
         Pattern(
             "NPI (weak)",
             r"\b[12]\d{9}\b",
-            0.1,
+            0.2,
         ),
         Pattern(
             "NPI (medium)",
@@ -77,11 +87,32 @@ class UsNpiRecognizer(PatternRecognizer):
             name=name,
         )
 
-    def validate_result(self, pattern_text: str) -> bool:  # noqa: D102
+    def validate_result(self, pattern_text: str) -> Optional[bool]:
+        """
+        Validate the NPI checksum without promoting bare-digit matches.
+
+        A failing checksum means the value cannot be an NPI, so it is
+        rejected. Passing it is weak evidence on a bare 10-digit match:
+        the single Luhn check digit also passes for about 1 in 10
+        arbitrary 10-digit numbers (timestamps, phone numbers, order
+        numbers). A bare match therefore keeps the weak pattern score so
+        that a threshold or a context word decides its confidence. A
+        match in the separated format (``1234-567-893``) carries structure
+        of its own and is promoted to ``MAX_SCORE``.
+
+        :param pattern_text: the text to validate
+        :return: True for a checksum-valid separated NPI (promote to
+            MAX_SCORE), False for a checksum-invalid value, None for a
+            checksum-valid bare 10-digit match (keep the pattern score).
+        """
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
         )
-        return self.__npi_luhn_checksum(sanitized_value)
+        if not self.__npi_luhn_checksum(sanitized_value):
+            return False
+        if sanitized_value == pattern_text:
+            return None
+        return True
 
     def invalidate_result(self, pattern_text: str) -> bool:  # noqa: D102
         sanitized_value = EntityRecognizer.sanitize_value(
