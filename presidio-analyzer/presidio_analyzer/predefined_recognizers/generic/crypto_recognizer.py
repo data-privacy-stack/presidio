@@ -90,7 +90,12 @@ class CryptoRecognizer(PatternRecognizer):
         public key and a 40-bit checksum: the 5-byte Blake2b digest of the key in
         reverse byte order.
         """
-        body = address.split("_", 1)[1]
+        for prefix in ("nano_", "xrb_"):
+            if address.startswith(prefix):
+                body = address[len(prefix) :]
+                break
+        else:
+            return False
         if len(body) != 60 or any(c not in NANO_ALPHABET for c in body):
             return False
         value = 0

@@ -78,6 +78,20 @@ def test_when_nano_address_then_pattern_score_is_promoted_by_checksum(recognizer
     assert (results[0].start, results[0].end) == (0, 65)
 
 
+@pytest.mark.parametrize(
+    "address, expected",
+    [
+        ("nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3", True),
+        ("xrb_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3", True),
+        ("", False),
+        ("3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3", False),
+        ("notnano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3", False),
+    ],
+)
+def test_validate_nano_address_called_directly(address, expected):
+    assert CryptoRecognizer.validate_nano_address(address) is expected
+
+
 def test_when_enabled_in_yaml_then_detects_nano_address(tmp_path, spacy_nlp_engine):
     conf = tmp_path / "recognizers.yaml"
     conf.write_text(
