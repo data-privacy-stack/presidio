@@ -255,19 +255,21 @@ results = analyzer.analyze(text="My name is Morris", language="en")
 print(results)
 ```
 
-This example adds the new recognizers to the predefined recognizers in Presidio:
+This example adds the new recognizers to the predefined recognizers in Presidio.
+The registry adds a file's recognizers only in its own languages, so create it
+with the languages the file's recognizers are for:
 
  <!--pytest-codeblocks:skip-->
 ``` python
 from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
 
 yaml_file = "recognizers.yaml"
-registry = RecognizerRegistry()
+registry = RecognizerRegistry(supported_languages=["en"])
 registry.load_predefined_recognizers()
 
 registry.add_recognizers_from_yaml(yaml_file)
 
-analyzer = AnalyzerEngine()
+analyzer = AnalyzerEngine(registry=registry)
 analyzer.analyze(text="Mr. and Mrs. Smith", language="en")
 ```
 

@@ -100,6 +100,7 @@ class RecognizerRegistryProvider:
             if isinstance(recognizer_conf, str)
             and self.__names_nlp_recognizer(recognizer_conf)
         ]
+        strict = self.configuration.get("strict", False)
         recognizers = RecognizerListLoader.get(
             [
                 recognizer_conf
@@ -109,6 +110,7 @@ class RecognizerRegistryProvider:
             supported_languages,
             global_regex_flags,
             supported_countries=supported_countries,
+            strict=strict,
         )
 
         recognizers = list(recognizers)
@@ -121,7 +123,6 @@ class RecognizerRegistryProvider:
         # the languages and countries it doesn't load, can't collide. The
         # registry warns about recognizers it can't tell apart; a strict
         # configuration rejects them before it's built.
-        strict = self.configuration.get("strict", False)
         if strict:
             check_recognizer_identities(recognizers, strict=True)
 

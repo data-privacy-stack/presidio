@@ -1,5 +1,7 @@
 # ruff: noqa: D103,D205,E501,F841,I001
 
+import asyncio
+import threading
 import warnings
 from pathlib import Path
 
@@ -15,9 +17,14 @@ from presidio_analyzer import (
 )
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+    PredefinedRecognizerNotFoundError,
     RecognizerListLoader,
 )
-from presidio_analyzer.predefined_recognizers import SpacyRecognizer, UsSsnRecognizer
+from presidio_analyzer.predefined_recognizers import (
+    EmailRecognizer,
+    SpacyRecognizer,
+    UsSsnRecognizer,
+)
 from tests.identity_model_recognizer import (
     DefaultNamedModelRecognizer,
     IdentityModelRecognizer,
@@ -222,7 +229,7 @@ def test_when_remove_pattern_recognizer_then_item_removed():
 
 
 def test_add_recognizer_from_dict():
-    registry = RecognizerRegistry()
+    registry = RecognizerRegistry(supported_languages=["de"])
     recognizer = {
         "name": "Zip code Recognizer",
         "supported_language": "de",
@@ -245,7 +252,7 @@ def test_add_recognizer_from_dict():
 def test_add_recognizer_from_dict_attaches_thresholds_without_mutating_input(
     monkeypatch,
 ):
-    registry = RecognizerRegistry()
+    registry = RecognizerRegistry(supported_languages=["de"])
     recognizer = {
         "name": "Zip code Recognizer",
         "supported_language": "de",
@@ -289,7 +296,7 @@ def test_add_recognizers_from_yaml_attaches_thresholds(tmp_path):
     ZIP: 0.7
 """
     )
-    registry = RecognizerRegistry()
+    registry = RecognizerRegistry(supported_languages=["de"])
 
     registry.add_recognizers_from_yaml(yaml_path)
 
@@ -405,7 +412,7 @@ def test_add_recognizer_from_dict_keeps_own_thresholds_when_key_omitted(monkeypa
     registry.add_pattern_recognizer_from_dict(
         {
             "name": "Zip code Recognizer",
-            "supported_language": "de",
+            "supported_language": "en",
             "patterns": [{"name": "zip", "regex": r"\d{5}", "score": 0.5}],
             "supported_entity": "ZIP",
         }
@@ -434,7 +441,7 @@ def test_recognizer_registry_add_from_yaml_file():
     this_path = Path(__file__).parent.absolute()
     test_yaml = Path(this_path, "conf/recognizers.yaml")
 
-    registry = RecognizerRegistry()
+    registry = RecognizerRegistry(supported_languages=["en", "de"])
     registry.add_recognizers_from_yaml(test_yaml)
 
     assert len(registry.recognizers) == 2
@@ -1373,3 +1380,747 @@ def test_predefined_recognizers_get_the_nlp_recognizer_of_add_nlp_recognizer():
     registry.load_predefined_recognizers()
 
     assert [r for r in registry.recognizers if isinstance(r, SpacyRecognizer)] == []
+
+
+class AddProbeRecognizer(PatternRecognizer):
+    """Counts the instances built from configuration."""
+
+    built = 0
+
+    def __init__(self, name=None, supported_language="en"):
+        type(self).built += 1
+        super().__init__(
+            supported_entity="ADD_PROBE",
+            name=name,
+            supported_language=supported_language,
+            deny_list=["PROBE2"],
+        )
+
+
+TITLES = {"name": "Titles", "supported_entity": "TITLE", "deny_list": ["Mr."]}
+
+
+def _write_yaml(tmp_path, configuration):
+    path = tmp_path / "recognizers.yaml"
+    path.write_text(yaml.safe_dump(configuration), encoding="utf-8")
+    return path
+
+
+def test_yaml_addition_with_an_invalid_entry_builds_and_adds_nothing(tmp_path):
+    AddProbeRecognizer.built = 0
+    path = _write_yaml(
+        tmp_path,
+        {
+            "recognizers": [
+                {"class_name": "AddProbeRecognizer"},
+                {**TITLES, "deny_list_score": 1.5},
+            ]
+        },
+    )
+    registry = RecognizerRegistry()
+
+    with pytest.raises(ValueError, match="Invalid recognizer registry configuration"):
+        registry.add_recognizers_from_yaml(path)
+
+    assert (registry.recognizers, AddProbeRecognizer.built) == ([], 0)
+
+
+def test_unknown_key_in_an_added_entry_is_rejected_without_strict():
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistry().add_pattern_recognizer_from_dict(
+            {**TITLES, "contxt": ["title"]}
+        )
+
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, PatternRecognizer entry 'Titles' doesn't take ['contxt']. "
+        "Did you mean 'context' instead of 'contxt'? Accepted keys: ['class_name', "
+        "'context', 'country_code', 'deny_list', 'deny_list_score', 'enabled', "
+        "'global_regex_flags', 'name', 'patterns', 'score_thresholds', "
+        "'supported_entities', 'supported_entity', 'supported_language', "
+        "'supported_languages', 'type', 'version']."
+    )
+
+
+def test_addition_that_cant_be_told_apart_leaves_a_strict_registry_unchanged(
+    tmp_path,
+):
+    registry = RecognizerRegistry()
+    registry.add_pattern_recognizer_from_dict(TITLES)
+    honorifics = {
+        "name": "Honorifics",
+        "supported_entity": "HONORIFIC",
+        "deny_list": ["Sir"],
+    }
+
+    with pytest.raises(ValueError) as error:
+        registry.add_recognizers_from_yaml(
+            _write_yaml(tmp_path, {"strict": True, "recognizers": [honorifics, TITLES]})
+        )
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'Titles' in one language. Give each recognizer "
+        "its own name, and list each language once."
+    )
+    assert [r.name for r in registry.recognizers] == ["Titles"]
+
+
+def test_addition_of_recognizers_that_cant_be_told_apart_warns_once(tmp_path):
+    registry = RecognizerRegistry()
+    path = _write_yaml(
+        tmp_path,
+        {
+            "recognizers": [
+                TITLES,
+                {**TITLES, "deny_list": ["Mrs."]},
+                {**TITLES, "deny_list": ["Dr."]},
+            ]
+        },
+    )
+
+    messages = _added_with_identity_warnings(
+        registry, lambda r: r.add_recognizers_from_yaml(path)
+    )
+
+    assert messages == [
+        IDENTITY_PREFIX
+        + "3 recognizers are named 'Titles' in one language. Give each recognizer "
+        "its own name, and list each language once. This will be rejected in the "
+        "next major release; set strict: true in the registry configuration to "
+        "reject it now."
+    ]
+    assert [r.name for r in registry.recognizers] == ["Titles"] * 3
+
+
+def test_addition_whose_warning_is_turned_into_an_error_adds_nothing(tmp_path):
+    registry = RecognizerRegistry()
+    path = _write_yaml(
+        tmp_path, {"recognizers": [TITLES, {**TITLES, "deny_list": ["Mrs."]}]}
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        with pytest.raises(DeprecationWarning):
+            registry.add_recognizers_from_yaml(path)
+
+    assert registry.recognizers == []
+
+
+@pytest.mark.parametrize(
+    "registry_languages,configuration,expected",
+    [
+        (["en"], {"recognizers": [{**TITLES, "supported_language": "de"}]}, []),
+        (
+            ["en"],
+            {"supported_languages": ["en", "de"], "recognizers": [TITLES]},
+            ["en"],
+        ),
+        (
+            ["en", "de"],
+            {"supported_languages": ["de"], "recognizers": [TITLES]},
+            ["de"],
+        ),
+        (["en", "de"], {"recognizers": [TITLES]}, ["en", "de"]),
+    ],
+    ids=[
+        "entry-language",
+        "file-languages",
+        "fewer-file-languages",
+        "registry-languages",
+    ],
+)
+def test_added_recognizers_are_in_the_languages_of_both_file_and_registry(
+    tmp_path, registry_languages, configuration, expected
+):
+    registry = RecognizerRegistry(supported_languages=registry_languages)
+
+    registry.add_recognizers_from_yaml(_write_yaml(tmp_path, configuration))
+
+    assert [r.supported_language for r in registry.recognizers] == expected
+
+
+def test_dictionary_in_a_language_the_registry_doesnt_support_adds_nothing():
+    registry = RecognizerRegistry(supported_languages=["en"])
+
+    registry.add_pattern_recognizer_from_dict({**TITLES, "supported_language": "de"})
+
+    assert registry.recognizers == []
+
+
+def test_yaml_addition_applies_its_supported_countries(tmp_path):
+    registry = RecognizerRegistry()
+
+    registry.add_recognizers_from_yaml(
+        _write_yaml(
+            tmp_path,
+            {
+                "supported_countries": ["us"],
+                "recognizers": [
+                    "UsSsnRecognizer",
+                    "UkNinoRecognizer",
+                    {**TITLES, "country_code": "uk"},
+                    "EmailRecognizer",
+                ],
+            },
+        )
+    )
+
+    assert [r.name for r in registry.recognizers] == [
+        "UsSsnRecognizer",
+        "EmailRecognizer",
+    ]
+
+
+def test_empty_addition_adds_nothing(tmp_path):
+    registry = RecognizerRegistry()
+
+    registry.add_recognizers_from_yaml(_write_yaml(tmp_path, {"recognizers": []}))
+
+    assert (registry.recognizers, registry.loaded_from_configuration) == ([], False)
+
+
+UNUSED_KEYS_MESSAGE = (
+    "The recognizer configuration has keys that adding its recognizers to a "
+    "registry doesn't use: ['default_score_threshold']. Accepted keys: "
+    "['global_regex_flags', 'recognizers', 'strict', 'supported_countries', "
+    "'supported_languages']."
+)
+
+
+def test_unused_top_level_key_warns_and_strict_rejects(tmp_path):
+    configuration = {"default_score_threshold": 0.5, "recognizers": [TITLES]}
+    registry = RecognizerRegistry()
+
+    with pytest.warns(DeprecationWarning) as record:
+        registry.add_recognizers_from_yaml(_write_yaml(tmp_path, configuration))
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistry().add_recognizers_from_yaml(
+            _write_yaml(tmp_path, {**configuration, "strict": True})
+        )
+
+    assert [str(w.message) for w in record] == [
+        UNUSED_KEYS_MESSAGE
+        + " These keys are ignored. They will be rejected in the next major "
+        "release; set strict: true in the configuration to reject them now."
+    ]
+    assert [r.name for r in registry.recognizers] == ["Titles"]
+    assert str(error.value) == UNUSED_KEYS_MESSAGE
+
+
+def test_analyzer_rejects_a_registry_that_an_addition_left_empty(tmp_path):
+    from presidio_analyzer.nlp_engine import NoOpNlpEngine
+
+    registry = RecognizerRegistry()
+    registry.add_recognizers_from_yaml(
+        _write_yaml(tmp_path, {"recognizers": [{**TITLES, "supported_language": "de"}]})
+    )
+
+    with pytest.raises(ValueError) as error:
+        AnalyzerEngine(
+            registry=registry,
+            nlp_engine=NoOpNlpEngine(
+                models=[{"lang_code": "en", "model_name": "no_op"}]
+            ),
+        )
+
+    assert str(error.value) == (
+        "The recognizer registry configuration loaded no recognizers. Check that "
+        "its 'supported_languages' lists the languages to analyze, that "
+        "'supported_countries', if set, includes the countries of the recognizers "
+        "you need, and that at least one recognizer is enabled."
+    )
+
+
+@pytest.mark.parametrize(
+    "recognizer_dict,expected",
+    [
+        (
+            EmailRecognizer().to_dict(),
+            (
+                "EmailRecognizer",
+                ["EMAIL_ADDRESS"],
+                "mail me at x@example.com",
+                [(11, 24, 0.5)],
+            ),
+        ),
+        (
+            {"name": None, "supported_entities": ["TITLE"], "deny_list": ["Mr."]},
+            ("PatternRecognizer", ["TITLE"], "Hello Mr. Smith", [(6, 9, 1.0)]),
+        ),
+        (
+            {"name": "Titles", "supported_entities": ("TITLE",), "deny_list": ["Mr."]},
+            ("Titles", ["TITLE"], "Hello Mr. Smith", [(6, 9, 1.0)]),
+        ),
+    ],
+    ids=["predefined-recognizer-to-dict", "null-name-and-entity-list", "entity-tuple"],
+)
+def test_dictionary_forms_added_before_are_still_added(recognizer_dict, expected):
+    registry = RecognizerRegistry()
+
+    registry.add_pattern_recognizer_from_dict(recognizer_dict)
+
+    (recognizer,) = registry.recognizers
+    name, entities, text, results = expected
+    assert (type(recognizer), recognizer.name, recognizer.supported_entities) == (
+        PatternRecognizer,
+        name,
+        entities,
+    )
+    assert [
+        (r.start, r.end, r.score) for r in recognizer.analyze(text, entities)
+    ] == results
+
+
+def test_strict_registry_that_rejects_the_nlp_recognizer_is_unchanged():
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "strict": True,
+            "recognizers": [{"name": "SpacyRecognizer"}],
+        }
+    ).create_recognizer_registry()
+
+    with pytest.raises(ValueError) as error:
+        registry.load_predefined_recognizers()
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'SpacyRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once."
+    )
+    assert [type(r).__name__ for r in registry.recognizers] == ["SpacyRecognizer"]
+
+
+@pytest.mark.parametrize(
+    "configuration,expected",
+    [
+        ({"recognizers": [TITLES]}, (re.DOTALL | re.MULTILINE | re.IGNORECASE, 1)),
+        (
+            {"global_regex_flags": int(re.DOTALL), "recognizers": [TITLES]},
+            (re.DOTALL, 0),
+        ),
+    ],
+    ids=["file-without-flags", "file-flags"],
+)
+def test_added_pattern_recognizer_takes_the_file_flags_not_the_registry_ones(
+    tmp_path, configuration, expected
+):
+    registry = RecognizerRegistry(global_regex_flags=re.DOTALL | re.MULTILINE)
+
+    registry.add_recognizers_from_yaml(_write_yaml(tmp_path, configuration))
+
+    (recognizer,) = registry.recognizers
+    matches = recognizer.analyze("hello mr. smith", ["TITLE"])
+    assert (recognizer.global_regex_flags, len(matches)) == expected
+
+
+SEVERAL_ENTITIES_MESSAGE = (
+    "Recognizer 'Titles' lists more than one entity in 'supported_entities', but "
+    "a custom recognizer detects one entity: only the first is detected. Set "
+    "'supported_entity' instead, and add a recognizer for each other entity."
+)
+
+
+def test_added_custom_entry_with_several_entities_warns_and_strict_rejects():
+    several = {
+        "name": "Titles",
+        "supported_entities": ["TITLE", "HONORIFIC"],
+        "deny_list": ["Mr."],
+    }
+    registry = RecognizerRegistry()
+    strict_registry = RecognizerRegistry()
+    strict_registry.strict = True
+
+    with pytest.warns(DeprecationWarning) as record:
+        registry.add_pattern_recognizer_from_dict(several)
+    with pytest.raises(ValueError) as error:
+        strict_registry.add_pattern_recognizer_from_dict(several)
+
+    assert [str(w.message) for w in record] == [
+        SEVERAL_ENTITIES_MESSAGE
+        + " This is deprecated; set strict: true in the configuration to reject "
+        "it now."
+    ]
+    assert [r.supported_entities for r in registry.recognizers] == [["TITLE"]]
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, " + SEVERAL_ENTITIES_MESSAGE
+    )
+    assert strict_registry.recognizers == []
+
+
+@pytest.mark.parametrize(
+    "class_name,error_type,message",
+    [
+        (
+            "SpacyRecognizer",
+            ValueError,
+            "The configuration lists 'SpacyRecognizer' by its class name alone, "
+            "which stands for the NLP engine's own recognizer: adding recognizers "
+            "can't build it without the engine. Add it with "
+            "add_nlp_recognizer(nlp_engine), or create the registry with "
+            "RecognizerRegistryProvider and its nlp_engine.",
+        ),
+        (
+            "NoSuchRecognizer",
+            PredefinedRecognizerNotFoundError,
+            "Recognizer of name NoSuchRecognizer was not found in the list of "
+            "recognizers inheriting the EntityRecognizer class",
+        ),
+    ],
+    ids=["nlp-recognizer", "unknown-class"],
+)
+def test_bare_class_name_that_cant_be_added_raises_and_adds_nothing(
+    tmp_path, class_name, error_type, message
+):
+    registry = RecognizerRegistry()
+    path = _write_yaml(tmp_path, {"recognizers": ["EmailRecognizer", class_name]})
+
+    with pytest.raises(error_type) as error:
+        registry.add_recognizers_from_yaml(path)
+
+    assert (str(error.value), registry.recognizers) == (message, [])
+
+
+DICTIONARY_TYPE_MESSAGE = (
+    "add_pattern_recognizer_from_dict adds a pattern recognizer, so its dictionary "
+    "can't set 'type' to anything but 'custom'. Add other recognizers with "
+    "add_recognizer, or from a trusted configuration file with "
+    "add_recognizers_from_yaml."
+)
+
+
+@pytest.mark.parametrize("recognizer_type", ["predefined", None, ""])
+def test_dictionary_that_sets_another_type_is_rejected_before_building(
+    recognizer_type,
+):
+    AddProbeRecognizer.built = 0
+    registry = RecognizerRegistry()
+
+    with pytest.raises(ValueError) as error:
+        registry.add_pattern_recognizer_from_dict(
+            {"type": recognizer_type, "class_name": "AddProbeRecognizer"}
+        )
+
+    assert (str(error.value), registry.recognizers, AddProbeRecognizer.built) == (
+        DICTIONARY_TYPE_MESSAGE,
+        [],
+        0,
+    )
+
+
+def test_add_pattern_recognizer_from_dict_takes_only_a_dictionary():
+    with pytest.raises(TypeError) as error:
+        RecognizerRegistry().add_pattern_recognizer_from_dict("CreditCardRecognizer")
+
+    assert str(error.value) == (
+        "add_pattern_recognizer_from_dict takes a dictionary, got str."
+    )
+
+
+def test_yaml_syntax_error_gives_the_line_without_quoting_it(tmp_path):
+    path = tmp_path / "recognizers.yaml"
+    path.write_text(
+        "recognizers:\n"
+        "  - name: GLiNERRecognizer\n"
+        "    model_kwargs: {token: hf_not_a_real_token: x}\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(yaml.YAMLError) as error:
+        RecognizerRegistry().add_recognizers_from_yaml(path)
+
+    assert str(error.value) == (
+        f'while parsing a flow mapping\n  in "{path}", line 3, column 19\n'
+        f"expected ',' or '}}', but got ':'\n  in \"{path}\", line 3, column 46"
+    )
+
+
+def test_dictionary_with_both_entity_keys_is_rejected_even_if_one_is_null():
+    registry = RecognizerRegistry()
+
+    with pytest.raises(ValueError) as error:
+        registry.add_pattern_recognizer_from_dict(
+            {**TITLES, "supported_entities": None}
+        )
+
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, Recognizer 'Titles' has both 'supported_entity' and "
+        "'supported_entities' specified."
+    )
+    assert registry.recognizers == []
+
+
+def test_dictionary_with_an_empty_pattern_list_is_added_in_each_language():
+    registry = RecognizerRegistry(supported_languages=["en", "es"])
+
+    registry.add_pattern_recognizer_from_dict({**TITLES, "patterns": []})
+
+    assert [
+        (r.supported_language, [(x.start, x.end) for x in r.analyze("Mr. X", ["TITLE"])])
+        for r in registry.recognizers
+    ] == [("en", [(0, 3)]), ("es", [(0, 3)])]
+
+
+class LowercaseNamesRegistry(RecognizerRegistry):
+    """Adds each recognizer under its name in lowercase."""
+
+    def add_recognizer(self, recognizer):
+        recognizer.name = recognizer.name.lower()
+        super().add_recognizer(recognizer)
+
+
+class LowercaseNamesAfterAddingRegistry(RecognizerRegistry):
+    """Gives each recognizer its name in lowercase once it's added."""
+
+    def add_recognizer(self, recognizer):
+        super().add_recognizer(recognizer)
+        recognizer.name = recognizer.name.lower()
+
+
+@pytest.mark.parametrize(
+    "registry_class,names",
+    [
+        (LowercaseNamesRegistry, ["titles", "TITLES"]),
+        (LowercaseNamesRegistry, ["TITLES", "titles"]),
+        (LowercaseNamesAfterAddingRegistry, ["TITLES", "titles"]),
+    ],
+    ids=["before-lower-first", "before-upper-first", "after-upper-first"],
+)
+def test_name_that_an_add_recognizer_override_changes_is_checked_again(
+    tmp_path, registry_class, names
+):
+    registry = registry_class()
+    registry.strict = True
+    path = _write_yaml(
+        tmp_path,
+        {
+            "recognizers": [
+                {**TITLES, "name": names[0]},
+                {**TITLES, "name": names[1], "deny_list": ["Mrs."]},
+            ]
+        },
+    )
+
+    with pytest.raises(ValueError) as error:
+        registry.add_recognizers_from_yaml(path)
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'titles' in one language. Give each recognizer "
+        "its own name, and list each language once."
+    )
+    assert [r.name for r in registry.recognizers] == ["titles"]
+
+
+class EngineCheckingRegistry(RecognizerRegistry):
+    """Rejects a no-op NLP engine with its own check."""
+
+    def validate_nlp_engine_compatibility(self, nlp_engine):
+        from presidio_analyzer.nlp_engine import NoOpNlpEngine
+
+        if isinstance(nlp_engine, NoOpNlpEngine):
+            raise ValueError("This registry needs an NLP engine.")
+        super().validate_nlp_engine_compatibility(nlp_engine)
+
+
+def test_load_predefined_recognizers_uses_a_subclass_engine_check():
+    from presidio_analyzer.nlp_engine import NoOpNlpEngine
+
+    with pytest.raises(ValueError) as error:
+        EngineCheckingRegistry().load_predefined_recognizers(
+            nlp_engine=NoOpNlpEngine(
+                models=[{"lang_code": "en", "model_name": "no_op"}]
+            )
+        )
+
+    assert str(error.value) == "This registry needs an NLP engine."
+
+
+class NestedAdditionRegistry(RecognizerRegistry):
+    """Adds a recognizer named 'two' from a dictionary while adding 'one'."""
+
+    def add_recognizer(self, recognizer):
+        if recognizer.name == "one":
+            self.add_pattern_recognizer_from_dict({**TITLES, "name": "two"})
+        super().add_recognizer(recognizer)
+
+
+def test_addition_made_while_adding_keeps_the_outer_addition_strict(tmp_path):
+    registry = NestedAdditionRegistry()
+    path = _write_yaml(
+        tmp_path,
+        {
+            "strict": True,
+            "recognizers": [
+                {**TITLES, "name": "one"},
+                {**TITLES, "name": "two", "deny_list": ["Mrs."]},
+            ],
+        },
+    )
+
+    with pytest.raises(ValueError) as error:
+        registry.add_recognizers_from_yaml(path)
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'two' in one language. Give each recognizer its "
+        "own name, and list each language once."
+    )
+    assert [r.name for r in registry.recognizers] == ["two", "one"]
+
+
+def test_engine_check_override_keeps_predefined_loading_atomic_without_a_no_op_engine():
+    registry = EngineCheckingRegistry(recognizers=[SpacyRecognizer()])
+    registry.strict = True
+
+    with pytest.raises(ValueError) as error:
+        registry.load_predefined_recognizers()
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'SpacyRecognizer' in one language. Give each "
+        "recognizer its own name, and list each language once."
+    )
+    assert [type(r).__name__ for r in registry.recognizers] == ["SpacyRecognizer"]
+
+
+def test_added_entry_language_list_is_validated():
+    registry = RecognizerRegistry()
+
+    with pytest.raises(ValueError) as error:
+        registry.add_pattern_recognizer_from_dict(
+            {**TITLES, "supported_languages": ["english"]}
+        )
+
+    assert error.value.__cause__.errors()[0]["msg"] == (
+        "Value error, supported_languages[0] isn't a language code: use an ISO "
+        "639-1 code such as 'en', or one with a region such as 'en-US'."
+    )
+    assert registry.recognizers == []
+
+
+class FirstExtendWaits(list):
+    """A registry's recognizer list whose first extend waits to be released."""
+
+    def __init__(self, recognizers):
+        super().__init__(recognizers)
+        self.waiting = threading.Event()
+        self.released = threading.Event()
+        self.waited = False
+
+    def extend(self, recognizers):
+        if not self.waited:
+            self.waited = True
+            self.waiting.set()
+            self.released.wait(timeout=10)
+        super().extend(recognizers)
+
+
+def test_addition_in_progress_in_another_thread_doesnt_skip_the_check():
+    registry = RecognizerRegistry()
+    registry.add_pattern_recognizer_from_dict(TITLES)
+    registry.strict = True
+    registry.recognizers = FirstExtendWaits(registry.recognizers)
+    adding = threading.Thread(
+        target=registry.add_pattern_recognizer_from_dict,
+        args=({**TITLES, "name": "Honorifics"},),
+    )
+    adding.start()
+    registry.recognizers.waiting.wait(timeout=10)
+
+    try:
+        with pytest.raises(ValueError) as error:
+            registry.add_recognizer(
+                PatternRecognizer(
+                    supported_entity="TITLE", name="Titles", deny_list=["Dr."]
+                )
+            )
+    finally:
+        registry.recognizers.released.set()
+        adding.join(timeout=10)
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'Titles' in one language. Give each recognizer "
+        "its own name, and list each language once."
+    )
+    assert [r.name for r in registry.recognizers] == ["Titles", "Honorifics"]
+
+
+class FirstExtendStartsATask(list):
+    """A registry's recognizer list whose first extend starts a task."""
+
+    def __init__(self, recognizers, task):
+        super().__init__(recognizers)
+        self.make_task = task
+        self.task = None
+
+    def extend(self, recognizers):
+        if self.task is None:
+            self.task = asyncio.get_running_loop().create_task(self.make_task())
+        super().extend(recognizers)
+
+
+def test_task_started_during_an_addition_checks_what_it_adds_afterwards():
+    async def add_then_let_the_task_add():
+        registry = RecognizerRegistry()
+        registry.add_pattern_recognizer_from_dict(TITLES)
+        registry.strict = True
+
+        async def add_a_duplicate():
+            registry.add_recognizer(
+                PatternRecognizer(
+                    supported_entity="TITLE", name="Titles", deny_list=["Dr."]
+                )
+            )
+
+        registry.recognizers = FirstExtendStartsATask(
+            registry.recognizers, add_a_duplicate
+        )
+        registry.add_pattern_recognizer_from_dict({**TITLES, "name": "Honorifics"})
+        await registry.recognizers.task
+
+    with pytest.raises(ValueError) as error:
+        asyncio.run(add_then_let_the_task_add())
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'Titles' in one language. Give each recognizer "
+        "its own name, and list each language once."
+    )
+
+
+class FirstExtendAddsADuplicate(list):
+    """A registry's recognizer list whose first extend adds another recognizer."""
+
+    def __init__(self, recognizers, registry):
+        super().__init__(recognizers)
+        self.registry = registry
+        self.added = False
+
+    def extend(self, recognizers):
+        if not self.added:
+            self.added = True
+            self.registry.add_recognizer(
+                PatternRecognizer(
+                    supported_entity="TITLE", name="Titles", deny_list=["Dr."]
+                )
+            )
+        super().extend(recognizers)
+
+
+def test_recognizer_added_during_an_addition_is_checked():
+    registry = RecognizerRegistry()
+    registry.add_pattern_recognizer_from_dict(TITLES)
+    registry.strict = True
+    registry.recognizers = FirstExtendAddsADuplicate(registry.recognizers, registry)
+
+    with pytest.raises(ValueError) as error:
+        registry.add_pattern_recognizer_from_dict({**TITLES, "name": "Honorifics"})
+
+    assert str(error.value) == (
+        IDENTITY_PREFIX
+        + "2 recognizers are named 'Titles' in one language. Give each recognizer "
+        "its own name, and list each language once."
+    )
+    assert [r.name for r in registry.recognizers] == ["Titles"]

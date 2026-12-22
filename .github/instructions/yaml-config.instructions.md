@@ -90,6 +90,26 @@ constructor. When reviewing:
 - A recognizer's identity warnings and errors name it only by a name the user
   chose, never by a derived one: a derived name holds the model.
 
+## One build path
+
+- Every way of loading recognizers from configuration (`RecognizerRegistryProvider`,
+  `RecognizerListLoader.get`, `RecognizerRegistry.add_recognizers_from_yaml`
+  and `add_pattern_recognizer_from_dict`) builds them with `RecognizerFactory`:
+  entries become `RecognizerSpec`s, with `enabled` and countries applied and
+  nothing built, and then each spec is built. Recognizers in languages the
+  registry doesn't load are left out once they're built, as before, so their
+  constructor errors still surface. Flag a path that constructs recognizers
+  from entries another way.
+- The add methods validate their entries as the provider does, but keep what
+  they always took: an unknown entry key stays an error, and a custom entry may
+  leave out its name or give `supported_entities`. `add_pattern_recognizer_from_dict`
+  adds only custom entries, so a dictionary can't reach recognizers that load
+  models, read files or call services. An addition is validated and built in
+  full before anything is added, so one that fails leaves the registry
+  unchanged.
+- An entry's `context` applies to each of its languages that doesn't set its
+  own, and replaces the recognizer's default words, as in Python.
+
 ## `extra` must be a deliberate choice
 
 - `extra="forbid"` for closed configs (`TextChunkerConfig`,

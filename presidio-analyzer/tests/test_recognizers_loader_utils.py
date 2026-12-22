@@ -1651,31 +1651,6 @@ def test_loader_takes_a_validated_configuration_as_keyword_arguments():
     ]
 
 
-def test_custom_entry_keeps_its_own_regex_flags():
-    registry = RecognizerRegistryProvider(
-        registry_configuration={
-            "supported_languages": ["en"],
-            "global_regex_flags": GLOBAL_REGEX_FLAGS,
-            "recognizers": [
-                {
-                    "name": "CaseSensitiveReference",
-                    "supported_entity": "REFERENCE",
-                    "deny_list": ["REF1234"],
-                    "global_regex_flags": re.DOTALL,
-                }
-            ],
-        }
-    ).create_recognizer_registry()
-
-    (recognizer,) = registry.recognizers
-    assert recognizer.global_regex_flags == re.DOTALL
-    assert recognizer.analyze("ref1234", entities=["REFERENCE"]) == []
-    assert [
-        (result.start, result.end, result.score)
-        for result in recognizer.analyze("REF1234", entities=["REFERENCE"])
-    ] == [(0, 7, 1.0)]
-
-
 def test_loader_passes_a_null_only_to_a_parameter_that_accepts_none():
     phone, spacy = RecognizerListLoader.get(
         [
@@ -1711,3 +1686,36 @@ def test_null_regex_flags_take_the_registry_flags():
     )
 
     assert (iban.global_regex_flags, custom.global_regex_flags) == (26, 26)
+
+
+class LoadProbeRecognizer(PatternRecognizer):
+    """Fails if it's built: the test that names it expects it to be skipped."""
+
+    COUNTRY_CODE = "de"
+
+    def __init__(self, name=None, supported_language="en"):
+        raise AssertionError("LoadProbeRecognizer was built")
+
+
+def test_loader_doesnt_build_a_recognizer_of_another_country():
+    recognizers = RecognizerListLoader.get(
+        [{"name": "LoadProbeRecognizer", "type": "predefined"}, "EmailRecognizer"],
+        ["en"],
+        26,
+        supported_countries=["us"],
+    )
+
+    assert [type(r).__name__ for r in recognizers] == ["EmailRecognizer"]
+
+
+def test_lookup_prefers_the_exported_class_over_another_with_its_name(monkeypatch):
+    # For example, a copy left behind by reloading the module that defines it.
+    stale = type("PatternRecognizer", (PatternRecognizer,), {})
+    monkeypatch.setattr(
+        RecognizerListLoader, "get_all_existing_recognizers", lambda: {stale}
+    )
+
+    assert (
+        RecognizerListLoader.get_existing_recognizer_cls("PatternRecognizer")
+        is PatternRecognizer
+    )

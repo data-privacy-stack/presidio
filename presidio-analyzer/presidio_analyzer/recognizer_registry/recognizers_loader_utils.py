@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import ItemsView, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import (
     Any,
@@ -19,9 +19,8 @@ from typing import (
 
 import yaml
 
-from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.file_utils import ConfigFileEncodingError, read_utf8_file
-from presidio_analyzer.score_thresholds import normalize_score_thresholds
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -40,26 +39,14 @@ _COUNTRY_SPECIFIC_MODULE_SEGMENT = "country_specific"
 
 
 class RecognizerListLoader:
-    """A utility class that initializes recognizers based on configuration."""
+    """A utility class that initializes recognizers based on configuration.
+
+    The recognizers are built by ``RecognizerFactory``, the one build path for
+    every way of loading recognizers from configuration.
+    """
 
     SUPPORTED_ENTITY: ClassVar[str] = "supported_entity"
     SUPPORTED_ENTITIES: ClassVar[str] = "supported_entities"
-    # Registry keys of an entry that can reach a recognizer's constructor.
-    _REGISTRY_KEYS: ClassVar[Set[str]] = {
-        "name",
-        "supported_language",
-        "context",
-        SUPPORTED_ENTITY,
-        SUPPORTED_ENTITIES,
-    }
-
-    @staticmethod
-    def _get_recognizer_items(
-        recognizer_conf: Union[Dict[str, Any], str],
-    ) -> Union[dict[Any, Any], ItemsView[str, Any]]:
-        if isinstance(recognizer_conf, str):
-            return {}
-        return recognizer_conf.items()
 
     @staticmethod
     def is_recognizer_enabled(recognizer_conf: Union[Dict[str, Any], str]) -> bool:
@@ -68,14 +55,6 @@ class RecognizerListLoader:
         :param recognizer_conf: The recognizer configuration.
         """
         return "enabled" not in recognizer_conf or recognizer_conf["enabled"]
-
-    @staticmethod
-    def _get_recognizer_context(
-        recognizer: Union[Dict[str, Any], str],
-    ) -> Optional[List[str]]:
-        if isinstance(recognizer, str):
-            return None
-        return recognizer.get("context", None)
 
     @staticmethod
     def _split_recognizers(
@@ -122,49 +101,6 @@ class RecognizerListLoader:
         return predefined, custom
 
     @staticmethod
-    def _get_recognizer_languages(
-        recognizer_conf: Union[Dict[str, Any], str],
-        supported_languages: Iterable[str],
-    ) -> List[Dict[str, Any]]:
-        """
-        Get the different language properties for each recognizer.
-
-        Creating a new recognizer for each supported language.
-        If language wasn't specified, create a recognizer for each supported language.
-
-        :param recognizer_conf: The aforementioned recognizer.
-        :return: The list of recognizers in the supported languages.
-        """
-        if (
-            isinstance(recognizer_conf, str)
-            or "supported_languages" not in recognizer_conf
-            or recognizer_conf["supported_languages"] is None
-        ):
-            return [
-                {
-                    "supported_language": language,
-                    "context": RecognizerListLoader._get_recognizer_context(
-                        recognizer=recognizer_conf
-                    ),
-                }
-                for language in supported_languages
-            ]
-
-        if isinstance(recognizer_conf["supported_languages"][0], str):
-            return [
-                {"supported_language": language, "context": None}
-                for language in recognizer_conf["supported_languages"]
-            ]
-
-        return [
-            {
-                "supported_language": language["language"],
-                "context": language.get("context", None),
-            }
-            for language in recognizer_conf["supported_languages"]
-        ]
-
-    @staticmethod
     def get_recognizer_name(recognizer_conf: Union[Dict[str, Any], str]) -> str:
         """Get the class name for recognizer instantiation.
 
@@ -191,65 +127,6 @@ class RecognizerListLoader:
             supported_entities = conf.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
             if RecognizerListLoader.SUPPORTED_ENTITY not in conf and supported_entities:
                 conf[RecognizerListLoader.SUPPORTED_ENTITY] = supported_entities[0]
-
-    @staticmethod
-    def _is_language_supported_globally(
-        recognizer: EntityRecognizer,
-        supported_languages: Iterable[str],
-    ) -> bool:
-        if recognizer.supported_language not in supported_languages:
-            logger.warning(
-                f"Recognizer not added to registry because "
-                f"language is not supported by registry - "
-                f"{recognizer.name} supported "
-                f"languages: {recognizer.supported_language}"
-                f", registry supported languages: "
-                f"{', '.join(supported_languages)}"
-            )
-            return False
-        return True
-
-    @staticmethod
-    def _create_custom_recognizers(
-        recognizer_conf: Dict,
-        supported_languages: Iterable[str],
-    ) -> List[PatternRecognizer]:
-        """Create a custom recognizer for each language, based on the provided conf."""
-        # legacy recognizer (has supported_language set to a value, not None)
-        if recognizer_conf.get("supported_language"):
-            # Remove supported_languages field (plural) if present,
-            # as we're using supported_language (singular)
-            conf_copy = {
-                k: v for k, v in recognizer_conf.items() if k != "supported_languages"
-            }
-
-            # Transform supported_entities -> supported_entity
-            # (PatternRecognizer expects singular)
-            RecognizerListLoader._convert_supported_entities_to_entity(conf_copy)
-
-            return [PatternRecognizer.from_dict(conf_copy)]
-
-        recognizers = []
-
-        for supported_language in RecognizerListLoader._get_recognizer_languages(
-            recognizer_conf=recognizer_conf, supported_languages=supported_languages
-        ):
-            copied_recognizer = {
-                k: v
-                for k, v in recognizer_conf.items()
-                if k not in ["enabled", "type", "supported_languages"]
-            }
-
-            # Transform supported_entities -> supported_entity
-            # (PatternRecognizer expects singular)
-            RecognizerListLoader._convert_supported_entities_to_entity(
-                copied_recognizer
-            )
-
-            kwargs = {**copied_recognizer, **supported_language}
-            recognizers.append(PatternRecognizer.from_dict(kwargs))
-
-        return recognizers
 
     @staticmethod
     def get_all_existing_recognizers(
@@ -281,8 +158,25 @@ class RecognizerListLoader:
         recognizers currently inheriting from EntityRecognizer.
         Raises a ValueError if the recognizer is not found.
 
+        A class that ``presidio_analyzer`` or its ``predefined_recognizers``
+        package exports is found first, so another subclass with the same name,
+        such as one left behind by reloading a module, can't take its place.
+
         :param recognizer_name: The name of the recognizer.
         """
+        # Imported here: both packages import this module.
+        import presidio_analyzer
+        import presidio_analyzer.predefined_recognizers as predefined_recognizers
+
+        if isinstance(recognizer_name, str):
+            for module in (presidio_analyzer, predefined_recognizers):
+                exported = getattr(module, recognizer_name, None)
+                if (
+                    isinstance(exported, type)
+                    and issubclass(exported, EntityRecognizer)
+                    and exported is not EntityRecognizer
+                ):
+                    return exported
         all_existing_recognizers = RecognizerListLoader.get_all_existing_recognizers()
         for recognizer in all_existing_recognizers:
             if recognizer_name == recognizer.__name__:
@@ -341,245 +235,24 @@ class RecognizerListLoader:
         """
         Prepare kwargs for recognizer instantiation.
 
-        Converts supported_entities -> supported_entity for a constructor that
-        declares the singular key but not the plural one, as before. Drops
-        supported_entity, and ``context``, when no constructor in the
-        **kwargs-forwarding chain takes it (see ``_reachable_init_param_names``),
-        and supported_entities when the constructor neither declares it nor
-        takes **kwargs. A **kwargs constructor gets the remaining entity key as
-        configured (see ``_instantiate_recognizer``). A key unreachable
-        anywhere in the chain logs a warning naming the class instead of
-        failing silently.
+        The constructor kwargs ``RecognizerFactory`` builds a predefined
+        recognizer with, for the entry's settings and one language's settings,
+        with text chunker settings turned into a chunker.
         """
-        kwargs = {**recognizer_conf, **language_conf}
-
-        # Imported here: the configuration layer builds on this module.
+        # Imported here: the factory builds on this module.
         from presidio_analyzer.input_validation.recognizer_configuration import (
             chunker_settings,
-            nullable_settings,
         )
 
-        # A null registry key means the entry doesn't set it, and a null for a
-        # parameter that doesn't accept None keeps its default, as the
-        # configuration layer does. Other nulls reach the constructor.
-        nullable = (
-            nullable_settings(recognizer_cls) - RecognizerListLoader._REGISTRY_KEYS
+        from .recognizer_factory import _chunker, _constructor_kwargs
+
+        kwargs = _constructor_kwargs(
+            {**recognizer_conf, **language_conf}, recognizer_cls
         )
-        kwargs = {k: v for k, v in kwargs.items() if v is not None or k in nullable}
-
-        try:
-            params = inspect.signature(recognizer_cls.__init__).parameters
-        except (TypeError, ValueError):
-            # Drop entity-related kwargs to avoid passing unexpected arguments when the
-            # signature cannot be inspected.
-            kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITY, None)
-            kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES, None)
-            return kwargs
-
-        # If the recognizer accepts **kwargs, passing extra fields won't raise
-        # TypeError. Whether the recognizer uses them is up to the implementation.
-        has_var_kw = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-        )
-
-        accepts_supported_entities = RecognizerListLoader.SUPPORTED_ENTITIES in params
-
-        # Reachable via **kwargs-forwarding up the MRO, not just the leaf
-        # signature (see _reachable_init_param_names).
-        reachable = RecognizerListLoader._reachable_init_param_names(recognizer_cls)
-
-        # context only makes sense for a single-entity recognizer; dropped
-        # whenever unreachable, even for a **kwargs leaf, since forwarding
-        # can still reach a stricter ancestor that rejects it.
-        if "context" in kwargs and "context" not in reachable:
-            kwargs.pop("context")
-            logger.warning(
-                "%s does not accept 'context'; ignoring the context words "
-                "configured for it. Context words boost a result's score "
-                "only when they match text near the recognized entity, "
-                "and recognizers that detect several entity types do not "
-                "support them.",
-                recognizer_cls.__name__,
-            )
-
-        # A class with neither key reachable defines its own entities (e.g.
-        # from a LangExtract config file); warn instead of staying silent.
-        entity_singular_reachable = RecognizerListLoader.SUPPORTED_ENTITY in reachable
-        entity_plural_reachable = RecognizerListLoader.SUPPORTED_ENTITIES in reachable
-        entity_key_reachable = entity_singular_reachable or entity_plural_reachable
-        if not entity_key_reachable:
-            ineffective_keys = [
-                key
-                for key in (
-                    RecognizerListLoader.SUPPORTED_ENTITY,
-                    RecognizerListLoader.SUPPORTED_ENTITIES,
-                )
-                if key in kwargs
-            ]
-            if ineffective_keys:
-                logger.warning(
-                    "%s does not apply 'supported_entity' or 'supported_entities'; "
-                    "ignoring %s from its configuration because %s defines its "
-                    "supported entities from its own configuration.",
-                    recognizer_cls.__name__,
-                    " and ".join(ineffective_keys),
-                    recognizer_cls.__name__,
-                )
-
-        # 1. Normalize the plural key for a constructor that declares the
-        # singular one but not the plural: it gets the first entity, as before.
-        # Any other constructor gets the key as configured, even an empty list,
-        # because it may read the key itself or pass it on;
-        # _instantiate_recognizer handles a key that is rejected.
-        accepts_supported_entity = RecognizerListLoader.SUPPORTED_ENTITY in params
-        if accepts_supported_entity and not accepts_supported_entities:
-            supported_entities = kwargs.get(RecognizerListLoader.SUPPORTED_ENTITIES)
-            if isinstance(supported_entities, list) and supported_entities:
-                kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
-                kwargs.setdefault(
-                    RecognizerListLoader.SUPPORTED_ENTITY, supported_entities[0]
-                )
-
-        # 2. Convert the settings of a text chunker to a BaseTextChunker instance,
-        # for text_chunker and other parameters annotated with a chunker.
         for key in chunker_settings(recognizer_cls):
             if isinstance(kwargs.get(key), dict):
-                from presidio_analyzer.chunkers import TextChunkerProvider
-
-                # Strip None values that may leak from Pydantic model_dump
-                chunker_config = {k: v for k, v in kwargs[key].items() if v is not None}
-                kwargs[key] = TextChunkerProvider(chunker_config).create_chunker()
-
-        # 3. Filter: Remove keys that are NOT in the signature
-
-        # For supported_entities (plural):
-        # If not explicitly accepted, remove unless **kwargs is present (compat):
-        # the class may use the key itself. If its constructor rejects the key
-        # instead, _instantiate_recognizer handles it.
-        if not accepts_supported_entities and not has_var_kw:
-            kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES, None)
-
-        # supported_entity is always dropped if unreachable, even for
-        # **kwargs (an ancestor may accept only the plural form).
-        if not entity_singular_reachable:
-            kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITY, None)
-
+                kwargs[key] = _chunker(kwargs[key])
         return kwargs
-
-    @staticmethod
-    def _instantiate_recognizer(
-        recognizer_cls: Type[EntityRecognizer], kwargs: Dict[str, Any]
-    ) -> EntityRecognizer:
-        """Construct a predefined recognizer from its prepared kwargs.
-
-        An entity key that the class's own constructor does not declare reaches
-        it through ``**kwargs``, as configured: the class may read the key
-        itself or pass it on to a parent. If Python rejects that key, because a
-        parent doesn't take it or the class also passes its own entity, the
-        class is built again: first with ``supported_entities`` turned into the
-        ``supported_entity`` a parent takes, then without the key, keeping its
-        own entities. A warning names the class. Other errors are raised.
-
-        :param recognizer_cls: The recognizer class to construct.
-        :param kwargs: The prepared constructor kwargs.
-        """
-        try:
-            return recognizer_cls(**kwargs)
-        except TypeError as error:
-            rejected = RecognizerListLoader._rejected_entity_key(
-                error, recognizer_cls, kwargs
-            )
-            if rejected is None:
-                raise
-
-        without_key = {k: v for k, v in kwargs.items() if k != rejected}
-        entities = kwargs[rejected]
-        if (
-            rejected == RecognizerListLoader.SUPPORTED_ENTITIES
-            and RecognizerListLoader.SUPPORTED_ENTITY not in kwargs
-            and isinstance(entities, list)
-            and entities
-            and RecognizerListLoader.SUPPORTED_ENTITY
-            in RecognizerListLoader._reachable_init_param_names(recognizer_cls)
-        ):
-            converted = {
-                **without_key,
-                RecognizerListLoader.SUPPORTED_ENTITY: entities[0],
-            }
-            try:
-                return recognizer_cls(**converted)
-            except TypeError as error:
-                if (
-                    RecognizerListLoader._rejected_entity_key(
-                        error, recognizer_cls, converted
-                    )
-                    is None
-                ):
-                    raise
-
-        recognizer = recognizer_cls(**without_key)
-        reachable = RecognizerListLoader._reachable_init_param_names(recognizer_cls)
-        # With neither entity key reachable, _prepare_recognizer_kwargs has
-        # already warned that the class ignores it.
-        if (
-            RecognizerListLoader.SUPPORTED_ENTITY in reachable
-            or RecognizerListLoader.SUPPORTED_ENTITIES in reachable
-        ):
-            logger.warning(
-                "%s does not take %s from its configuration; it keeps its own "
-                "supported entities.",
-                recognizer_cls.__name__,
-                rejected,
-            )
-        return recognizer
-
-    @staticmethod
-    def _rejected_entity_key(
-        error: TypeError,
-        recognizer_cls: Type[EntityRecognizer],
-        kwargs: Dict[str, Any],
-    ) -> Optional[str]:
-        """Return the forwarded entity key that a constructor refused, if any.
-
-        Python reports a keyword argument that a call cannot bind, because the
-        function doesn't take it or gets it twice, as "<function>() got an
-        unexpected keyword argument '<name>'" or "got multiple values for
-        [keyword] argument '<name>'". Only such an error from an ``__init__`` in
-        the class's MRO counts, for a key that the class's own constructor
-        doesn't declare: that key came from the configuration through
-        ``**kwargs``. Errors that the class raises itself, or that come from
-        other functions it calls, are not matched.
-
-        :param error: The error raised while constructing the recognizer.
-        :param recognizer_cls: The recognizer class being constructed.
-        :param kwargs: The kwargs it was constructed with.
-        """
-        message = str(error)
-        constructors = tuple(
-            name
-            for klass in recognizer_cls.__mro__
-            if "__init__" in vars(klass)
-            for name in (
-                f"{klass.__qualname__}.__init__() got ",
-                f"{klass.__module__}.{klass.__qualname__}.__init__() got ",
-            )
-        )
-        if not message.startswith(constructors):
-            return None
-        declared = inspect.signature(recognizer_cls.__init__).parameters
-        for key in (
-            RecognizerListLoader.SUPPORTED_ENTITY,
-            RecognizerListLoader.SUPPORTED_ENTITIES,
-        ):
-            if key in kwargs and key not in declared:
-                for binding_error in (
-                    f"got an unexpected keyword argument '{key}'",
-                    f"got multiple values for keyword argument '{key}'",
-                    f"got multiple values for argument '{key}'",
-                ):
-                    if binding_error in message:
-                        return key
-        return None
 
     @staticmethod
     def get(
@@ -593,13 +266,19 @@ class RecognizerListLoader:
         Create an iterator of recognizers.
 
         The recognizers are initialized according to configuration loaded
-        previously.
+        previously, by ``RecognizerFactory``. Nothing is built for a disabled
+        entry, or for one that the country filter below leaves out by its
+        class's ``COUNTRY_CODE`` or its ``country_code``. A recognizer in
+        another language, or one that reports another country once it's built,
+        is left out then, as before, so an error its constructor raises still
+        surfaces.
 
         :param recognizers: The recognizer configuration block.
         :param supported_languages: Languages this registry should support.
-            Recognizers whose ``supported_language`` falls outside this set
-            are dropped.
-        :param global_regex_flags: Regex flags applied to pattern recognizers.
+            An entry without languages of its own gets a recognizer for each;
+            a language outside this set is skipped.
+        :param global_regex_flags: Regex flags applied to pattern recognizers
+            that don't set their own. None leaves each its own flags.
         :param supported_countries: Optional country filter (case-insensitive
             ISO-3166 alpha-2 codes — e.g. ``["us", "uk"]``). Mirrors the
             ``supported_languages`` filter: when provided, recognizers
@@ -607,171 +286,34 @@ class RecognizerListLoader:
             attribute) are kept only when their code is in this set.
             Locale-agnostic recognizers (``COUNTRY_CODE`` unset / ``None``)
             are always kept. Pass ``None`` (the default) to skip the filter.
-        :param strict: Whether the configuration rejected unknown recognizer
-            keys when it was validated. It isn't used here; it's accepted so that
-            a validated configuration can be passed as keyword arguments.
+        :param strict: Whether the configuration is strict: a predefined
+            entry's ``supported_language``, which doesn't choose its languages,
+            then raises a ValueError instead of a deprecation warning. It's
+            also accepted so that a validated configuration can be passed as
+            keyword arguments.
         :raises TypeError: If an entry is neither a mapping nor a recognizer name.
         """
-        # Imported here: the configuration layer builds on this module.
-        from presidio_analyzer.input_validation.recognizer_identity import (
-            DEFAULT_NAME,
-            DERIVED_NAME,
-            GIVEN_NAME,
-            derived_name,
-            record_name_source,
-        )
-
-        recognizer_instances = []
-        predefined, custom = RecognizerListLoader._split_recognizers(recognizers)
-
-        # For predefined recognizers, ``country_code`` is YAML metadata
-        # only: the class-level ``COUNTRY_CODE`` ClassVar is the canonical
-        # declaration, and predefined ``__init__`` signatures don't accept
-        # the kwarg. We strip it before instantiation and cross-check it
-        # against the class attribute via ``_validate_yaml_country_code``.
-        # Custom recognizers are different: ``country_code`` flows through
-        # ``PatternRecognizer.__init__`` to ``EntityRecognizer.__init__``,
-        # so leaving it in the kwargs is what lets a YAML ``type: custom``
-        # entry tag a recognizer without subclassing.
-        predefined_to_exclude = {
-            "enabled",
-            "type",
-            "supported_languages",
-            "class_name",
-            "country_code",
-            "score_thresholds",
-        }
-        custom_to_exclude = {"enabled", "type", "class_name", "score_thresholds"}
-        for recognizer_conf in predefined:
-            # A disabled entry builds nothing, so its languages aren't read.
-            if not RecognizerListLoader.is_recognizer_enabled(recognizer_conf):
-                continue
-            # Only override when the key is present. An absent key means the
-            # configuration says nothing about thresholds, so the value the
-            # recognizer class set for itself must stand. Assigning the
-            # normalized ``None`` (an empty mapping) would silently discard it.
-            has_score_thresholds = "score_thresholds" in recognizer_conf
-            score_thresholds = normalize_score_thresholds(
-                recognizer_conf.get("score_thresholds")
-            )
-            for language_conf in RecognizerListLoader._get_recognizer_languages(
-                recognizer_conf=recognizer_conf, supported_languages=supported_languages
-            ):
-                recognizer_name = RecognizerListLoader.get_recognizer_name(
-                    recognizer_conf=recognizer_conf
-                )
-                recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
-                    recognizer_name=recognizer_name
-                )
-
-                RecognizerListLoader._validate_yaml_country_code(
-                    recognizer_conf=recognizer_conf,
-                    recognizer_cls=recognizer_cls,
-                    recognizer_name=recognizer_name,
-                )
-
-                new_conf = RecognizerListLoader._filter_recognizer_fields(
-                    recognizer_conf, to_exclude=predefined_to_exclude
-                )
-                # An entry that selects its class with class_name and sets no
-                # name gets one derived from the class and the model. One
-                # without class_name names its class, so it has the class's
-                # name rather than one of its own.
-                if new_conf.get("name") is None:
-                    new_conf["name"] = derived_name(recognizer_cls, new_conf)
-                    name_source = DERIVED_NAME
-                elif (
-                    recognizer_conf.get("class_name")
-                    or recognizer_cls is PatternRecognizer
-                ):
-                    name_source = GIVEN_NAME
-                else:
-                    name_source = DEFAULT_NAME
-
-                kwargs = RecognizerListLoader._prepare_recognizer_kwargs(
-                    new_conf, language_conf, recognizer_cls
-                )
-
-                recognizer = RecognizerListLoader._instantiate_recognizer(
-                    recognizer_cls, kwargs
-                )
-                record_name_source(recognizer, name_source)
-                if has_score_thresholds:
-                    recognizer.score_thresholds = score_thresholds
-                RecognizerListLoader._apply_global_regex_flags(
-                    recognizer, recognizer_conf, global_regex_flags
-                )
-                recognizer_instances.append(recognizer)
-
-        for recognizer_conf in custom:
-            if RecognizerListLoader.is_recognizer_enabled(recognizer_conf):
-                has_score_thresholds = "score_thresholds" in recognizer_conf
-                score_thresholds = normalize_score_thresholds(
-                    recognizer_conf.get("score_thresholds")
-                )
-                new_conf = RecognizerListLoader._filter_recognizer_fields(
-                    recognizer_conf, to_exclude=custom_to_exclude
-                )
-                custom_recognizers = RecognizerListLoader._create_custom_recognizers(
-                    recognizer_conf=new_conf,
-                    supported_languages=supported_languages,
-                )
-                name_source = (
-                    GIVEN_NAME if new_conf.get("name") is not None else DEFAULT_NAME
-                )
-                for recognizer in custom_recognizers:
-                    record_name_source(recognizer, name_source)
-                    if has_score_thresholds:
-                        recognizer.score_thresholds = score_thresholds
-                    RecognizerListLoader._apply_global_regex_flags(
-                        recognizer, recognizer_conf, global_regex_flags
-                    )
-                recognizer_instances.extend(custom_recognizers)
-
-        recognizer_instances = [
-            recognizer
-            for recognizer in recognizer_instances
-            if RecognizerListLoader._is_language_supported_globally(
-                recognizer=recognizer, supported_languages=supported_languages
-            )
-        ]
+        # Imported here: the factory builds on this module.
+        from .recognizer_factory import RecognizerFactory
 
         if supported_countries is not None:
-            recognizer_instances = RecognizerListLoader.filter_by_countries(
-                recognizer_instances, supported_countries
+            # Read once: both the specs and the built recognizers are filtered.
+            supported_countries = sorted(
+                RecognizerListLoader._normalize_countries(supported_countries)
             )
-
-        return recognizer_instances
-
-    @staticmethod
-    def _apply_global_regex_flags(
-        recognizer: EntityRecognizer,
-        recognizer_conf: Dict[str, Any],
-        global_regex_flags: int,
-    ) -> None:
-        """Give a pattern recognizer the registry's regex flags.
-
-        An entry that sets the recognizer's own flags
-        (``REGEX_FLAGS_PARAMETER``) to a value other than null keeps them.
-        """
-        if (
-            isinstance(recognizer, PatternRecognizer)
-            and recognizer_conf.get(recognizer.REGEX_FLAGS_PARAMETER) is None
-        ):
-            recognizer.global_regex_flags = global_regex_flags
-
-    @staticmethod
-    def _filter_recognizer_fields(
-        recognizer_conf: Dict[str, Any], to_exclude: Set[str]
-    ) -> Dict[str, Any]:
-        copied_recognizer_conf = {
-            k: v
-            for k, v in RecognizerListLoader._get_recognizer_items(
-                recognizer_conf=recognizer_conf
-            )
-            if k not in to_exclude
-        }
-        return copied_recognizer_conf
+        supported_languages = list(supported_languages)
+        specs = RecognizerFactory.create_specs(
+            recognizers,
+            supported_languages,
+            global_regex_flags,
+            supported_countries=supported_countries,
+            strict=strict,
+        )
+        return RecognizerFactory.build_all(
+            specs,
+            supported_countries=supported_countries,
+            supported_languages=supported_languages,
+        )
 
     @staticmethod
     def _normalize_countries(countries: Iterable[str]) -> Set[str]:

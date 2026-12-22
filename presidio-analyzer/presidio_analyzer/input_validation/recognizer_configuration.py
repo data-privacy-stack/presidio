@@ -42,11 +42,12 @@ from pydantic import (
     model_validator,
 )
 
-from presidio_analyzer import PatternRecognizer
+from presidio_analyzer import Pattern, PatternRecognizer
 from presidio_analyzer._model_options import REMOTE_CODE_OPTION, TYPO_CUTOFF
 from presidio_analyzer.chunkers import BaseTextChunker
 
 from .yaml_recognizer_models import (
+    ADDITIONS,
     BaseRecognizerConfig,
     CustomRecognizerConfig,
     PredefinedRecognizerConfig,
@@ -188,6 +189,7 @@ def validate_recognizer_entry(
     entry: Mapping[str, Any],
     strict: bool,
     reject_set_unknown_keys: bool = False,
+    additions: bool = False,
 ) -> BaseRecognizerConfig:
     """Validate a registry entry with the model derived for its recognizer.
 
@@ -207,6 +209,8 @@ def validate_recognizer_entry(
     :param reject_set_unknown_keys: Whether to reject an enabled entry's unknown
         keys that aren't null, unless the recognizer passes them through, as
         its constructor did when they reached it.
+    :param additions: Whether the entry's recognizer is added to a registry,
+        rather than making one up (see ``RecognizerRegistryConfig``).
     :return: The validated entry.
     :raises ValueError: If a key isn't text, if a strict registry's entry has
         an unknown key, or if the entry isn't valid for its model.
@@ -239,7 +243,7 @@ def validate_recognizer_entry(
         if name in entry and entry[name] is None and not _accepts_none(parameter):
             del entry[name]
 
-    return model.model_validate(entry)
+    return model.model_validate(entry, context={ADDITIONS: True} if additions else None)
 
 
 def _enabled(entry: Mapping[str, Any]) -> bool:
@@ -251,6 +255,58 @@ def _enabled(entry: Mapping[str, Any]) -> bool:
         return TypeAdapter(bool).validate_python(entry.get("enabled", True))
     except ValidationError:
         return True
+
+
+def check_pattern_structure(patterns: Any) -> Any:
+    """Check the patterns of a custom entry, before any is built.
+
+    A pattern takes the parameters of ``Pattern``'s constructor, and those
+    without a default are required. As before, ``score`` has to be a number
+    from 0 to 1; ``regex`` has to be text; any other parameter is validated with
+    its type annotation. Whether a regex compiles is checked when the
+    recognizers are built, with the regex flags they use. Messages say which
+    pattern and which key, but not the values.
+
+    :param patterns: The entry's patterns, or None.
+    :return: The patterns.
+    :raises ValueError: If a pattern isn't valid.
+    """
+    if patterns is None:
+        return None
+    if not isinstance(patterns, list):
+        raise ValueError("Patterns should be a list")
+    parameters = constructor_parameters(Pattern)
+    for index, pattern in enumerate(patterns):
+        where = f"patterns[{index}]"
+        if not isinstance(pattern, dict):
+            raise ValueError(f"{where}: Pattern should be a dict")
+        for name, parameter in parameters.items():
+            if parameter.default is inspect.Parameter.empty and name not in pattern:
+                raise ValueError(f"{where}: Pattern should contain a {name} field")
+        unknown = sorted((key for key in pattern if key not in parameters), key=str)
+        if unknown:
+            raise ValueError(
+                f"{where}: Pattern doesn't take {unknown}. "
+                f"Accepted keys: {sorted(parameters)}."
+            )
+        if not isinstance(pattern["regex"], str):
+            raise ValueError(f"{where}: Pattern regex should be a string")
+        if not isinstance(pattern["score"], (int, float)):
+            raise ValueError(f"{where}: Pattern score should be a float")
+        if not 0.0 <= pattern["score"] <= 1.0:
+            raise ValueError(f"{where}: Pattern score should be between 0 and 1")
+        for name in pattern.keys() - {"name", "regex", "score"}:
+            parameter = parameters[name]
+            field_type = _yaml_type(parameter.annotation, False)
+            if _accepts_none(parameter):
+                field_type = Optional[field_type]
+            try:
+                pattern[name] = TypeAdapter(field_type).validate_python(pattern[name])
+            except ValidationError as error:
+                raise ValueError(
+                    f"{where}: Pattern {name}: {error.errors()[0]['msg']}"
+                ) from None
+    return patterns
 
 
 def _cached_model(

@@ -2,6 +2,7 @@
 # ruff: noqa: D103,E501,F841,I001
 
 import pytest
+from presidio_analyzer import Pattern
 from presidio_analyzer.input_validation import derive_config_model
 from presidio_analyzer.predefined_recognizers import (
     AzureOpenAILangExtractRecognizer,
@@ -18,7 +19,7 @@ from presidio_analyzer.input_validation.yaml_recognizer_models import (
     PredefinedRecognizerConfig,
     RecognizerRegistryConfig,
 )
-from pydantic import ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
 
 def test_language_context_config_valid():
@@ -1213,3 +1214,231 @@ def test_entry_built_from_a_recognizer_model_needs_a_name_or_a_class_name():
         "Value error, A predefined recognizer entry needs a 'name', or a "
         "'class_name' to derive its name from."
     ]
+
+
+@pytest.mark.parametrize(
+    "pattern,message",
+    [
+        (
+            {"name": "p", "regex": r"\d{5}", "score": 0.5, "flags": 2},
+            "patterns[1]: Pattern doesn't take ['flags']. Accepted keys: "
+            "['name', 'regex', 'score'].",
+        ),
+        (
+            {"name": "p", "regex": 12345, "score": 0.5},
+            "patterns[1]: Pattern regex should be a string",
+        ),
+        (
+            {"name": "p", "regex": r"\d{5}", "score": "high"},
+            "patterns[1]: Pattern score should be a float",
+        ),
+    ],
+    ids=["unknown-key", "regex-not-text", "score-not-a-number"],
+)
+def test_custom_pattern_takes_the_parameters_of_pattern(pattern, message):
+    valid = {"name": "zip", "regex": r"\b\d{5}\b", "score": 0.4}
+
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(
+            supported_languages=["en"],
+            recognizers=[
+                {"name": "zip", "supported_entity": "ZIP", "patterns": [valid, pattern]}
+            ],
+        )
+
+    assert [e["msg"] for e in error.value.errors()] == [f"Value error, {message}"]
+
+
+@pytest.mark.parametrize(
+    "validate",
+    [
+        lambda entry: RecognizerRegistryConfig(
+            supported_languages=["en"], recognizers=[entry]
+        ),
+        lambda entry: CustomRecognizerConfig(**entry),
+    ],
+    ids=["registry-configuration", "entry-model"],
+)
+def test_custom_entry_needs_a_name(validate):
+    with pytest.raises(ValidationError) as error:
+        validate({"supported_entity": "TITLE", "deny_list": ["Mr."]})
+
+    assert [e["msg"] for e in error.value.errors()] == [
+        "Value error, A custom recognizer entry needs a 'name'."
+    ]
+
+
+def test_custom_entry_needs_an_entity_that_isnt_empty():
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(
+            supported_languages=["en"],
+            recognizers=[{"name": "titles", "supported_entity": "", "deny_list": ["Mr."]}],
+        )
+
+    assert [(e["loc"], e["msg"]) for e in error.value.errors()] == [
+        (
+            ("recognizers", "supported_entity"),
+            "Value error, A custom recognizer needs a non-empty 'supported_entity'.",
+        )
+    ]
+
+
+class CaptureGroupPattern(Pattern):
+    """A Pattern with one more parameter, as #2260's capture_group would add."""
+
+    def __init__(self, name: str, regex: str, score: float, capture_group: int = 0):
+        super().__init__(name, regex, score)
+        self.capture_group = capture_group
+
+
+def test_parameter_that_pattern_gains_is_validated_with_its_type(monkeypatch):
+    from presidio_analyzer.input_validation import recognizer_configuration
+
+    monkeypatch.setattr(recognizer_configuration, "Pattern", CaptureGroupPattern)
+
+    def entry(capture_group):
+        pattern = {"name": "p", "regex": r"(\d{5})", "score": 0.5}
+        return {
+            "name": "zip",
+            "supported_entity": "ZIP",
+            "patterns": [{**pattern, "capture_group": capture_group}],
+        }
+
+    config = RecognizerRegistryConfig(
+        supported_languages=["en"], recognizers=[entry("1")]
+    )
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(supported_languages=["en"], recognizers=[entry("x")])
+
+    assert config.recognizers[0].patterns[0]["capture_group"] == 1
+    assert [e["msg"] for e in error.value.errors()] == [
+        "Value error, patterns[0]: Pattern capture_group: Input should be a valid "
+        "integer, unable to parse string as an integer"
+    ]
+
+
+def test_custom_entry_model_built_for_additions_needs_a_name_in_a_registry():
+    from presidio_analyzer.input_validation.yaml_recognizer_models import ADDITIONS
+
+    entry = CustomRecognizerConfig.model_validate(
+        {"supported_entity": "TITLE", "deny_list": ["Mr."]},
+        context={ADDITIONS: True},
+    )
+
+    with pytest.raises(ValidationError) as error:
+        RecognizerRegistryConfig(supported_languages=["en"], recognizers=[entry])
+
+    assert [e["msg"] for e in error.value.errors()] == [
+        "Value error, A custom recognizer entry needs a 'name'."
+    ]
+
+
+class LowScoreTitlesConfig(CustomRecognizerConfig):
+    """A custom entry model with a default of its own."""
+
+    deny_list_score: float = 0.25
+
+
+def test_custom_entry_model_built_in_python_keeps_its_defaults():
+    entry = LowScoreTitlesConfig(
+        name="titles", supported_entity="TITLE", deny_list=["Mr."]
+    )
+
+    config = RecognizerRegistryConfig(supported_languages=["en"], recognizers=[entry])
+
+    assert config.recognizers[0].deny_list_score == 0.25
+
+
+class AliasedNameConfig(CustomRecognizerConfig):
+    """A custom entry model whose name has an alias."""
+
+    name: str = Field(alias="recognizer_name")
+
+
+class DefaultNameConfig(CustomRecognizerConfig):
+    """A custom entry model whose name has a default."""
+
+    name: str = "titles"
+
+
+class GeneratedAliasConfig(CustomRecognizerConfig):
+    """A custom entry model whose fields have generated aliases."""
+
+    model_config = ConfigDict(alias_generator=str.upper)
+
+
+class ExamplesConfig(CustomRecognizerConfig):
+    """A custom entry model with JSON schema settings of its own."""
+
+    model_config = ConfigDict(json_schema_extra={"examples": [{"name": "titles"}]})
+
+
+NAME_PROPERTY = {
+    "description": "Instance name for the recognizer",
+    "title": "Name",
+    "type": "string",
+}
+
+
+@pytest.mark.parametrize(
+    "model,schema_options,required,name_key,name_property",
+    [
+        (
+            CustomRecognizerConfig,
+            {},
+            ["name", "supported_entity"],
+            "name",
+            NAME_PROPERTY,
+        ),
+        (
+            AliasedNameConfig,
+            {},
+            ["recognizer_name", "supported_entity"],
+            "recognizer_name",
+            {"title": "Recognizer Name", "type": "string"},
+        ),
+        (
+            DefaultNameConfig,
+            {},
+            ["supported_entity"],
+            "name",
+            {"default": "titles", "title": "Name", "type": "string"},
+        ),
+        (
+            GeneratedAliasConfig,
+            {},
+            ["NAME", "SUPPORTED_ENTITY"],
+            "NAME",
+            NAME_PROPERTY,
+        ),
+        (
+            GeneratedAliasConfig,
+            {"by_alias": False},
+            ["name", "supported_entity"],
+            "name",
+            NAME_PROPERTY,
+        ),
+        (
+            ExamplesConfig,
+            {},
+            ["name", "supported_entity"],
+            "name",
+            NAME_PROPERTY,
+        ),
+    ],
+    ids=[
+        "custom-entry",
+        "aliased-name",
+        "name-with-default",
+        "generated-aliases",
+        "generated-aliases-by-name",
+        "own-schema-settings",
+    ],
+)
+def test_custom_entry_schema_requires_a_name_unless_a_subclass_says_otherwise(
+    model, schema_options, required, name_key, name_property
+):
+    schema = model.model_json_schema(**schema_options)
+
+    assert schema["required"] == required
+    assert schema["properties"][name_key] == name_property

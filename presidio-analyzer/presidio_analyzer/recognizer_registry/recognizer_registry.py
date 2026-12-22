@@ -1,13 +1,29 @@
 import copy
+import io
 import logging
-from collections.abc import Collection
+import warnings
+from collections.abc import Collection, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Type, Union
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Type,
+    Union,
+)
 
 import regex as re
 import yaml
 
 from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer.file_utils import read_utf8_file
 from presidio_analyzer.nlp_engine import (
     NlpEngine,
     NoOpNlpEngine,
@@ -21,12 +37,40 @@ from presidio_analyzer.predefined_recognizers import (
     TransformersRecognizer,
 )
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+    PredefinedRecognizerNotFoundError,
     RecognizerConfigurationLoader,
     RecognizerListLoader,
 )
-from presidio_analyzer.score_thresholds import normalize_score_thresholds
 
 logger = logging.getLogger("presidio-analyzer")
+
+
+class _AddingBatch:
+    """Recognizers that a registry checked together and is adding one by one.
+
+    :param registry_id: The registry's ``id``.
+    :param members: The ``id`` of each recognizer of the batch not added yet.
+    :param skip_check: Whether those skip the check as they're added.
+    :param strict: How strict their check is.
+    """
+
+    __slots__ = ("registry_id", "members", "skip_check", "strict", "active")
+
+    def __init__(
+        self, registry_id: int, members: Set[int], skip_check: bool, strict: bool
+    ):
+        self.registry_id = registry_id
+        self.members = members
+        self.skip_check = skip_check
+        self.strict = strict
+        # Cleared when the batch ends, also for a task that copied the context.
+        self.active = True
+
+
+# The batch being added to a registry in this thread or task, if any.
+_ADDING_BATCH: ContextVar[Optional[_AddingBatch]] = ContextVar(
+    "presidio_adding_batch", default=None
+)
 
 
 class RecognizerRegistry:
@@ -34,9 +78,11 @@ class RecognizerRegistry:
     Detect, register and hold all recognizers to be used by the analyzer.
 
     A registry built from a configuration (for example by
-    ``RecognizerRegistryProvider``) has ``loaded_from_configuration`` set to
-    True. ``AnalyzerEngine`` then treats an empty registry as a configuration
-    error instead of loading the predefined recognizers into it.
+    ``RecognizerRegistryProvider``), or that recognizers were added to from one
+    (``add_recognizers_from_yaml``, ``add_pattern_recognizer_from_dict``), has
+    ``loaded_from_configuration`` set to True. ``AnalyzerEngine`` then treats an
+    empty registry as a configuration error instead of loading the predefined
+    recognizers into it.
 
     If that configuration lists an NLP recognizer only by name
     (``- SpacyRecognizer``) and was loaded without an NLP engine,
@@ -97,11 +143,18 @@ class RecognizerRegistry:
         self, nlp_engine: Optional[NlpEngine]
     ) -> None:
         """Validate that registered recognizers can use the selected NLP engine."""
+        self._check_nlp_engine_compatibility(self.recognizers, nlp_engine)
+
+    @staticmethod
+    def _check_nlp_engine_compatibility(
+        recognizers: List[EntityRecognizer], nlp_engine: Optional[NlpEngine]
+    ) -> None:
+        """Raise if the recognizers need an NLP engine and it's a no-op one."""
         if not isinstance(nlp_engine, NoOpNlpEngine):
             return
 
         nlp_recognizers = [
-            rec for rec in self.recognizers if isinstance(rec, SpacyRecognizer)
+            rec for rec in recognizers if isinstance(rec, SpacyRecognizer)
         ]
         if nlp_recognizers:
             names = sorted({rec.__class__.__name__ for rec in nlp_recognizers})
@@ -138,19 +191,24 @@ class RecognizerRegistry:
             logger.info("Skipping NLP recognizer registration for no-op NLP engine.")
             return
 
+        self._add_checked(self._nlp_recognizers(nlp_engine))
+
+    def _nlp_recognizers(
+        self, nlp_engine: Optional[NlpEngine]
+    ) -> List[SpacyRecognizer]:
+        """Return the NLP recognizers that add_nlp_recognizer adds for an engine."""
+        if isinstance(nlp_engine, NoOpNlpEngine):
+            return []
         if not nlp_engine:
             supported_languages = self.supported_languages
         else:
             supported_languages = nlp_engine.get_supported_languages()
-
-        self._add_checked(
-            [
-                self._create_nlp_recognizer(
-                    nlp_engine=nlp_engine, supported_language=supported_language
-                )
-                for supported_language in supported_languages
-            ]
-        )
+        return [
+            self._create_nlp_recognizer(
+                nlp_engine=nlp_engine, supported_language=supported_language
+            )
+            for supported_language in supported_languages
+        ]
 
     def load_predefined_recognizers(
         self,
@@ -181,9 +239,14 @@ class RecognizerRegistry:
             recognizer.
         :return: None
         :raises ValueError: If the registry is ``strict`` and a recognizer
-            can't be told apart from another. The predefined recognizers are
-            checked together before any is added; the NLP recognizer is then
-            added with :meth:`add_nlp_recognizer`.
+            can't be told apart from another, or if the NLP engine can't be
+            used with the recognizers. The predefined recognizers and the NLP
+            recognizers :meth:`add_nlp_recognizer` adds are built and checked
+            together before any is added, so the registry is then left
+            unchanged. A subclass's own :meth:`add_nlp_recognizer`, or its own
+            :meth:`validate_nlp_engine_compatibility` for a no-op engine, is
+            called after the predefined recognizers are added, so they stay if
+            it raises.
         """
 
         registry_configuration = {"global_regex_flags": self.global_regex_flags}
@@ -199,10 +262,33 @@ class RecognizerRegistry:
         configuration = RecognizerConfigurationLoader.get(
             registry_configuration=registry_configuration
         )
-        recognizers = RecognizerListLoader.get(**configuration)
+        recognizers = list(RecognizerListLoader.get(**configuration))
 
-        self._add_checked(list(recognizers))
-        self.add_nlp_recognizer(nlp_engine=nlp_engine)
+        # A subclass's own NLP step runs after the predefined recognizers are
+        # added; its own engine check runs only for a no-op engine.
+        registry_cls = type(self)
+        own_add_nlp = (
+            registry_cls.add_nlp_recognizer is RecognizerRegistry.add_nlp_recognizer
+        )
+        own_engine_check = (
+            registry_cls.validate_nlp_engine_compatibility
+            is RecognizerRegistry.validate_nlp_engine_compatibility
+        )
+        own_nlp_step = own_add_nlp and (
+            own_engine_check or not isinstance(nlp_engine, NoOpNlpEngine)
+        )
+        if own_nlp_step:
+            if isinstance(nlp_engine, NoOpNlpEngine):
+                self._check_nlp_engine_compatibility(
+                    self.recognizers + recognizers, nlp_engine
+                )
+            recognizers += self._nlp_recognizers(nlp_engine)
+        with self._checked_together(recognizers, self.strict):
+            self._add_checked(recognizers)
+        if not own_nlp_step:
+            self.add_nlp_recognizer(nlp_engine=nlp_engine)
+        elif isinstance(nlp_engine, NoOpNlpEngine):
+            logger.info("Skipping NLP recognizer registration for no-op NLP engine.")
 
     @staticmethod
     def get_nlp_recognizer(
@@ -349,15 +435,34 @@ class RecognizerRegistry:
         self._add_checked([recognizer])
 
     def _add_checked(self, recognizers: List[EntityRecognizer]) -> None:
-        """Add recognizers after checking that they can be told apart."""
+        """Add recognizers after checking that they can be told apart.
+
+        Recognizers that were checked together (see ``_checked_together``)
+        aren't checked again.
+        """
         # Imported here: the configuration layer builds on the registry.
         from presidio_analyzer.input_validation.recognizer_identity import (
             check_recognizer_identities,
         )
 
-        check_recognizer_identities(
-            recognizers, existing=self.recognizers, strict=self.strict
-        )
+        batch = _ADDING_BATCH.get()
+        if batch is None or not batch.active or batch.registry_id != id(self):
+            batch = None
+        members, others = [], []
+        for recognizer in recognizers:
+            if batch is not None and id(recognizer) in batch.members:
+                batch.members.discard(id(recognizer))
+                members.append(recognizer)
+            else:
+                others.append(recognizer)
+        if members and not batch.skip_check:
+            check_recognizer_identities(
+                members, existing=self.recognizers, strict=batch.strict
+            )
+        if others:
+            check_recognizer_identities(
+                others, existing=self.recognizers, strict=self.strict
+            )
         self.recognizers.extend(recognizers)
 
     def remove_recognizer(
@@ -403,63 +508,266 @@ class RecognizerRegistry:
         """
         Load a pattern recognizer from a Dict into the recognizer registry.
 
+        The dictionary is a custom recognizer entry, as in a configuration file,
+        and it's added the way :meth:`add_recognizers_from_yaml` adds a file's
+        entries. It can't set ``type`` to anything but ``"custom"``: add other
+        recognizers with :meth:`add_recognizer`, or from a trusted configuration
+        file.
+
         :param recognizer_dict: Dict holding a serialization of an PatternRecognizer
+        :raises TypeError: If ``recognizer_dict`` isn't a dictionary.
+        :raises ValueError: If the dictionary isn't a valid custom recognizer
+            entry, or if the registry is ``strict`` and the recognizer can't be
+            told apart from one it holds. The registry is then left unchanged.
 
         :example:
         >>> registry = RecognizerRegistry()
         >>> recognizer = { "name": "Titles Recognizer", "supported_language": "en","supported_entity": "TITLE", "deny_list": ["Mr.","Mrs."]}
         >>> registry.add_pattern_recognizer_from_dict(recognizer)
         """  # noqa: E501
-        # Imported here: the configuration layer builds on the registry.
-        from presidio_analyzer.input_validation.recognizer_identity import (
-            DEFAULT_NAME,
-            GIVEN_NAME,
-            record_name_source,
+        if not isinstance(recognizer_dict, Mapping):
+            raise TypeError(
+                "add_pattern_recognizer_from_dict takes a dictionary, got "
+                f"{type(recognizer_dict).__name__}."
+            )
+        # Only pattern recognizers: other recognizers can load models, read
+        # files or call services, which a dictionary of patterns mustn't do.
+        if recognizer_dict.get("type", "custom") != "custom":
+            raise ValueError(
+                "add_pattern_recognizer_from_dict adds a pattern recognizer, so its "
+                "dictionary can't set 'type' to anything but 'custom'. Add other "
+                "recognizers with add_recognizer, or from a trusted configuration "
+                "file with add_recognizers_from_yaml."
+            )
+        self._add_from_configuration(
+            {"recognizers": [{**recognizer_dict, "type": "custom"}]}
         )
-
-        recognizer_config = recognizer_dict.copy()
-        has_score_thresholds = "score_thresholds" in recognizer_config
-        score_thresholds = normalize_score_thresholds(
-            recognizer_config.pop("score_thresholds", None)
-        )
-        recognizer = PatternRecognizer.from_dict(recognizer_config)
-        record_name_source(
-            recognizer,
-            GIVEN_NAME if recognizer_config.get("name") is not None else DEFAULT_NAME,
-        )
-        if has_score_thresholds:
-            recognizer.score_thresholds = score_thresholds
-        self.add_recognizer(recognizer)
 
     def add_recognizers_from_yaml(self, yml_path: Union[str, Path]) -> None:
         r"""
         Read YAML file and load recognizers into the recognizer registry.
 
+        The file is a registry configuration, as ``RecognizerRegistryProvider``
+        reads, and its recognizers are built the same way. It can configure any
+        recognizer, including ones that load models, read files or send text to
+        a service, so add only a trusted file, as for the provider. Its
+        recognizers are added to the registry's recognizers:
+
+        - Languages: an entry without languages of its own is built for the
+          file's ``supported_languages``, or the registry's when the file sets
+          none. A recognizer is added only in a language of the registry, and
+          of the file when it lists its languages; the others are skipped with
+          a log warning.
+        - The file's ``supported_countries`` and ``global_regex_flags`` apply to
+          its recognizers, as with ``RecognizerRegistryProvider``: a pattern
+          recognizer that sets no flags of its own gets the file's, or
+          ``DOTALL | MULTILINE | IGNORECASE`` when the file sets none, as
+          before. The registry's own flags apply to the recognizers that
+          :meth:`load_predefined_recognizers` loads.
+        - With ``strict: true`` in the file, or a ``strict`` registry,
+          recognizers that can't be told apart from each other or from the ones
+          the registry holds are rejected. A key in an entry that is neither a
+          registry key nor a setting of its recognizer is rejected either way.
+          Other top-level keys are ignored with a deprecation warning, and
+          rejected with ``strict``.
+        - A custom entry may leave out its name: the recognizer then has
+          ``PatternRecognizer``'s default name and isn't checked for a shared
+          name, as before. It may also give its entity as
+          ``supported_entities``; more than one there is deprecated, since only
+          the first is detected, and rejected with ``strict``.
+
+        The whole file is validated and its recognizers built before any is
+        added, so a file that fails leaves the registry unchanged. Each
+        recognizer is then added with :meth:`add_recognizer`. Only an error
+        raised while they're added leaves the ones added before it: one that a
+        subclass's own :meth:`add_recognizer` raises, or, under ``strict``, a
+        recognizer added meanwhile by other code, such as another thread; a
+        registry isn't made to be changed while it's being changed. The
+        registry is marked as loaded from a configuration
+        (``loaded_from_configuration``), so that ``AnalyzerEngine`` raises an
+        error if it holds no recognizers, for example when the file's
+        recognizers are all in languages the registry doesn't support, instead
+        of loading the predefined recognizers into it.
+
         See example yaml file here:
         https://github.com/data-privacy-stack/presidio/blob/main/presidio-analyzer/presidio_analyzer/conf/example_recognizers.yaml
 
+        :param yml_path: Path of the YAML file.
+        :raises ValueError: If the configuration isn't valid, or if recognizers
+            can't be told apart under ``strict``.
+
         :example:
         >>> yaml_file = "recognizers.yaml"
-        >>> registry = RecognizerRegistry()
+        >>> registry = RecognizerRegistry(supported_languages=["en", "de"])
         >>> registry.add_recognizers_from_yaml(yaml_file)
 
         """
 
         try:
-            with open(yml_path) as stream:
-                yaml_recognizers = yaml.safe_load(stream)
-
-            for yaml_recognizer in yaml_recognizers["recognizers"]:
-                self.add_pattern_recognizer_from_dict(yaml_recognizer)
+            # Parsed from a stream, as before, so that a syntax error gives the
+            # line without quoting it: the file may hold keys.
+            stream = io.StringIO(read_utf8_file(yml_path))
+            stream.name = str(yml_path)
+            configuration = yaml.safe_load(stream)
         except OSError as io_error:
             print(f"Error reading file {yml_path}")
             raise io_error
         except yaml.YAMLError as yaml_error:
             print(f"Failed to parse file {yml_path}")
             raise yaml_error
-        except TypeError as yaml_error:
-            print(f"Failed to parse file {yml_path}")
-            raise yaml_error
+        if not isinstance(configuration, dict):
+            raise TypeError(
+                f"The recognizer configuration in {yml_path} should be a mapping "
+                f"with a 'recognizers' list, got {type(configuration).__name__}."
+            )
+        self._add_from_configuration(configuration)
+
+    def _add_from_configuration(self, configuration: Dict[str, Any]) -> None:
+        """Add the recognizers of a registry configuration to the registry.
+
+        See :meth:`add_recognizers_from_yaml`. An empty ``recognizers`` list
+        adds nothing, as before.
+        """
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation import ConfigurationValidator
+        from presidio_analyzer.input_validation.yaml_recognizer_models import (
+            RecognizerRegistryConfig,
+        )
+
+        from .recognizer_factory import RecognizerFactory
+
+        entries = configuration["recognizers"]
+        if not isinstance(entries, list):
+            raise TypeError(
+                "The configuration's 'recognizers' should be a list of recognizer "
+                f"entries, got {type(entries).__name__}."
+            )
+        if not entries:
+            return
+        known = RecognizerRegistryConfig.model_fields
+        # A strict registry is strict about what's added to it.
+        validated = ConfigurationValidator._validate_registry(
+            {key: value for key, value in configuration.items() if key in known},
+            additions=True,
+            strict_registry=self.strict,
+        )
+        strict = validated["strict"] or self.strict
+        self.__report_unused_keys(
+            sorted((key for key in configuration if key not in known), key=str),
+            strict,
+        )
+        for entry in validated["recognizers"]:
+            if isinstance(entry, str) and self.__names_nlp_recognizer(entry):
+                raise ValueError(
+                    f"The configuration lists '{entry}' by its class name alone, "
+                    "which stands for the NLP engine's own recognizer: adding "
+                    "recognizers can't build it without the engine. Add it with "
+                    "add_nlp_recognizer(nlp_engine), or create the registry with "
+                    "RecognizerRegistryProvider and its nlp_engine."
+                )
+
+        file_languages = validated["supported_languages"]
+        languages = (
+            list(self.supported_languages) if file_languages is None else file_languages
+        )
+        specs = RecognizerFactory.create_specs(
+            validated["recognizers"],
+            languages,
+            validated["global_regex_flags"],
+            supported_countries=validated["supported_countries"],
+            strict=strict,
+        )
+        # Kept in the file's languages, as RecognizerRegistryProvider keeps
+        # them, and the registry holds only its own.
+        recognizers = RecognizerFactory.build_all(
+            specs,
+            supported_countries=validated["supported_countries"],
+            supported_languages=languages,
+            registry_languages=self.supported_languages,
+        )
+        # Checked together, before any is added, so that a rejected recognizer
+        # leaves the registry unchanged.
+        with self._checked_together(recognizers, strict):
+            for recognizer in recognizers:
+                self.add_recognizer(recognizer)
+        self.loaded_from_configuration = True
+
+    @contextmanager
+    def _checked_together(
+        self, recognizers: List[EntityRecognizer], strict: bool
+    ) -> Iterator[None]:
+        """Check recognizers together before they're added one by one.
+
+        Under ``strict``, the check raises before any is added, and each is
+        checked again as it's added, so none that changed meanwhile gets in.
+        Otherwise, with the registry's own :meth:`add_recognizer`, the check
+        warns, once, and they aren't checked again; a subclass's own
+        :meth:`add_recognizer` may change them, so each is then checked as
+        it's added instead, as before. Any other recognizer added meanwhile is
+        checked as usual.
+        """
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation.recognizer_identity import (
+            check_recognizer_identities,
+        )
+
+        own_add = type(self).add_recognizer is RecognizerRegistry.add_recognizer
+        if own_add or strict:
+            check_recognizer_identities(
+                recognizers, existing=self.recognizers, strict=strict
+            )
+        # Kept per thread and task, and restored afterwards, for recognizers
+        # added while others are added.
+        batch = _AddingBatch(
+            id(self),
+            {id(recognizer) for recognizer in recognizers},
+            skip_check=own_add and not strict,
+            strict=strict,
+        )
+        token = _ADDING_BATCH.set(batch)
+        try:
+            yield
+        finally:
+            batch.active = False
+            _ADDING_BATCH.reset(token)
+
+    @staticmethod
+    def __report_unused_keys(keys: List[Any], strict: bool) -> None:
+        """Warn about top-level configuration keys that adding doesn't use.
+
+        :raises ValueError: If ``strict`` is True and there are such keys.
+        """
+        if not keys:
+            return
+        # Imported here: the configuration layer builds on the registry.
+        from presidio_analyzer.input_validation.yaml_recognizer_models import (
+            RecognizerRegistryConfig,
+        )
+
+        message = (
+            f"The recognizer configuration has keys that adding its recognizers "
+            f"to a registry doesn't use: {keys}. Accepted keys: "
+            f"{sorted(RecognizerRegistryConfig.model_fields)}."
+        )
+        if strict:
+            raise ValueError(message)
+        message += (
+            " These keys are ignored. They will be rejected in the next major "
+            "release; set strict: true in the configuration to reject them now."
+        )
+        warnings.warn(message, DeprecationWarning, stacklevel=4)
+        logger.warning(message)
+
+    @staticmethod
+    def __names_nlp_recognizer(class_name: str) -> bool:
+        """Return True if a recognizer entry's class name is an NLP recognizer's."""
+        try:
+            recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(
+                class_name
+            )
+        except PredefinedRecognizerNotFoundError:
+            return False
+        return issubclass(recognizer_cls, SpacyRecognizer)
 
     def __instantiate_recognizer(
         self, recognizer_class: Type[EntityRecognizer], supported_language: str

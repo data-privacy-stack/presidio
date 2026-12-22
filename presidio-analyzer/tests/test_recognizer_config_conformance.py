@@ -36,7 +36,6 @@ from presidio_analyzer.input_validation.yaml_recognizer_models import (
     CustomRecognizerConfig,
     PredefinedRecognizerConfig,
 )
-from presidio_analyzer.predefined_recognizers import CreditCardRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
@@ -239,18 +238,14 @@ def _entry_id(entry: Dict[str, Any]) -> str:
 def _entry_language_configs(entry: Dict[str, Any]) -> List[Tuple[str, Any]]:
     """(language, context) pairs, in the shape the loader builds per language.
 
-    Mirrors ``RecognizerListLoader._get_recognizer_languages``: a missing
-    ``supported_languages`` falls back to the file's top-level languages, a
-    bare list of language codes carries no per-language context, and a list
-    of ``{language, context}`` dicts carries whatever context each one sets
-    (``None`` if it sets none).
+    Mirrors ``RecognizerFactory.create_specs``: a missing
+    ``supported_languages`` falls back to the file's top-level languages, and
+    each language takes its own context, or else the entry-level ``context``
+    (``None`` if neither sets one).
     """
     languages = entry.get("supported_languages")
+    entry_context = entry.get("context")
     if languages is None:
-        # The loader carries the entry-level ``context`` into every fallback
-        # language (``_get_recognizer_context``), so the expectation must too;
-        # returning None here would stop checking context for these entries.
-        entry_context = entry.get("context")
         return [
             (language, entry_context)
             for language in DEFAULT_CONF_DATA.get("supported_languages") or ["en"]
@@ -258,16 +253,19 @@ def _entry_language_configs(entry: Dict[str, Any]) -> List[Tuple[str, Any]]:
     if not languages:
         raise AssertionError(
             f"{_entry_id(entry)}: supported_languages is an empty list; the "
-            f"loader indexes element 0 and would raise IndexError"
+            f"loader rejects an enabled entry without languages"
         )
-    if isinstance(languages[0], str):
-        # Known loader behavior, mirrored rather than asserted against: for a
-        # bare list of language codes the loader sets context to None and
-        # discards any entry-level ``context``, even though BaseRecognizerConfig
-        # accepts that shape. No shipped entry combines the two, so nothing is
-        # lost today. See test_entry_context_is_dropped_for_bare_language_list.
-        return [(language, None) for language in languages]
-    return [(item["language"], item.get("context")) for item in languages]
+    return [
+        (language, entry_context)
+        if isinstance(language, str)
+        else (
+            language["language"],
+            language["context"]
+            if language.get("context") is not None
+            else entry_context,
+        )
+        for language in languages
+    ]
 
 
 SHIPPED_ENTRIES = _shipped_entries()
@@ -595,20 +593,12 @@ def test_synthetic_entry_round_trips_to_every_concrete_class(
     assert instance.score_thresholds == {"default": 0.42}
 
 
-def test_entry_context_is_dropped_for_bare_language_list():
-    """Entry-level context is discarded for a bare list of language codes.
+def test_entry_context_reaches_recognizer_for_bare_language_list():
+    """Entry-level context applies to a language that doesn't set its own.
 
-    ``BaseRecognizerConfig`` accepts an entry that sets ``context`` alongside
-    ``supported_languages: [en]``, but ``_get_recognizer_languages`` returns
-    ``context: None`` for that shape and only ``_get_recognizer_context`` (the
-    no-``supported_languages`` path) reads the entry-level key, so the words
-    never reach the recognizer. Only the per-language form
-    (``{language, context}``) works.
-
-    This test pins today's behavior rather than asserting the contract: no
-    shipped entry combines the two keys, and changing the loader would alter
-    detection for anyone whose YAML relies on the current result. A later turn
-    that fixes the drop will fail here and update this test.
+    ``BaseRecognizerConfig`` accepts an entry that sets ``context`` alongside a
+    single language in ``supported_languages: [en]``, and the words reach the
+    recognizer, replacing its class's default words as in Python.
     """
     entry_context = ["zeta"]
     configuration = {
@@ -632,15 +622,7 @@ def test_entry_context_is_dropped_for_bare_language_list():
         r for r in registry.recognizers if type(r).__name__ == "CreditCardRecognizer"
     ][0]
 
-    default_context = CreditCardRecognizer().context
-    assert instance.context == default_context, (
-        f"expected the entry-level context to be silently dropped (the "
-        f"instance keeps CreditCardRecognizer's own default, "
-        f"{default_context!r}), got {instance.context!r}. If this now equals "
-        f"{entry_context!r}, the silent drop this test documents has been "
-        f"fixed -- update this test to assert the contract instead of "
-        f"pinning the gap."
-    )
+    assert instance.context == entry_context
 
 
 def test_unknown_key_is_not_silent(caplog):

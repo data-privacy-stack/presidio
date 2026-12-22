@@ -10,6 +10,8 @@ from presidio_analyzer.score_thresholds import (
 
 from . import validate_language_codes
 from .yaml_recognizer_models import (
+    ADDITIONS,
+    STRICT_REGISTRY,
     BaseRecognizerConfig,
     ContextAwareEnhancerConfig,
     RecognizerRegistryConfig,
@@ -83,9 +85,36 @@ class ConfigurationValidator:
         config: Dict[str, Any],
     ) -> Dict[str, Any]:
         """Validate recognizer registry configuration using Pydantic models."""
+        return ConfigurationValidator._validate_registry(config, additions=False)
+
+    @staticmethod
+    def _validate_registry(
+        config: Dict[str, Any], additions: bool, strict_registry: bool = False
+    ) -> Dict[str, Any]:
+        """Validate a registry configuration, or one whose recognizers are added.
+
+        Recognizers added to a registry (``additions``) are validated as the
+        add methods always took them: a key that is neither a registry key nor
+        a setting is an error, a custom entry may leave out its name, and a
+        custom entry may give its entity as ``supported_entities``.
+
+        :param config: The configuration.
+        :param additions: Whether the configuration's recognizers are added to
+            a registry, rather than making one up.
+        :param strict_registry: Whether that registry is strict, which makes the
+            additions strict, whatever the configuration's ``strict``.
+        :return: The validated configuration, as a dictionary.
+        :raises ValueError: If the configuration isn't valid.
+        """
         try:
             # Use Pydantic model for validation
-            validated_config = RecognizerRegistryConfig(**config)
+            if additions:
+                validated_config = RecognizerRegistryConfig.model_validate(
+                    config,
+                    context={ADDITIONS: True, STRICT_REGISTRY: strict_registry},
+                )
+            else:
+                validated_config = RecognizerRegistryConfig(**config)
             dumped_config = (
                 ConfigurationValidator._dump_recognizer_registry_configuration(
                     validated_config

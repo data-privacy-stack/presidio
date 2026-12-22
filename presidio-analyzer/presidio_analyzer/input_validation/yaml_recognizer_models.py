@@ -1,6 +1,7 @@
 """Pydantic models for YAML recognizer configurations."""
 
 import inspect
+import logging
 import types
 import warnings
 from typing import (
@@ -19,6 +20,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    GetJsonSchemaHandler,
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     StrictBool,
@@ -35,8 +37,22 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
 
+logger = logging.getLogger("presidio-analyzer")
+
 # The option blocks a recognizer passes to a model library (see _model_options).
 _OPTION_BLOCKS = ("model_kwargs", "predict_kwargs", "tokenizer_kwargs")
+
+#: The validation context key that marks recognizers added to a registry, as
+#: ``RecognizerRegistry.add_recognizers_from_yaml`` and
+#: ``add_pattern_recognizer_from_dict`` add them (see ``RecognizerRegistryConfig``).
+ADDITIONS = "additions"
+#: The validation context key that makes additions strict: the registry they're
+#: added to is strict (``RecognizerRegistry.strict``).
+STRICT_REGISTRY = "strict_registry"
+
+#: The type of the context words of an entry or of one of its languages, kept in
+#: one place.
+ContextWords = Optional[List[str]]
 
 
 def _entry_subject(entry: Mapping[Any, Any]) -> str:
@@ -46,6 +62,46 @@ def _entry_subject(entry: Mapping[Any, Any]) -> str:
     """
     name = entry.get("name")
     return f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
+
+
+def _take_first_entity(entry: Dict[str, Any], strict: bool) -> None:
+    """Give a custom entry the first of its supported_entities as its entity.
+
+    ``PatternRecognizer.from_dict`` takes it so, as the add methods always did.
+    An entry that lists more than one entity is reported, since only the first
+    is detected. An entry that has both keys is rejected, even if one is null,
+    as ``from_dict`` rejects it.
+
+    :param entry: A custom entry, which is changed in place.
+    :param strict: Whether more than one entity raises instead of warning.
+    :raises ValueError: If the entry has both keys, or if ``strict`` is True and
+        it lists more than one entity.
+    """
+    if "supported_entity" in entry and "supported_entities" in entry:
+        raise ValueError(
+            f"{_entry_subject(entry)} has both 'supported_entity' and "
+            "'supported_entities' specified."
+        )
+    entities = entry.get("supported_entities")
+    if not isinstance(entities, (list, tuple)) or not entities:
+        return
+    if len(entities) > 1:
+        message = (
+            f"{_entry_subject(entry)} lists more than one entity in "
+            "'supported_entities', but a custom recognizer detects one entity: "
+            "only the first is detected. Set 'supported_entity' instead, and add "
+            "a recognizer for each other entity."
+        )
+        if strict:
+            raise ValueError(message)
+        message += (
+            " This is deprecated; set strict: true in the configuration to "
+            "reject it now."
+        )
+        warnings.warn(message, DeprecationWarning, stacklevel=2)
+        logger.warning(message)
+    entry["supported_entity"] = entities[0]
+    del entry["supported_entities"]
 
 
 def _reject_keys_that_are_not_text(entry: Any) -> None:
@@ -93,7 +149,7 @@ class LanguageContextConfig(BaseModel):
     """
 
     language: str = Field(..., description="Language code (e.g., 'en', 'es')")
-    context: Optional[List[str]] = Field(
+    context: ContextWords = Field(
         default=None, description="Context words for this language"
     )
 
@@ -162,9 +218,7 @@ class BaseRecognizerConfig(BaseModel):
             description="Multiple supported languages with optional context",
         )
     )
-    context: Optional[List[str]] = Field(
-        default=None, description="Global context words"
-    )
+    context: ContextWords = Field(default=None, description="Global context words")
     supported_entity: Optional[str] = Field(
         default=None, description="Supported entity for this recognizer"
     )
@@ -190,6 +244,17 @@ class BaseRecognizerConfig(BaseModel):
         _reject_normalize_text(data)
         return data
 
+    @model_serializer(mode="wrap")
+    def drop_missing_name(self, handler: SerializerFunctionWrapHandler):
+        """Leave out a name the entry doesn't set, so it's given or derived again.
+
+        Only the models that let an entry leave its name out have one missing.
+        """
+        data = handler(self)
+        if isinstance(data, dict) and data.get("name") is None:
+            data.pop("name", None)
+        return data
+
     @field_validator("supported_language")
     @classmethod
     def validate_single_language(cls, v: Optional[str]) -> Optional[str]:
@@ -197,6 +262,29 @@ class BaseRecognizerConfig(BaseModel):
         if v is not None:
             validate_language_codes([v])
         return v
+
+    @field_validator("supported_languages")
+    @classmethod
+    def validate_listed_language_codes(cls, value: Any, info: ValidationInfo) -> Any:
+        """Validate the language codes an added entry lists without context.
+
+        A registry configuration takes them as they are, as before. The add
+        methods didn't take ``supported_languages`` at all, so an entry added
+        to a registry has them validated, as its other language codes are.
+        """
+        if isinstance(value, list) and (info.context or {}).get(ADDITIONS):
+            for index, code in enumerate(value):
+                if not isinstance(code, str):
+                    continue
+                try:
+                    validate_language_codes([code])
+                except ValueError:
+                    raise ValueError(
+                        f"supported_languages[{index}] isn't a language code: use "
+                        "an ISO 639-1 code such as 'en', or one with a region "
+                        "such as 'en-US'."
+                    ) from None
+        return value
 
     @model_validator(mode="after")
     def validate_language_configuration(self):
@@ -218,8 +306,9 @@ class BaseRecognizerConfig(BaseModel):
 
         if user_provided_both:
             name = self.name if self.name is not None else self.class_name
+            subject = f"Recognizer {name}" if name is not None else "A recognizer entry"
             raise ValueError(
-                f"Recognizer {name} has both "
+                f"{subject} has both "
                 "'supported_entity' and 'supported_entities' specified."
             )
 
@@ -418,14 +507,6 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
         description="Instance name for the recognizer",
     )
     type: str = Field(default="predefined", description="Type of recognizer")
-
-    @model_serializer(mode="wrap")
-    def drop_missing_name(self, handler: SerializerFunctionWrapHandler):
-        """Leave out a name the entry doesn't set, so it's derived again."""
-        data = handler(self)
-        if isinstance(data, dict) and data.get("name") is None:
-            data.pop("name", None)
-        return data
 
     @model_validator(mode="after")
     def validate_name_or_class_name(self):
@@ -661,9 +742,44 @@ class LangExtractRecognizerConfig(PredefinedRecognizerConfig):
         return super().model_dump(*args, **kwargs)
 
 
-class CustomRecognizerConfig(BaseRecognizerConfig):
-    """Configuration for custom pattern-based recognizers."""
+# Marks the name a custom entry model inherits, in its JSON schema.
+_INHERITED_NAME = "x-presidio-inherited-name"
 
+
+def _name_is_required(schema: Dict[str, Any]) -> None:
+    """Show a custom entry's name as required in its JSON schema.
+
+    A registry configuration needs it; only additions may leave it out. The
+    name the model inherits carries a marker, which is taken out here under
+    whatever key the schema gives it: its name or an alias. A subclass that
+    redefines the name keeps its own schema.
+    """
+    for key, field in schema.get("properties", {}).items():
+        if isinstance(field, dict) and field.pop(_INHERITED_NAME, False):
+            if field.get("default", ...) is None:
+                del field["default"]
+                required = schema.setdefault("required", [])
+                if key not in required:
+                    required.insert(0, key)
+
+
+class CustomRecognizerConfig(BaseRecognizerConfig):
+    """Configuration for custom pattern-based recognizers.
+
+    A custom entry in a registry configuration needs a ``name``. One added to a
+    registry, with ``RecognizerRegistry.add_recognizers_from_yaml`` or
+    ``add_pattern_recognizer_from_dict``, may leave it out, as before: the
+    recognizer then has ``PatternRecognizer``'s default name.
+    """
+
+    # A name that is set has to be text: the None default only marks an entry
+    # without one, and isn't validated.
+    name: str = Field(
+        default=None,
+        validate_default=False,
+        description="Instance name for the recognizer",
+        json_schema_extra={_INHERITED_NAME: True},
+    )
     type: str = Field(default="custom", description="Type of recognizer")
     supported_entity: str = Field(
         ..., description="Entity type this recognizer detects"
@@ -675,9 +791,7 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
     patterns: Optional[List[Dict[str, Any]]] = Field(
         default=None, description="List of patterns"
     )
-    context: Optional[List[str]] = Field(
-        default=None, description="Global context words"
-    )
+    context: ContextWords = Field(default=None, description="Global context words")
     deny_list: Optional[List[str]] = Field(
         default=None, description="Words to deny/exclude"
     )
@@ -698,14 +812,32 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core_schema: Any, handler: GetJsonSchemaHandler
+    ) -> Dict[str, Any]:
+        """Show the name as required, which a registry configuration needs.
+
+        Done here rather than with ``json_schema_extra``, which a subclass's
+        own configuration would replace.
+        """
+        schema = handler.resolve_ref_schema(handler(core_schema))
+        _name_is_required(schema)
+        return schema
+
     @model_validator(mode="before")
     @classmethod
-    def check_predefined_name_conflict(cls, data: Any) -> Any:
+    def check_predefined_name_conflict(cls, data: Any, info: ValidationInfo) -> Any:
         """Check if custom recognizer name conflicts with predefined recognizer.
 
         This validation runs BEFORE field validation to provide a clearer error message
         when someone tries to use a predefined recognizer name for a custom recognizer.
+        A recognizer added to a registry isn't checked, as before: for example,
+        ``add_pattern_recognizer_from_dict`` takes the ``to_dict()`` of a
+        predefined pattern recognizer.
         """
+        if (info.context or {}).get(ADDITIONS):
+            return data
         if isinstance(data, dict):
             name = data.get("name")
             if name:
@@ -723,6 +855,23 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
                 except PredefinedRecognizerNotFoundError:
                     pass
         return data
+
+    @model_validator(mode="after")
+    def require_name(self, info: ValidationInfo) -> "CustomRecognizerConfig":
+        """Require a name, unless the recognizer is added to a registry."""
+        if self.name is None and not (info.context or {}).get(ADDITIONS):
+            raise ValueError("A custom recognizer entry needs a 'name'.")
+        return self
+
+    @field_validator("supported_entity")
+    @classmethod
+    def validate_supported_entity(cls, value: str) -> str:
+        """Reject an empty entity, which PatternRecognizer rejects when built."""
+        if value == "":
+            raise ValueError(
+                "A custom recognizer needs a non-empty 'supported_entity'."
+            )
+        return value
 
     @field_validator("country_code")
     @classmethod
@@ -743,30 +892,17 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
     @field_validator("patterns")
     @classmethod
     def validate_patterns(cls, patterns: Optional[List[Dict]]) -> Optional[List[Dict]]:
-        """Validate single language code format.
+        """Validate the structure of the entry's patterns.
+
+        Each pattern takes the parameters of ``Pattern``'s constructor (see
+        ``recognizer_configuration.check_pattern_structure``).
 
         :param patterns: List of patterns
         """
-        # A deny-list entry has none; a validated entry holds them as null.
-        if patterns is None:
-            return patterns
-        if patterns and not isinstance(patterns, list):
-            raise ValueError(f"Patterns should be a list: {patterns}")
+        # Imported here: recognizer_configuration builds on the models above.
+        from .recognizer_configuration import check_pattern_structure
 
-        for pattern in patterns:
-            if not isinstance(pattern, dict):
-                raise ValueError(f"Pattern should be a dict: {pattern}")
-            if "name" not in pattern:
-                raise ValueError(f"Pattern should contain a name field: {pattern}")
-            if "regex" not in pattern:
-                raise ValueError(f"Pattern should contain a regex field: {pattern}")
-            if "score" not in pattern:
-                raise ValueError(f"Pattern should contain a score field: {pattern}")
-            if not isinstance(pattern["score"], (int, float)):
-                raise ValueError(f"Pattern score should be a float: {pattern}")
-            if not (0.0 <= pattern["score"] <= 1.0):
-                raise ValueError(f"Pattern score should be between 0 and 1: {pattern}")
-        return patterns
+        return check_pattern_structure(patterns)
 
     @model_validator(mode="after")
     def validate_patterns_or_deny_list(self):
@@ -853,8 +989,13 @@ class RecognizerRegistryConfig(BaseModel):
         return sorted(normalized)
 
     @model_validator(mode="after")
-    def validate_languages_for_custom_recognizers(self):
-        """Validate that custom recognizers have language configuration."""
+    def validate_languages_for_custom_recognizers(self, info: ValidationInfo):
+        """Validate that custom recognizers have language configuration.
+
+        Recognizers added to a registry get the registry's languages instead.
+        """
+        if (info.context or {}).get(ADDITIONS):
+            return self
         # If we have custom recognizers, we need language configuration somewhere
         custom_recognizers = [
             rec for rec in self.recognizers if isinstance(rec, CustomRecognizerConfig)
@@ -893,6 +1034,10 @@ class RecognizerRegistryConfig(BaseModel):
 
         Each entry is validated with the model derived from its recognizer's
         constructor (see derive_config_model), which reports unknown keys.
+        Recognizers added to a registry (the ``ADDITIONS`` validation context)
+        are validated as the add methods always took them: an unknown key is an
+        error, as it was when the constructor got it, and a custom entry may
+        give its entity as ``supported_entities``, whose first entity it takes.
         """
         # Imported here: recognizer_configuration builds on the models above.
         from .recognizer_configuration import (
@@ -916,7 +1061,9 @@ class RecognizerRegistryConfig(BaseModel):
                 "Found an empty recognizers list."
             )
 
-        strict = info.data.get("strict", False)
+        context = info.context or {}
+        strict = info.data.get("strict", False) or bool(context.get(STRICT_REGISTRY))
+        additions = bool(context.get(ADDITIONS))
         parsed_recognizers = []
         for recognizer in recognizers:
             if isinstance(recognizer, str):
@@ -937,6 +1084,11 @@ class RecognizerRegistryConfig(BaseModel):
                 recognizer = recognizer.model_dump(
                     exclude_unset=True, exclude_none=False
                 )
+            elif isinstance(recognizer, CustomRecognizerConfig) and not additions:
+                # Built in Python, perhaps for additions, which skip these rules.
+                if recognizer.name is None:
+                    raise ValueError("A custom recognizer entry needs a 'name'.")
+                cls.__check_if_predefined(recognizer.name)
 
             if isinstance(recognizer, dict):
                 # Checked first: an entry's keys are passed as keywords below.
@@ -962,7 +1114,7 @@ class RecognizerRegistryConfig(BaseModel):
                     if "patterns" in recognizer or "deny_list" in recognizer:
                         recognizer_type = "custom"
                         recognizer_name = recognizer.get("name")
-                        if recognizer_name:
+                        if recognizer_name and not additions:
                             cls.__check_if_predefined(recognizer_name)
                     else:
                         recognizer_type = "predefined"
@@ -988,6 +1140,11 @@ class RecognizerRegistryConfig(BaseModel):
                     model = derive_config_model(recognizer_cls)
                 elif recognizer_type == "custom":
                     model = custom_config_model()
+                    if additions:
+                        _take_first_entity(recognizer, strict)
+                        # A null name leaves it out, as it did in the constructor.
+                        if "name" in recognizer and recognizer["name"] is None:
+                            del recognizer["name"]
                 else:
                     raise ValueError(
                         f"Invalid recognizer type: {recognizer_type}. "
@@ -997,10 +1154,11 @@ class RecognizerRegistryConfig(BaseModel):
                     validate_recognizer_entry(
                         model,
                         recognizer,
-                        strict=strict,
+                        strict=strict or additions,
                         reject_set_unknown_keys=(
                             not_a_dict and recognizer_type == "predefined"
                         ),
+                        additions=additions,
                     )
                 )
                 continue
@@ -1025,8 +1183,13 @@ class RecognizerRegistryConfig(BaseModel):
             pass
 
     @model_validator(mode="after")
-    def validate_language_presence(self):
-        """Ensure custom recognizers define languages if no global languages are set."""
+    def validate_language_presence(self, info: ValidationInfo):
+        """Ensure custom recognizers define languages if no global languages are set.
+
+        Recognizers added to a registry get the registry's languages instead.
+        """
+        if (info.context or {}).get(ADDITIONS):
+            return self
         if self.recognizers and (
             not self.supported_languages or len(self.supported_languages) == 0
         ):

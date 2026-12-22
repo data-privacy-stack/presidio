@@ -111,11 +111,12 @@ creating the analyzer, change `analyzer.registry`.
 ### The recognizer parameters
 
   - `supported_languages`: A list of supported languages that the analyzer will support. In case this field is missing, a recognizer will be created for each supported language provided to the `AnalyzerEngine`. 
-  In addition to the language code, this field also contains a list of context words, which increases confidence in the detection in case it is found in the surroundings of a detected entity (as seen in the credit card example above).
+  In addition to the language code, this field also contains a list of context words, which increases confidence in the detection in case it is found in the surroundings of a detected entity (as seen in the credit card example above). An enabled entry with an empty list fails to load.
+  - `context`: context words for the recognizer's languages that don't list their own under `supported_languages` (see [Context words](#context-words)).
   - `type`: either predefined or custom. When omitted, an entry with `patterns` or `deny_list` is custom, and any other entry is predefined.
   - `class_name`: the predefined recognizer class to create. When omitted, `name` selects the class.
   - `name`: the name of the recognizer, which appears in its results. A predefined entry with `class_name` can leave it out (see [Recognizer names](#recognizer-names)); a custom entry needs one.
-  - `patterns`: a list of objects of type `Pattern` that contains a name, score and regex that define matching patterns.
+  - `patterns`: a list of patterns, each with the parameters of the `Pattern` class: a `name`, a `regex` and a `score`. Each regex is checked when the configuration loads, with the regex flags the recognizer matches it with.
   - `enabled`: enables or disables the recognizer.
   - `supported_entity`: the detected entity associated by the recognizer.
   - `deny_list`: A list of words to detect, in case the recognizer uses a predefined list of words.
@@ -257,6 +258,36 @@ recognizers:
       - [" ", ""]
 ```
 
+## Context words
+
+An entry's `context` applies to each of its languages that doesn't list its own
+context words under `supported_languages`:
+
+```yaml
+- name: UsBankRecognizer
+  supported_languages: [en]
+  context: [checking, savings]
+```
+
+An entry that lists more than one language under `supported_languages` sets
+its context words per language instead, as before; a language that sets none
+keeps the recognizer's default words.
+
+Context words replace the recognizer's default words rather than adding to them,
+as they do in Python, so a match near one of the default words only (`bank` for
+`UsBankRecognizer`) no longer gets a higher score. An entry that leaves out
+`context`, or sets it to `null`, keeps the default words. So does `context: []`
+for most predefined recognizers, whose constructors read an empty list as no
+setting: the configuration then loads with a warning.
+
+## Languages of an entry
+
+A predefined entry chooses its languages with `supported_languages`. It doesn't
+use the singular `supported_language`: such an entry is built for each language
+of the configuration, as before, with a deprecation warning when that's not the
+one language it names. `strict: true` rejects it. A custom entry's
+`supported_language` is its one language.
+
 ## Recognizer names
 
 A recognizer is identified by its name and language: the name appears in every
@@ -371,4 +402,39 @@ entry sets its own. For `null` on other settings, see
 If the configuration leaves the registry empty, `AnalyzerEngine` raises an
 error instead of loading its default recognizers. This happens, for example,
 with `supported_languages: []`, or with a `supported_countries` filter that
-removes every listed recognizer.
+removes every listed recognizer. A registry that recognizers were added to from
+a file or a dictionary (see below) that left it empty raises the same error.
+
+## Adding recognizers to a registry
+
+`RecognizerRegistry.add_recognizers_from_yaml` reads a configuration file and
+`add_pattern_recognizer_from_dict` takes one entry. They build recognizers the
+way `RecognizerRegistryProvider` does, and add them to the registry:
+
+- The registry holds only its own languages, so create it with the ones you
+  need, for example `RecognizerRegistry(supported_languages=["en", "de"])`. An
+  entry without languages of its own gets the file's `supported_languages`, or
+  else the registry's. A recognizer in a language that the file or the
+  registry doesn't list is skipped.
+- The file's `supported_countries`, `global_regex_flags` and `strict` apply to
+  its recognizers, as they do with `RecognizerRegistryProvider`. A registry
+  created with `strict` rejects additions that can't be told apart from what
+  it holds.
+- A key in an entry that is neither a registry key nor a setting fails to
+  load, as it always did; other top-level keys of the file are ignored with a
+  warning, and rejected with `strict: true`.
+- A custom entry may leave out its name, or give its entity as
+  `supported_entities`, as before. A dictionary passed to
+  `add_pattern_recognizer_from_dict` is always a custom entry. A custom
+  recognizer detects one entity, so listing more than one in
+  `supported_entities` is deprecated: only the first is detected.
+  An NLP recognizer listed by its class name alone, such as
+  `- SpacyRecognizer`, can't be added this way: use `add_nlp_recognizer`, or
+  load the configuration with `RecognizerRegistryProvider` and an NLP engine.
+
+The whole file is checked, and its recognizers built, before any is added, so
+a file that fails to load leaves the registry unchanged.
+
+A file can configure any recognizer, including ones that load models, read
+files or send text to a service, so add only trusted files, as with
+`RecognizerRegistryProvider`.
