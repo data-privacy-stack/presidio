@@ -310,6 +310,10 @@ def reject_through_a_presidio_function(value):
     ConfigurationValidator.validate_file_path(value)
 
 
+def reject_through_other_settings(value):
+    ReferenceSettings(reference=value)
+
+
 def reject_at_a_location_named_by_the_value(value):
     raise ValidationError.from_exception_data(
         "rule", [{"type": "missing", "loc": (f"key-{value}",), "input": value}]
@@ -556,6 +560,55 @@ def test_strict_model_whose_name_was_deleted_validates_as_it_loads():
     RecognizerRegistryProvider(
         registry_configuration=registry(entry, strict=True)
     ).create_recognizer_registry()
+
+
+@pytest.mark.parametrize(
+    "reject",
+    [reject_with_custom_error_of_a_built_in_type, reject_through_other_settings],
+    ids=["pydantic-custom-error-of-a-built-in-type", "other-settings"],
+)
+def test_error_raised_reading_a_setting_of_an_entry_is_reported_at_it(reject):
+    class LanguageReadingRules(BaseModel):
+        @property
+        def supported_languages(self):
+            reject(self.reference)
+
+    class LanguageReadingRecognizer(PatternRecognizer):
+        CONFIG_MODEL = LanguageReadingRules
+
+        def __init__(
+            self, reference: str = "known", name=None, supported_language="en"
+        ):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    # Named after its rule: the lookup by name could find another case's class.
+    LanguageReadingRecognizer.__name__ = (
+        "LanguageReading" + reject.__name__.title().replace("_", "") + "Recognizer"
+    )
+    # Without top-level languages, a rule of the configuration reads each
+    # entry's languages.
+    errors = validate_registry_config(
+        {
+            "recognizers": [
+                {"name": LanguageReadingRecognizer.__name__, "reference": SENTINEL},
+                {"name": "UsSsnRecognizer", "country_code": "zz"},
+            ]
+        }
+    )
+
+    assert errors == [
+        ConfigError(("recognizers", 0), "value_error", UNSHOWN),
+        ConfigError(
+            ("recognizers", 1, "country_code"),
+            "country_code",
+            "country_code must match UsSsnRecognizer's COUNTRY_CODE (us).",
+        ),
+    ]
 
 
 def test_strict_model_error_points_at_its_setting():

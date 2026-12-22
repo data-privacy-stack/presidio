@@ -16,7 +16,7 @@ import warnings
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from difflib import get_close_matches
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 import yaml
 from pydantic import BaseModel, ValidationError
@@ -359,10 +359,11 @@ def _parsed(
     try:
         model = ConfigurationValidator._registry_model(configuration)
     except ValidationError as error:
-        # A model is validated by what it sets, so its errors are found there,
-        # unless the class's own code fails to serialize it. Serialized without
-        # warnings: loading doesn't serialize it here, so it wouldn't warn.
-        if isinstance(entry, BaseRecognizerConfig):
+        # A model is validated by what it sets, so its errors are found there
+        # if only Presidio's code serializes it; a value of the caller's own
+        # may still fail to serialize. Serialized without warnings: loading
+        # doesn't serialize it here, so it wouldn't warn.
+        if isinstance(entry, BaseRecognizerConfig) and by_presidio:
             try:
                 dumped = entry.model_dump(
                     exclude_unset=True, exclude_none=False, warnings=False
@@ -764,9 +765,22 @@ def _parse_errors(
             return []
 
     errors = []
+    root_lines: Optional[Set[Tuple[Any, ...]]] = None
     lines = validation.errors(include_url=False, include_input=False)
     for line in _best_union_members(lines, configuration, index):
         location = _input_path(_entry_location(line["loc"], index), configuration)
+        if not by_presidio and location[:1] != (_RECOGNIZERS,):
+            # The entry's class can raise an error that pydantic puts outside
+            # the entry, such as from a setting that a rule of the whole
+            # configuration reads, so one that the configuration's own keys
+            # don't give is about the entry.
+            if root_lines is None:
+                root_lines = _root_lines(configuration)
+            if _line_key(line) not in root_lines:
+                errors.append(
+                    ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
+                )
+                continue
         shown = by_presidio or location[:1] != (_RECOGNIZERS,)
         if not shown:
             location = _present_path(location, configuration)
@@ -781,6 +795,33 @@ def _parse_errors(
             location = (_RECOGNIZERS, index)
         errors.append(ConfigError(location + path, code, message))
     return errors
+
+
+def _root_lines(configuration: Mapping[str, Any]) -> Set[Tuple[Any, ...]]:
+    """Return the error lines of a configuration's own keys, without its entries.
+
+    It's validated with an NLP recognizer's name as its only entry, which the
+    registry takes as it is.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation import ConfigurationValidator
+
+    others = {key: value for key, value in configuration.items() if key != _RECOGNIZERS}
+    try:
+        ConfigurationValidator._registry_model(
+            {**others, _RECOGNIZERS: [_NLP_RECOGNIZER]}
+        )
+    except ValidationError as error:
+        return {
+            _line_key(line)
+            for line in error.errors(include_url=False, include_input=False)
+        }
+    return set()
+
+
+def _line_key(line: Mapping[str, Any]) -> Tuple[Any, ...]:
+    """Return what tells a pydantic error line from another."""
+    return (tuple(line["loc"]), line["type"], line["msg"])
 
 
 def _line_reported(line: Mapping[str, Any], shown: bool) -> Tuple[str, str, ConfigPath]:
