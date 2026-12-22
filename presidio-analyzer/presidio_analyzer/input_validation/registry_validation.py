@@ -11,6 +11,7 @@ no file that an entry names and calls no service.
 import inspect
 import logging
 import os
+import sys
 import typing
 import warnings
 from collections.abc import Collection, Iterator
@@ -19,7 +20,7 @@ from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 import yaml
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
@@ -35,8 +36,13 @@ _ENTITY_KEYS = ("supported_entity", "supported_entities")
 # What tells an entry's type and class.
 _CLASS_KEYS = ("type", "class_name", "name", "patterns", "deny_list")
 _ABSENT = object()
-# Said of keys that an entry's class adds when it serializes the entry.
-_MADE_KEYS = "The keys aren't shown, because they may repeat a configured value."
+# Said of recognizers that can't be told apart, when a class's own code names
+# one of them.
+_UNNAMED_IDENTITIES = (
+    "Recognizers can't be told apart by their name and language. They aren't "
+    "named here, because a class's own code names them and may repeat a "
+    "configured value: load the configuration to see them."
+)
 _KEYWORD_KINDS = (
     inspect.Parameter.POSITIONAL_OR_KEYWORD,
     inspect.Parameter.KEYWORD_ONLY,
@@ -258,7 +264,7 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         else:
             candidate = entry
         if isinstance(candidate, BaseRecognizerConfig):
-            by_presidio = not _model_outside_presidio(candidate)
+            by_presidio = not _model_runs_code(candidate)
         else:
             outside = _class_outside_presidio(candidate)
             if outside is not None:
@@ -267,7 +273,7 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 # raises it, and every error while the entry is checked comes
                 # from its rules.
                 derive_config_model(outside)
-            by_presidio = outside is None
+            by_presidio = outside is None or not _runs_code(outside)
         result, errors = _parsed(
             others, candidate, index, isinstance(entry, str), by_presidio
         )
@@ -284,7 +290,7 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                     result[_RECOGNIZERS][0],
                     nlp_name,
                     isinstance(entry, str),
-                    None if by_presidio else candidate,
+                    by_presidio,
                 )
             )
 
@@ -302,39 +308,50 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         flag_errors = _flag_errors(languages, validated)
         root_errors.extend(flag_errors)
         if not flag_errors:
-            for index, entry, nlp_name, bare, given in parsed:
+            for index, entry, nlp_name, bare, by_presidio in parsed:
                 if nlp_name:
                     continue
-                specs, errors = _specs(entry, index, languages, validated, given)
+                specs, errors = _specs(entry, index, languages, validated, by_presidio)
                 entry_errors.extend(
                     (index, _at_entry(error, index) if bare else error)
                     for error in errors
                 )
                 loaded.extend(
-                    (index, spec)
+                    (index, spec, by_presidio)
                     for spec in specs
                     if _loads(spec, languages, validated["supported_countries"])
                 )
 
     # Checked on what would load, as the registry checks what it loads.
-    problems = spec_identity_problems([spec for _, spec in loaded])
+    problems = spec_identity_problems([spec for _, spec, _ in loaded])
+    index_of = {id(spec): index for index, spec, _ in loaded}
+    # A class whose own code runs on its entries may name its recognizers with a
+    # configured value; a name that another recognizer shares, and keeps, is
+    # one that the caller gave.
+    unnamed = {id(spec) for _, spec, by_presidio in loaded if not by_presidio}
+    shown = {
+        id(problem): not any(id(spec) in unnamed for spec in problem.to_rename)
+        for problem in problems
+    }
     if validated is not None and validated["strict"]:
-        index_of = {id(spec): index for index, spec in loaded}
         for problem in problems:
+            message = (
+                identity_message([problem.message])
+                if shown[id(problem)]
+                else _UNSHOWN_MESSAGE
+            )
             for index in sorted({index_of[id(spec)] for spec in problem.to_rename}):
                 entry_errors.append(
-                    (
-                        index,
-                        ConfigError(
-                            (_RECOGNIZERS, index),
-                            problem.code,
-                            identity_message([problem.message]),
-                        ),
-                    )
+                    (index, ConfigError((_RECOGNIZERS, index), problem.code, message))
                 )
     else:
         report_identity_problems(
-            list(dict.fromkeys(problem.message for problem in problems)),
+            list(
+                dict.fromkeys(
+                    problem.message if shown[id(problem)] else _UNNAMED_IDENTITIES
+                    for problem in problems
+                )
+            ),
             strict=False,
         )
     entry_errors.sort(key=lambda item: item[0])
@@ -352,9 +369,8 @@ def _parsed(
 
     :param bare: Whether the entry is a bare class name, whose errors are
         reported at the entry rather than at keys it doesn't have.
-    :param by_presidio: Whether only Presidio's code defines the rules the
-        entry is checked with (see :func:`_class_outside_presidio` and
-        :func:`_model_outside_presidio`).
+    :param by_presidio: Whether only Presidio's and pydantic's code checks and
+        serializes the entry (see :func:`_runs_code` and :func:`_model_runs_code`).
     :return: The validated configuration, or None, and the errors.
     """
     # Imported here: the registry imports the configuration layer.
@@ -404,7 +420,8 @@ def _parsed(
         # whose error is about the entry, whatever it points at.
         if isinstance(error, ValueError):
             code, message, path = _reported(error)
-            if not by_presidio and not _names_given_keys(code, path, entry):
+            if not by_presidio:
+                # Presidio's message may describe what the class's code made.
                 message, path = _UNSHOWN_MESSAGE, ()
         elif by_presidio:
             raise
@@ -445,7 +462,7 @@ def _specs(
     index: int,
     languages: List[str],
     validated: Mapping[str, Any],
-    given: Any = None,
+    by_presidio: bool = True,
 ) -> Tuple[List[Any], List[ConfigError]]:
     """Return the specs of a validated entry, or the errors of making them.
 
@@ -454,8 +471,9 @@ def _specs(
     keys that a constructor doesn't take. Keys that it takes as deprecated flat
     options are reported with a warning, as building it warns about them.
 
-    :param given: The entry as the caller gave it, if its class is outside
-        Presidio; None if only Presidio's code checks it.
+    :param by_presidio: Whether only Presidio's and pydantic's code checks and
+        serializes the entry (see :func:`_runs_code`). If not, the entry is
+        checked as its class's own code made it, so no message about it is shown.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation.yaml_recognizer_models import (
@@ -480,12 +498,14 @@ def _specs(
             ConfigError(
                 (_RECOGNIZERS, index, _class_key(entry)),
                 "unknown_class",
-                _unknown_class_message(error.suggestions),
+                _unknown_class_message(error.suggestions)
+                if by_presidio
+                else _UNSHOWN_MESSAGE,
             )
         ]
     except ValueError as error:
         code, message, path = _reported(error)
-        if given is not None and not _names_given_keys(code, path, given):
+        if not by_presidio:
             message, path = _UNSHOWN_MESSAGE, ()
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     if not specs:
@@ -494,35 +514,32 @@ def _specs(
         problem = _build_problem(spec, entry, position)
         if problem:
             path, code, message = problem
+            if not by_presidio:
+                message = _UNSHOWN_MESSAGE
             return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     rejected, flat = _unexpected_keys(specs[0], entry)
     flat = [key for key in flat if key in entry]
     recognizer = specs[0].recognizer_class.__name__
     if rejected:
-        if _keys_named(rejected, given):
+        if by_presidio:
             path: ConfigPath = (rejected[0],) if rejected[0] in entry else ()
             message = (
                 f"{_subject(specs[0])}: the constructor of {recognizer} doesn't "
                 f"take {rejected}, so building the recognizer would fail."
             )
         else:
-            path = ()
-            message = (
-                f"{_subject(specs[0])}: when its class serializes the entry, it "
-                f"adds keys that the constructor of {recognizer} doesn't take, so "
-                f"building the recognizer would fail. {_MADE_KEYS}"
-            )
+            path, message = (), _UNSHOWN_MESSAGE
         return [], [ConfigError((_RECOGNIZERS, index) + path, "unknown_key", message)]
     if flat:
-        if _keys_named(flat, given):
+        if by_presidio:
             opening = f"{_subject(specs[0])} sets {flat}, which aren't settings"
             closing = _typos(specs[0], flat)
         else:
-            opening = (
-                f"{_subject(specs[0])}: when its class serializes the entry, it "
-                "adds keys that aren't settings"
+            opening = f"An entry of {recognizer} sets keys that aren't settings"
+            closing = (
+                " They aren't named, because its class's own code may make keys "
+                "of configured values."
             )
-            closing = f" {_MADE_KEYS}"
         message = (
             f"{opening} of {recognizer}: they reach its constructor as deprecated "
             f"flat options, and building it warns about them.{closing} Flat "
@@ -779,10 +796,10 @@ def _parse_errors(
     :param index: The index of that entry in the configuration as given.
     :param validation: The registry model's error validating it, or None to
         validate it here.
-    :param by_presidio: Whether only Presidio's code defines the rules that
-        entry is checked with. If not, a rule of its class may have put a
-        configured value in an error's details or location, so an error in the
-        entry is given without its details, and at keys the entry has.
+    :param by_presidio: Whether only Presidio's and pydantic's code checks and
+        serializes that entry. If not, its class's own code may have put a
+        configured value in an error, or made a key of one, so an error in the
+        entry is given without its message or details, and at keys the entry has.
     """
     if validation is None:
         # Imported here: the registry imports the configuration layer.
@@ -797,12 +814,6 @@ def _parse_errors(
 
     errors = []
     root_lines: Optional[Set[Tuple[Any, ...]]] = None
-    entries = configuration.get(_RECOGNIZERS)
-    # Under strict, a model is checked as its class serializes it, rather than
-    # as the caller gave it.
-    given = entries[0] if isinstance(entries, list) and entries else None
-    if not isinstance(given, Mapping):
-        given = None
     lines = validation.errors(include_url=False, include_input=False)
     for line in _best_union_members(lines, configuration, index):
         location = _input_path(_entry_location(line["loc"], index), configuration)
@@ -822,13 +833,6 @@ def _parse_errors(
         if not shown:
             location = _present_path(location, configuration)
         code, message, path = _line_reported(line, shown)
-        cause = (line.get("ctx") or {}).get("error")
-        if (
-            not shown
-            and isinstance(cause, ConfigValidationError)
-            and not _names_given_keys(code, location[2:] + path, given)
-        ):
-            message, path = _UNSHOWN_MESSAGE, ()
         if code == "extra_forbidden" and len(location) == 1:
             code, message = "unknown_key", _unknown_key_message(location[0])
         if index is not None and location[:1] == (_RECOGNIZERS,):
@@ -839,46 +843,6 @@ def _parse_errors(
             location = (_RECOGNIZERS, index)
         errors.append(ConfigError(location + path, code, message))
     return errors
-
-
-def _names_given_keys(code: str, path: ConfigPath, given: Any) -> bool:
-    """Return True if Presidio's message about an entry names only what was given.
-
-    An entry of a class outside Presidio is checked as the class's own code
-    makes it, whose keys may be made of configured values. Presidio's message
-    names the keys at its path, or settings that the entry lacks, so it's
-    shown only if its path is a key that the caller gave. What the class makes
-    of a setting's value can't be told from what the caller gave, so a message
-    about a key inside a setting isn't shown.
-
-    :param given: The entry as the caller gave it: a mapping, a model, whose
-        settings are named by its fields, or None if what was checked isn't it.
-    """
-    if not path or code == "missing_setting":
-        return True
-    if len(path) > 1 or given is None:
-        return False
-    if isinstance(given, Mapping):
-        return path[0] in given
-    return path[0] in type(given).model_fields
-
-
-def _keys_named(keys: Sequence[Any], given: Any) -> bool:
-    """Return True if keys of an entry, as its class serializes it, can be named.
-
-    :param given: The entry as the caller gave it, if its class is outside
-        Presidio; None if only Presidio's code serializes it.
-    """
-    # Imported here: the registry imports the configuration layer.
-    from presidio_analyzer.input_validation.yaml_recognizer_models import (
-        PredefinedRecognizerConfig,
-    )
-
-    return given is None or all(
-        key in PredefinedRecognizerConfig.model_fields
-        or _names_given_keys("unknown_key", (key,), given)
-        for key in keys
-    )
 
 
 def _root_lines(configuration: Mapping[str, Any]) -> Set[Tuple[Any, ...]]:
@@ -917,21 +881,24 @@ def _line_reported(line: Mapping[str, Any], shown: bool) -> Tuple[str, str, Conf
     no input value. A rule can also raise one of pydantic's errors with a
     message of its own, holding anything: such a message isn't shown.
 
-    :param shown: Whether the line comes from Presidio's own rules. If not, a
-        rule may have raised a built-in error with a message of its own, or
-        with details that repeat a value, such as the bounds of a number. Then
-        pydantic's message for the error's type is given instead, if it has no
-        details, and of the errors that rules raise, only Presidio's
-        ``ConfigValidationError``, whose messages are value-free.
+    :param shown: Whether only Presidio's and pydantic's code checked what the
+        line is about. If not, a rule may have raised a built-in error with a
+        message of its own, or with details that repeat a value, such as the
+        bounds of a number, and Presidio's rules describe what the class's code
+        made of the entry. Then pydantic's message for the error's type is given
+        instead, if it has no details, and of the errors that rules raise, only
+        the code of Presidio's.
     """
     details = line.get("ctx") or {}
     cause = details.get("error")
     if isinstance(cause, BaseException):
-        if not shown and not isinstance(cause, ConfigValidationError):
-            # A rule of the class may have passed the value to a function of
-            # Presidio's whose message repeats it.
-            return "value_error", _UNSHOWN_MESSAGE, ()
-        return _reported(cause)
+        if shown:
+            return _reported(cause)
+        # A rule of the class may repeat a value, also through a function of
+        # Presidio's, and Presidio's own rules describe what the class's code
+        # made of the entry. Only the code of Presidio's error is kept.
+        code, _, _ = _reported(cause)
+        return code, _UNSHOWN_MESSAGE, ()
     error_type = line["type"]
     if error_type in _CUSTOM_RULE_TYPES or error_type not in _PYDANTIC_TYPES:
         return "value_error", _UNSHOWN_MESSAGE, ()
@@ -977,13 +944,13 @@ def _raised_by_presidio(error: BaseException) -> bool:
     return True
 
 
-def _model_outside_presidio(entry: Any) -> bool:
+def _model_runs_code(entry: Any) -> bool:
     """Return True if code outside Presidio may check or serialize a model entry.
 
-    Serializing a model runs the code of its classes and of the recognizer
-    class it was derived for. Under strict, the registry checks the model again
-    by what it sets, with the rules of the class that this names, which may not
-    be the model's own.
+    That's code of its model's own classes, or of the recognizer class it was
+    derived for (see :func:`_runs_code`). Under strict, the registry checks the
+    model again by what it sets, with the rules of the class that this names,
+    which may not be the model's own.
     """
     model_cls = type(entry)
     if any(
@@ -993,7 +960,7 @@ def _model_outside_presidio(entry: Any) -> bool:
     ):
         return True
     recognizer_cls = model_cls.recognizer_class
-    if recognizer_cls is not None and _outside(recognizer_cls) is not None:
+    if recognizer_cls is not None and _runs_code(recognizer_cls):
         return True
     # Read rather than serialized, which runs the class's own code. A setting
     # deleted after the model was built isn't serialized either.
@@ -1002,7 +969,83 @@ def _model_outside_presidio(entry: Any) -> bool:
         value = getattr(entry, key, _ABSENT)
         if key in entry.model_fields_set and value is not _ABSENT:
             named[key] = value
-    return _class_outside_presidio(named) is not None
+    named_cls = _class_outside_presidio(named)
+    return named_cls is not None and _runs_code(named_cls)
+
+
+def _runs_code(recognizer_cls: type) -> bool:
+    """Return True if a class brings code of its own to check or serialize entries.
+
+    That's a class outside Presidio with a ``CONFIG_MODEL`` of its own, or with
+    a constructor of its own that has a setting whose type runs more code than
+    pydantic's, such as a validator, a serializer or a model of its own. Such
+    code can repeat a configured value, or make a key or a name of one, and
+    Presidio's checks then describe what it made. An entry of another class is
+    checked by Presidio's and pydantic's code only.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        _constructor_chain,
+        _type_hints,
+    )
+
+    if _outside(recognizer_cls) is None:
+        return False
+    config_model = recognizer_cls.CONFIG_MODEL
+    if config_model is not None and not _is_presidio_module(
+        getattr(config_model, "__module__", None) or ""
+    ):
+        return True
+    for klass, init, signature in _constructor_chain(recognizer_cls):
+        if _is_presidio_module(getattr(klass, "__module__", None) or ""):
+            continue
+        hints = _type_hints(init)
+        for name, parameter in signature.parameters.items():
+            annotation = hints.get(name, parameter.annotation)
+            if annotation is inspect.Parameter.empty:
+                continue
+            try:
+                schema = TypeAdapter(annotation).core_schema
+            except Exception:
+                # What its type runs can't be told.
+                return True
+            if _schema_runs_code(schema):
+                return True
+    return False
+
+
+def _schema_runs_code(schema: Any) -> bool:
+    """Return True if a pydantic core schema runs more code than pydantic's.
+
+    That's a validator or serializer function other than pydantic's own, or a
+    class other than one of Python's, pydantic's or Presidio's.
+    """
+    if isinstance(schema, Mapping):
+        for key, value in schema.items():
+            if key == "function":
+                function = (
+                    value.get("function") if isinstance(value, Mapping) else value
+                )
+                if not _is_pydantic_module(getattr(function, "__module__", None) or ""):
+                    return True
+            elif key == "cls":
+                module = getattr(value, "__module__", None) or ""
+                if not (
+                    module.split(".")[0] in sys.stdlib_module_names
+                    or _is_pydantic_module(module)
+                    or _is_presidio_module(module)
+                ):
+                    return True
+            elif _schema_runs_code(value):
+                return True
+    elif isinstance(schema, (list, tuple)):
+        return any(_schema_runs_code(item) for item in schema)
+    return False
+
+
+def _is_pydantic_module(module: str) -> bool:
+    """Return True if a module is one of pydantic's."""
+    return module.split(".")[0] in ("pydantic", "pydantic_core")
 
 
 def _class_outside_presidio(entry: Any) -> Optional[type]:

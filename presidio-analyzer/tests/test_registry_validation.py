@@ -169,6 +169,59 @@ class KeyMakingRecognizer(PatternRecognizer):
         )
 
 
+class KeyPassingRecognizer(KeyMakingRecognizer):
+    """Takes the keys that aren't its settings, as flat options."""
+
+    CONFIG_PASS_THROUGH = True
+
+    def __init__(
+        self, feature: str = "known", name=None, supported_language="en", **kwargs
+    ):
+        super().__init__(
+            feature=feature, name=name, supported_language=supported_language
+        )
+
+
+class NameMakingRules(BaseModel):
+    """Names the recognizer after the feature an entry sets, when it's dumped."""
+
+    def model_dump(self, *args, **kwargs):
+        dumped = super().model_dump(*args, **kwargs)
+        dumped["name"] = dumped.pop("feature")
+        return dumped
+
+
+class NameMakingRecognizer(KeyMakingRecognizer):
+    CONFIG_MODEL = NameMakingRules
+
+    def __init__(self, name=None, supported_language="en", **kwargs):
+        super().__init__(name=name, supported_language=supported_language)
+
+
+class PlainRequiredRecognizer(PatternRecognizer):
+    """Requires a code, and brings no code of its own to its settings."""
+
+    def __init__(self, code: str, name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=[code],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class RuledRequiredRules(BaseModel):
+    """A rule of its own, which every entry passes."""
+
+    @model_validator(mode="after")
+    def check(self):
+        return self
+
+
+class RuledRequiredRecognizer(PlainRequiredRecognizer):
+    CONFIG_MODEL = RuledRequiredRules
+
+
 class EntityMakingRules(BaseModel):
     """Turns the feature an entry sets into an entity of its score_thresholds."""
 
@@ -647,39 +700,72 @@ def test_error_raised_reading_a_setting_of_an_entry_is_reported_at_it(reject):
 
 
 @pytest.mark.parametrize(
-    "as_model, strict, message",
-    [
-        (
-            False,
-            False,
-            "KeyMakingRecognizer entry 'KeyMakingRecognizer': when its class "
-            "serializes the entry, it adds keys that the constructor of "
-            "KeyMakingRecognizer doesn't take, so building the recognizer would "
-            "fail. The keys aren't shown, because they may repeat a configured value.",
-        ),
-        (
-            False,
-            True,
-            "KeyMakingRecognizer entry 'KeyMakingRecognizer': when its class "
-            "serializes the entry, it adds keys that the constructor of "
-            "KeyMakingRecognizer doesn't take, so building the recognizer would "
-            "fail. The keys aren't shown, because they may repeat a configured value.",
-        ),
-        # Checked again as its class dumps it.
-        (True, True, UNSHOWN),
-    ],
+    "as_model, strict",
+    [(False, False), (False, True), (True, True)],
     ids=["mapping", "mapping-strict", "model-strict"],
 )
-def test_key_that_a_class_adds_when_it_dumps_an_entry_isnt_named(
-    as_model, strict, message
-):
+def test_key_that_a_class_adds_when_it_dumps_an_entry_isnt_named(as_model, strict):
     entry = {"name": "KeyMakingRecognizer", "feature": SENTINEL}
     if as_model:
         entry = derive_config_model(KeyMakingRecognizer)(**entry)
 
     errors = validate_registry_config(registry(entry, strict=strict))
 
-    assert errors == [ConfigError(("recognizers", 0), "unknown_key", message)]
+    assert errors == [ConfigError(("recognizers", 0), "unknown_key", UNSHOWN)]
+
+
+def test_flat_options_that_a_class_adds_when_it_dumps_an_entry_arent_named():
+    with pytest.warns(DeprecationWarning) as caught:
+        errors = validate_registry_config(
+            registry({"name": "KeyPassingRecognizer", "feature": SENTINEL})
+        )
+
+    assert errors == []
+    assert [str(warning.message) for warning in caught] == [
+        "An entry of KeyPassingRecognizer sets keys that aren't settings of "
+        "KeyPassingRecognizer: they reach its constructor as deprecated flat "
+        "options, and building it warns about them. They aren't named, because "
+        "its class's own code may make keys of configured values. Flat options "
+        "will be rejected in the next major release; set strict: true in the "
+        "registry configuration to reject them now."
+    ]
+
+
+@pytest.mark.parametrize(
+    "class_name, path, message",
+    [
+        (
+            "PlainRequiredRecognizer",
+            ("recognizers", 0, "code"),
+            "PlainRequiredRecognizer entry 'PlainRequiredRecognizer' doesn't set "
+            "['code'], which PlainRequiredRecognizer requires.",
+        ),
+        ("RuledRequiredRecognizer", ("recognizers", 0), UNSHOWN),
+    ],
+    ids=["class-without-code-of-its-own", "class-with-code-of-its-own"],
+)
+def test_message_about_an_entry_is_shown_unless_its_class_brings_code(
+    class_name, path, message
+):
+    errors = validate_registry_config(registry({"name": class_name}))
+
+    assert errors == [ConfigError(path, "missing_setting", message)]
+
+
+def test_recognizers_that_a_class_names_with_a_value_are_reported_unnamed():
+    entries = [
+        {"name": name, "class_name": "NameMakingRecognizer", "feature": SENTINEL}
+        for name in ("first", "second")
+    ]
+
+    with pytest.warns(DeprecationWarning) as caught:
+        assert validate_registry_config(registry(*entries)) == []
+    strict_errors = validate_registry_config(registry(*entries, strict=True))
+
+    assert SENTINEL not in " ".join(str(warning.message) for warning in caught)
+    assert strict_errors == [
+        ConfigError(("recognizers", 1), "duplicate_identity", UNSHOWN)
+    ]
 
 
 def test_threshold_entity_that_a_class_adds_when_it_dumps_an_entry_isnt_named():
