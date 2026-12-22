@@ -19,8 +19,8 @@ from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
-from pydantic import ValidationError
-from pydantic_core import PydanticKnownError, PydanticSerializationError
+from pydantic import BaseModel, ValidationError
+from pydantic_core import PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
 from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
@@ -254,14 +254,19 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             candidate: Any = {"name": entry, "type": "predefined"}
         else:
             candidate = entry
-        outside = _class_outside_presidio(candidate)
-        if outside is not None:
-            # Built first, so that an error Presidio raises about the class, such
-            # as for a CONFIG_MODEL it can't take, is raised, as loading raises
-            # it, and every error while the entry is checked comes from its rules.
-            derive_config_model(outside)
+        if isinstance(candidate, BaseRecognizerConfig):
+            by_presidio = not _model_outside_presidio(candidate)
+        else:
+            outside = _class_outside_presidio(candidate)
+            if outside is not None:
+                # Built first, so that an error Presidio raises about the class,
+                # such as for a CONFIG_MODEL it can't take, is raised, as loading
+                # raises it, and every error while the entry is checked comes
+                # from its rules.
+                derive_config_model(outside)
+            by_presidio = outside is None
         result, errors = _parsed(
-            others, candidate, index, isinstance(entry, str), outside is None
+            others, candidate, index, isinstance(entry, str), by_presidio
         )
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
@@ -339,7 +344,8 @@ def _parsed(
     :param bare: Whether the entry is a bare class name, whose errors are
         reported at the entry rather than at keys it doesn't have.
     :param by_presidio: Whether only Presidio's code defines the rules the
-        entry is checked with (see :func:`_class_outside_presidio`).
+        entry is checked with (see :func:`_class_outside_presidio` and
+        :func:`_model_outside_presidio`).
     :return: The validated configuration, or None, and the errors.
     """
     # Imported here: the registry imports the configuration layer.
@@ -355,11 +361,14 @@ def _parsed(
         )
     except ValueError as error:
         # A model is validated by what it sets, so its errors are found there,
-        # unless the class's own code fails to serialize it.
+        # unless the class's own code fails to serialize it. Serialized without
+        # warnings: loading doesn't serialize it here, so it wouldn't warn.
         if isinstance(entry, BaseRecognizerConfig):
             try:
-                dumped = entry.model_dump(exclude_unset=True, exclude_none=False)
-            except PydanticSerializationError:
+                dumped = entry.model_dump(
+                    exclude_unset=True, exclude_none=False, warnings=False
+                )
+            except Exception:
                 pass
             else:
                 configuration = {**others, _RECOGNIZERS: [dumped]}
@@ -838,8 +847,33 @@ def _raised_by_presidio(error: BaseException) -> bool:
     return True
 
 
+def _model_outside_presidio(entry: Any) -> bool:
+    """Return True if code outside Presidio may check or serialize a model entry.
+
+    Serializing a model runs the code of its classes and of the recognizer
+    class it was derived for. Under strict, the registry checks the model again
+    by what it sets, with the rules of the class that this names, which may not
+    be the model's own.
+    """
+    model_cls = type(entry)
+    if any(
+        not _is_presidio_module(getattr(part, "__module__", None) or "")
+        for part in model_cls.__mro__
+        if part not in BaseModel.__mro__
+    ):
+        return True
+    recognizer_cls = model_cls.recognizer_class
+    if recognizer_cls is not None and _outside(recognizer_cls) is not None:
+        return True
+    # Read rather than serialized, which runs the class's own code.
+    named = {
+        key: getattr(entry, key) for key in _CLASS_KEYS if key in entry.model_fields_set
+    }
+    return _class_outside_presidio(named) is not None
+
+
 def _class_outside_presidio(entry: Any) -> Optional[type]:
-    """Return an entry's class if it brings rules of its own to check the entry.
+    """Return a mapping entry's class if it brings rules of its own to check it.
 
     A predefined entry is checked with the settings of its class and the
     class's ``CONFIG_MODEL``, which a class outside Presidio defines itself. A
@@ -850,24 +884,11 @@ def _class_outside_presidio(entry: Any) -> Optional[type]:
         Presidio; otherwise None.
     """
     # Imported here: the registry imports the configuration layer.
-    from presidio_analyzer.input_validation.yaml_recognizer_models import (
-        BaseRecognizerConfig,
-    )
     from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
         PredefinedRecognizerNotFoundError,
         RecognizerListLoader,
     )
 
-    if isinstance(entry, BaseRecognizerConfig):
-        if type(entry).recognizer_class is not None:
-            # A model derived for a class.
-            return _outside(type(entry).recognizer_class)
-        # Read rather than serialized, which runs the class's own code.
-        entry = {
-            key: getattr(entry, key)
-            for key in _CLASS_KEYS
-            if getattr(entry, key, None) is not None
-        }
     if not isinstance(entry, Mapping):
         return None
     recognizer_type = entry.get("type")

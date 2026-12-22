@@ -28,6 +28,7 @@ from presidio_analyzer.input_validation import (
     validate_registry_config,
 )
 from presidio_analyzer.predefined_recognizers import (
+    EmailRecognizer,
     GLiNERRecognizer,
     HuggingFaceNerRecognizer,
     PhoneRecognizer,
@@ -410,6 +411,81 @@ def test_model_whose_class_cant_serialize_it_is_reported_without_its_value(stric
         RecognizerRegistryProvider(
             registry_configuration=registry(model, strict=strict)
         ).create_recognizer_registry()
+
+
+@pytest.mark.parametrize(
+    "key, reject, code, message",
+    [
+        (
+            "class_name",
+            reject_with_custom_error_of_a_built_in_type,
+            "string_type",
+            "Input should be a valid string",
+        ),
+        ("name", reject_with_a_lookup, "value_error", UNSHOWN),
+    ],
+    ids=["class-name", "name"],
+)
+def test_strict_model_naming_a_class_outside_presidio_is_checked_without_its_messages(
+    key, reject, code, message
+):
+    class NamedRules(BaseModel):
+        @model_validator(mode="after")
+        def check(self):
+            reject(self.supported_entity)
+
+    class NamedRulesRecognizer(EmailRecognizer):
+        CONFIG_MODEL = NamedRules
+
+    # Named after its rule: the lookup by name could find another case's class.
+    NamedRulesRecognizer.__name__ = (
+        "Named" + reject.__name__.title().replace("_", "") + "Recognizer"
+    )
+    model = derive_config_model(EmailRecognizer)(
+        **{key: NamedRulesRecognizer.__name__}, supported_entity=SENTINEL
+    )
+
+    errors = validate_registry_config(
+        registry(model, {"name": "NoSuchRecognizer"}, strict=True)
+    )
+
+    assert errors == [
+        ConfigError(("recognizers", 0), code, message),
+        ConfigError(("recognizers", 1, "name"), "unknown_class", UNKNOWN_CLASS),
+    ]
+
+
+def test_invalid_top_level_setting_is_reported_with_a_model_its_class_cant_dump():
+    class LookupDumpRules(BaseModel):
+        def model_dump(self, *args, **kwargs):
+            return {"known": {}}[self.reference]
+
+    class LookupDumpRecognizer(PatternRecognizer):
+        CONFIG_MODEL = LookupDumpRules
+
+        def __init__(
+            self, reference: str = "known", name=None, supported_language="en"
+        ):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    model = derive_config_model(LookupDumpRecognizer)(
+        name="LookupDumpRecognizer", reference=SENTINEL
+    )
+
+    errors = validate_registry_config(registry(model, supported_languages=["english"]))
+
+    assert errors == [
+        ConfigError(
+            ("supported_languages",),
+            "value_error",
+            "Invalid language code format. Expected format: 'en' or 'en-US'",
+        )
+    ]
 
 
 def test_strict_model_error_points_at_its_setting():
