@@ -1,30 +1,37 @@
 """validate_registry_config checks a configuration as loading it would, unbuilt."""
 
 from pathlib import Path
+from typing import Annotated
 
 import pytest
 import yaml
-from pydantic import BaseModel, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ValidationError, model_validator
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 import presidio_analyzer
 from presidio_analyzer import AnalyzerEngine, PatternRecognizer
 from presidio_analyzer.chunkers import TextChunkerProvider
 from presidio_analyzer.input_validation import (
+    BaseRecognizerConfig,
     ConfigError,
     ConfigurationValidator,
     CustomRecognizerConfig,
     HuggingFaceRecognizerConfig,
     PredefinedRecognizerConfig,
+    derive_config_model,
     validate_registry_config,
 )
 from presidio_analyzer.predefined_recognizers import (
     GLiNERRecognizer,
     HuggingFaceNerRecognizer,
+    PhoneRecognizer,
 )
 from presidio_analyzer.recognizer_registry import (
     RecognizerFactory,
     RecognizerRegistryProvider,
+)
+from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+    PredefinedRecognizerNotFoundError,
 )
 from tests.identity_model_recognizer import IdentityModelRecognizer  # noqa: F401
 
@@ -34,9 +41,8 @@ SENTINEL = "PRIVATE-VALUE-7Q"
 IDENTITY = "Recognizers are identified by their name and language: {} Give each "
 IDENTITY += "recognizer its own name, and list each language once."
 UNSHOWN = (
-    "The entry breaks a rule of its recognizer class. The rule's message isn't "
-    "shown, because it may repeat a configured value: load the configuration to "
-    "see it."
+    "The entry breaks a rule whose message isn't shown, because it may repeat a "
+    "configured value: load the configuration to see it."
 )
 HF_WITHOUT_MODEL = (
     "HuggingFaceNerRecognizer entry 'HuggingFaceNerRecognizer' doesn't set "
@@ -72,29 +78,15 @@ class DefaultModelHuggingFaceRecognizer(HuggingFaceNerRecognizer):
 
 
 class OwnEntityRecognizer(PatternRecognizer):
-    """Takes its entity, with a default."""
+    """Sets its own entity and passes its other settings on."""
 
-    def __init__(
-        self,
-        supported_entity="REFERENCE",
-        name=None,
-        supported_language="en",
-        context=None,
-    ):
+    def __init__(self, supported_language="en", **kwargs):
         super().__init__(
-            supported_entity=supported_entity,
+            supported_entity="REFERENCE",
             deny_list=["REF1234"],
-            name=name,
             supported_language=supported_language,
-            context=context,
+            **kwargs,
         )
-
-
-class ForwardingRecognizer(OwnEntityRecognizer):
-    """Passes its settings on to its parent."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
 
 
 def registry(*entries, **settings):
@@ -215,6 +207,10 @@ def reject_with_detailed_known_error(value):
     raise PydanticKnownError("url_parsing", {"error": f"{value} is unreachable"})
 
 
+def reject_with_a_lookup(value):
+    {"known": 1}[value]
+
+
 def reject_through_a_presidio_function(value):
     ConfigurationValidator.validate_file_path(value)
 
@@ -237,6 +233,7 @@ def reject_at_a_location_named_by_the_value(value):
             "Input should be a valid string",
         ),
         (reject_with_detailed_known_error, "url_parsing", UNSHOWN),
+        (reject_with_a_lookup, "value_error", UNSHOWN),
         (reject_through_a_presidio_function, "value_error", UNSHOWN),
         (reject_at_a_location_named_by_the_value, "missing", "Field required"),
     ],
@@ -246,6 +243,7 @@ def reject_at_a_location_named_by_the_value(value):
         "pydantic-known-error",
         "pydantic-custom-error-of-a-built-in-type",
         "pydantic-known-error-with-details",
+        "lookup",
         "presidio-function",
         "location",
     ],
@@ -287,6 +285,53 @@ def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(
     )
 
     assert errors == [ConfigError(("recognizers", 0), code, message)]
+
+
+def test_presidio_function_validating_a_setting_of_a_class_outside_presidio_is_unshown():
+    class FileReferenceRecognizer(PatternRecognizer):
+        def __init__(
+            self,
+            reference: Annotated[
+                str, AfterValidator(ConfigurationValidator.validate_file_path)
+            ] = "",
+            name=None,
+            supported_language="en",
+            context=None,
+        ):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+                context=context,
+            )
+
+    errors = validate_registry_config(
+        registry(
+            {
+                "class_name": FileReferenceRecognizer.__name__,
+                "name": "files",
+                "reference": SENTINEL,
+            }
+        )
+    )
+
+    assert errors == [
+        ConfigError(("recognizers", 0, "reference"), "value_error", UNSHOWN)
+    ]
+
+
+def test_strict_model_error_points_at_its_setting():
+    phone = derive_config_model(PhoneRecognizer)(name="PhoneRecognizer")
+    phone.leniency = 7  # Assigning isn't validated.
+
+    assert validate_registry_config(registry(phone, strict=True)) == [
+        ConfigError(
+            ("recognizers", 0, "leniency"),
+            "value_error",
+            "'leniency' must be from 0 (most lenient) to 3 (strictest).",
+        )
+    ]
 
 
 @pytest.mark.parametrize(
@@ -505,21 +550,42 @@ def test_unknown_top_level_key_doesnt_hide_the_errors_of_entries():
 
 
 @pytest.mark.parametrize(
-    "settings,key",
+    "settings,entry,expected",
     [
-        ({"supported_languages": ["english"]}, "supported_languages"),
-        # ASCII and UNICODE exclude each other.
-        ({"global_regex_flags": 128 | 32}, "global_regex_flags"),
+        (
+            {"supported_languages": ["english"]},
+            5,
+            [
+                (("supported_languages",), "value_error"),
+                (("recognizers", 0), "entry_type"),
+            ],
+        ),
+        (
+            # ASCII and UNICODE exclude each other.
+            {"global_regex_flags": 128 | 32},
+            5,
+            [
+                (("global_regex_flags",), "value_error"),
+                (("recognizers", 0), "entry_type"),
+            ],
+        ),
+        (
+            {"global_regex_flags": 128 | 32},
+            {"name": "NoSuchRecognizer"},
+            [
+                (("global_regex_flags",), "value_error"),
+                (("recognizers", 0, "name"), "unknown_class"),
+            ],
+        ),
     ],
-    ids=["languages", "regex-flags"],
+    ids=["languages", "regex-flags", "regex-flags-and-unknown-class"],
 )
-def test_configuration_keys_are_checked_when_no_entry_can_be(settings, key):
-    errors = validate_registry_config({**settings, "recognizers": [5]})
+def test_configuration_keys_are_checked_when_no_entry_is_valid(
+    settings, entry, expected
+):
+    errors = validate_registry_config({**settings, "recognizers": [entry]})
 
-    assert [(error.path, error.code) for error in errors] == [
-        ((key,), "value_error"),
-        (("recognizers", 0), "entry_type"),
-    ]
+    assert [(error.path, error.code) for error in errors] == expected
 
 
 def test_settings_given_as_iterators_are_read_once():
@@ -970,15 +1036,32 @@ NOT_LOADABLE = [
         id="empty-entity-in-a-list",
     ),
     pytest.param(
-        registry({"name": "ForwardingRecognizer", "supported_entities": [""]}),
+        registry(PredefinedRecognizerConfig(name="ZaPhoneNumberRecognizer")),
         ConfigError(
-            ("recognizers", 0, "supported_entities", 0),
+            ("recognizers", 0, "supported_entity"),
             "missing_setting",
-            "ForwardingRecognizer entry 'ForwardingRecognizer' sets an empty "
-            "entity, which a pattern recognizer can't be built with. Set the "
-            "entity, or leave it out to keep the recognizer's own.",
+            "ZaPhoneNumberRecognizer entry 'ZaPhoneNumberRecognizer' doesn't set "
+            "['supported_entity', 'target_classification'], which "
+            "ZaPhoneNumberRecognizer requires.",
         ),
-        id="empty-entity-passed-on-to-a-parent",
+        id="model-without-a-required-setting",
+    ),
+    pytest.param(
+        registry(
+            BaseRecognizerConfig(name="codes", type="custom", supported_entity="CODE")
+        ),
+        ConfigError(
+            ("recognizers", 0),
+            "missing_setting",
+            "PatternRecognizer entry 'codes' sets neither 'patterns' nor "
+            "'deny_list', and a custom recognizer needs one of them.",
+        ),
+        id="custom-model-without-patterns",
+    ),
+    pytest.param(
+        registry(BaseRecognizerConfig(name="NoSuchRecognizer")),
+        ConfigError(("recognizers", 0, "name"), "unknown_class", UNKNOWN_CLASS),
+        id="model-of-an-unknown-class",
     ),
     pytest.param(
         registry(
@@ -1001,7 +1084,7 @@ def test_configuration_that_fails_to_load_fails_validation(
     config, expected, models_load_as_fakes
 ):
     assert validate_registry_config(config) == [expected]
-    with pytest.raises((ValueError, TypeError)):
+    with pytest.raises((ValueError, TypeError, PredefinedRecognizerNotFoundError)):
         RecognizerRegistryProvider(
             registry_configuration=config
         ).create_recognizer_registry()
@@ -1032,6 +1115,10 @@ def test_configuration_that_fails_to_load_fails_validation(
         pytest.param(
             registry("DefaultModelHuggingFaceRecognizer"),
             id="subclass-that-defaults-its-own-model",
+        ),
+        pytest.param(
+            registry({"name": "OwnEntityRecognizer", "supported_entity": ""}),
+            id="subclass-that-sets-its-own-entity",
         ),
         pytest.param(
             registry(
@@ -1211,6 +1298,13 @@ def test_configuration_regex_flags_that_cant_compile_point_at_the_key():
         registry(
             {
                 "class_name": SENTINEL.encode(),
+                "supported_entity": "REFERENCE",
+                "supported_entities": ["REFERENCE"],
+            }
+        ),
+        registry(
+            {
+                "name": SENTINEL.encode(),
                 "supported_entity": "REFERENCE",
                 "supported_entities": ["REFERENCE"],
             }

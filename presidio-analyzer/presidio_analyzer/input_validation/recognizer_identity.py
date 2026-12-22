@@ -316,7 +316,8 @@ def _identity_problems(
             # A name derived with a model holds it; a message doesn't repeat it.
             classes = sorted({i.recognizer_class.__name__ for i in checked})
             # Of the others, one can keep the name.
-            named = [i for i in checked if all(i is not d for d in derived)]
+            derived_ids = {id(i) for i in derived}
+            named = [i for i in checked if id(i) not in derived_ids]
             problems.append(
                 IdentityProblem(
                     "duplicate_identity",

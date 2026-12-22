@@ -322,11 +322,13 @@ class BaseRecognizerConfig(BaseModel):
         )
 
         if user_provided_both:
-            name = self.name
-            # Named by the class that was found, not by class_name as given,
-            # which may hold any value.
-            if name is None and type(self).recognizer_class is not None:
-                name = type(self).recognizer_class.__name__
+            recognizer_cls = type(self).recognizer_class
+            # Before its class is looked up, an entry's class_name, or name,
+            # may hold any value.
+            if recognizer_cls is None:
+                name = None
+            else:
+                name = self.name if self.name is not None else recognizer_cls.__name__
             subject = f"Recognizer {name}" if name is not None else "A recognizer entry"
             raise ValueError(
                 f"{subject} has both "

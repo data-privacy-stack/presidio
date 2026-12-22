@@ -32,16 +32,19 @@ logger = logging.getLogger("presidio-analyzer")
 _RECOGNIZERS = "recognizers"
 _NLP_RECOGNIZER = "SpacyRecognizer"
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
+_KEYWORD_KINDS = (
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+    inspect.Parameter.KEYWORD_ONLY,
+)
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 # pydantic's built-in error types, and those that a rule's own exception makes.
 _PYDANTIC_TYPES = frozenset(typing.get_args(ErrorType))
 _CUSTOM_RULE_TYPES = frozenset({"value_error", "assertion_error"})
-# Shown for an error that code outside Presidio raised, such as a recognizer's
-# own CONFIG_MODEL rule: its message may repeat a configured value.
+# Shown for an error whose message may repeat a configured value, such as one
+# that a recognizer's own CONFIG_MODEL rule raises.
 _UNSHOWN_MESSAGE = (
-    "The entry breaks a rule of its recognizer class. The rule's message isn't "
-    "shown, because it may repeat a configured value: load the configuration to "
-    "see it."
+    "The entry breaks a rule whose message isn't shown, because it may repeat a "
+    "configured value: load the configuration to see it."
 )
 
 
@@ -222,7 +225,6 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     entry_errors: List[Tuple[int, ConfigError]] = []
     validated: Optional[Dict[str, Any]] = None
     parsed = []
-    checked_keys = False
     for index, entry in enumerate(entries):
         # An entry given as a model is taken as the registry takes it: as it is,
         # or by what it sets under strict.
@@ -247,14 +249,10 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             candidate: Any = {"name": entry, "type": "predefined"}
         else:
             candidate = entry
+        by_presidio = _rules_by_presidio(candidate)
         result, errors = _parsed(
-            others,
-            candidate,
-            index,
-            isinstance(entry, str),
-            _rules_by_presidio(candidate),
+            others, candidate, index, isinstance(entry, str), by_presidio
         )
-        checked_keys = True
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
                 entry_errors.append((index, error))
@@ -266,11 +264,11 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 (index, result[_RECOGNIZERS][0], nlp_name, isinstance(entry, str))
             )
 
-    if not checked_keys:
-        # No entry could be checked, so the configuration's own keys are checked
-        # with an NLP recognizer's name, which the registry takes as it is.
+    if validated is None:
+        # No entry is valid, so the configuration's own keys are checked with an
+        # NLP recognizer's name, which the registry takes as it is.
         validated, errors = _parsed(others, _NLP_RECOGNIZER, 0, True, True)
-        root_errors.extend(errors)
+        root_errors.extend(error for error in errors if error not in root_errors)
 
     loaded = []
     if validated is not None and not root_errors:
@@ -336,6 +334,9 @@ def _parsed(
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation import ConfigurationValidator
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        BaseRecognizerConfig,
+    )
 
     configuration = {**others, _RECOGNIZERS: [entry]}
     try:
@@ -343,6 +344,10 @@ def _parsed(
             configuration
         )
     except ValueError as error:
+        # A model is validated by what it sets, so its errors are found there.
+        if isinstance(entry, BaseRecognizerConfig):
+            dumped = entry.model_dump(exclude_unset=True, exclude_none=False)
+            configuration = {**others, _RECOGNIZERS: [dumped]}
         errors = _parse_errors(configuration, index, error, by_presidio)
         if bare:
             errors = [
@@ -350,6 +355,15 @@ def _parsed(
                 for e in errors
             ]
         return None, errors
+    except Exception:
+        # Raised by a rule of a class outside Presidio, which pydantic doesn't
+        # turn into an error line; its message may repeat a configured value.
+        # Loading raises it as well. Presidio's own errors are raised.
+        if by_presidio:
+            raise
+        return None, [
+            ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
+        ]
     return validated, []
 
 
@@ -384,15 +398,19 @@ def _specs(
 ) -> Tuple[List[Any], List[ConfigError]]:
     """Return the specs of a validated entry, or the errors of making them.
 
-    Also reports what building the specs' recognizers would reject: keys that a
-    constructor doesn't take. Keys that it takes as deprecated flat options are
-    reported with a warning, as building it warns about them.
+    Also reports what building the specs' recognizers would fail on, as far as
+    it's known without running a constructor (see :func:`_build_problem`), and
+    keys that a constructor doesn't take. Keys that it takes as deprecated flat
+    options are reported with a warning, as building it warns about them.
     """
     # Imported here: the registry imports the configuration layer.
-    from presidio_analyzer.input_validation.recognizer_configuration import (
-        unbuildable_message,
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        _unknown_class_message,
     )
     from presidio_analyzer.recognizer_registry import RecognizerFactory
+    from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+        PredefinedRecognizerNotFoundError,
+    )
 
     try:
         specs = RecognizerFactory.create_specs(
@@ -401,19 +419,26 @@ def _specs(
             validated["global_regex_flags"],
             strict=validated["strict"],
         )
+    except PredefinedRecognizerNotFoundError as error:
+        # An entry given as a model isn't parsed as a mapping is, so its class
+        # is looked up here.
+        return [], [
+            ConfigError(
+                (_RECOGNIZERS, index, _class_key(entry)),
+                "unknown_class",
+                _unknown_class_message(error.suggestions),
+            )
+        ]
     except ValueError as error:
         code, message, path = _reported(error)
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     if not specs:
         return [], []
-    # Reached by a predefined entry given as a model, which isn't parsed as a
-    # mapping is.
-    unbuildable = not specs[0].custom and unbuildable_message(
-        specs[0].recognizer_class, _subject(specs[0])
-    )
-    if unbuildable:
-        key = "class_name" if entry.get("class_name") else "name"
-        return [], [ConfigError((_RECOGNIZERS, index, key), "value_error", unbuildable)]
+    for spec in specs:
+        problem = _build_problem(spec, entry)
+        if problem:
+            path, code, message = problem
+            return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     rejected, flat = _unexpected_keys(specs[0], entry)
     if rejected:
         key = rejected[0]
@@ -439,6 +464,85 @@ def _specs(
         warnings.warn(message, DeprecationWarning, stacklevel=4)
         logger.warning(message)
     return specs, []
+
+
+def _build_problem(
+    spec: Any, entry: Mapping[str, Any]
+) -> Optional[Tuple[ConfigPath, str, str]]:
+    """Return what building a spec's recognizer would fail on, if that's known.
+
+    An entry given as a model isn't parsed as a mapping is, so this finds a
+    class that it can't build, and a required argument of the nearest
+    constructor that it leaves out. A language can also leave out ``context``
+    that a constructor requires. And a pattern recognizer can't be built
+    without patterns or a deny list, or with an empty entity. The entity is
+    checked when the nearest constructor names it; one passed on through
+    ``**kwargs`` may be replaced.
+
+    :return: The path in the entry, code and message of the problem, or None.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer import PatternRecognizer
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        _constructor_chain,
+        unbuildable_message,
+    )
+
+    kwargs = spec.constructor_kwargs
+    subject = _subject(spec)
+    if spec.custom:
+        if kwargs.get("patterns") or kwargs.get("deny_list"):
+            return None
+        return (
+            (),
+            "missing_setting",
+            f"{subject} sets neither 'patterns' nor 'deny_list', and a custom "
+            "recognizer needs one of them.",
+        )
+    recognizer_cls = spec.recognizer_class
+    message = unbuildable_message(recognizer_cls, subject)
+    if message:
+        return (_class_key(entry),), "value_error", message
+    nearest = next(_constructor_chain(recognizer_cls), None)
+    if nearest is None:
+        return None
+    # Without the recognizer being built, such as self.
+    parameters = list(nearest[2].parameters.values())[1:]
+    missing = [
+        parameter.name
+        for parameter in parameters
+        if parameter.kind in _KEYWORD_KINDS
+        and parameter.default is inspect.Parameter.empty
+        and parameter.name not in kwargs
+    ]
+    if missing:
+        return (
+            (missing[0],),
+            "missing_setting",
+            f"{subject} doesn't set {missing}, which {recognizer_cls.__name__} "
+            "requires.",
+        )
+    entity, entities = _ENTITY_KEYS
+    named = {parameter.name for parameter in parameters}
+    if (
+        issubclass(recognizer_cls, PatternRecognizer)
+        and entity in named
+        and entity in kwargs
+        and not kwargs[entity]
+    ):
+        return (
+            (entity,) if entry.get(entity) is not None else (entities, 0),
+            "missing_setting",
+            f"{subject} sets an empty entity, which a pattern recognizer can't be "
+            "built with. Set the entity, or leave it out to keep the recognizer's "
+            "own.",
+        )
+    return None
+
+
+def _class_key(entry: Mapping[str, Any]) -> str:
+    """Return the key that names a predefined entry's class."""
+    return "class_name" if entry.get("class_name") else "name"
 
 
 def _unexpected_keys(
@@ -625,11 +729,16 @@ def _line_reported(line: Mapping[str, Any], shown: bool) -> Tuple[str, str, Conf
         rule may have raised a built-in error with a message of its own, or
         with details that repeat a value, such as the bounds of a number. Then
         pydantic's message for the error's type is given instead, if it has no
-        details.
+        details, and of the errors that rules raise, only Presidio's
+        ``ConfigValidationError``, whose messages are value-free.
     """
     details = line.get("ctx") or {}
     cause = details.get("error")
     if isinstance(cause, BaseException):
+        if not shown and not isinstance(cause, ConfigValidationError):
+            # A rule of the class may have passed the value to a function of
+            # Presidio's whose message repeats it.
+            return "value_error", _UNSHOWN_MESSAGE, ()
         return _reported(cause)
     error_type = line["type"]
     if error_type in _CUSTOM_RULE_TYPES or error_type not in _PYDANTIC_TYPES:
