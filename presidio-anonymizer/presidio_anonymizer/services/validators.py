@@ -63,7 +63,14 @@ def validate_type(parameter_value, parameter_name, parameter_type):
     Otherwise, raise the appropriate InvalidParamException with the parameter_name
     as content.
     """
-    if parameter_value and not isinstance(parameter_value, parameter_type):
+    # Falsy values still have a type: 0, False and "" must not slip past
+    # validation only to fail later with a bare TypeError. None is allowed
+    # here because presence is checked separately by the callers that need it.
+    # bool is a subclass of int, so it needs an explicit rejection there.
+    if parameter_value is not None and (
+        not isinstance(parameter_value, parameter_type)
+        or (parameter_type is int and isinstance(parameter_value, bool))
+    ):
         message = _get_bad_typed_parameter_error_message(
             parameter_name,
             expected_type=parameter_type,

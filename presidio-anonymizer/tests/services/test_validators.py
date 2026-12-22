@@ -115,3 +115,40 @@ def test_given_right_type_then_we_pass():
 
 def test_given_none_type_then_we_pass():
     validate_type(parameter_value=None, parameter_name="name", parameter_type=str)
+
+
+@pytest.mark.parametrize(
+    "parameter_value,parameter_type",
+    [
+        (0, str),
+        (False, str),
+        ("", int),
+        ("", bool),
+        (0, bool),
+        (True, int),
+        (False, int),
+    ],
+)
+def test_given_falsy_wrong_typed_parameter_then_ipe_raised(
+    parameter_value, parameter_type
+):
+    with pytest.raises(InvalidParamError):
+        validate_type(
+            parameter_value=parameter_value,
+            parameter_name="name",
+            parameter_type=parameter_type,
+        )
+
+
+@pytest.mark.parametrize(
+    "parameter_value,parameter_type",
+    [(0, int), (False, bool), ("", str)],
+)
+def test_given_falsy_right_typed_parameter_then_we_pass(
+    parameter_value, parameter_type
+):
+    validate_type(
+        parameter_value=parameter_value,
+        parameter_name="name",
+        parameter_type=parameter_type,
+    )
