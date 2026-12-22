@@ -107,25 +107,51 @@ class ConfigurationValidator:
         :raises ValueError: If the configuration isn't valid.
         """
         try:
-            # Use Pydantic model for validation
-            if additions:
-                validated_config = RecognizerRegistryConfig.model_validate(
-                    config,
-                    context={ADDITIONS: True, STRICT_REGISTRY: strict_registry},
-                )
-            else:
-                validated_config = RecognizerRegistryConfig(**config)
-            dumped_config = (
-                ConfigurationValidator._dump_recognizer_registry_configuration(
-                    validated_config
-                )
+            validated_config = ConfigurationValidator._registry_model(
+                config, additions, strict_registry
             )
-            for recognizer in dumped_config["recognizers"]:
-                if isinstance(recognizer, dict):
-                    normalize_score_thresholds(recognizer.get("score_thresholds"))
-            return dumped_config
+            return ConfigurationValidator._registry_settings(validated_config)
         except ValidationError as e:
             raise ValueError("Invalid recognizer registry configuration") from e
+
+    @staticmethod
+    def _registry_model(
+        config: Dict[str, Any], additions: bool = False, strict_registry: bool = False
+    ) -> RecognizerRegistryConfig:
+        """Validate a registry configuration with the registry model.
+
+        :param config: The configuration.
+        :param additions: Whether the configuration's recognizers are added to
+            a registry (see :meth:`_validate_registry`).
+        :param strict_registry: Whether that registry is strict.
+        :return: The validated configuration.
+        :raises ValidationError: If the configuration isn't valid.
+        """
+        if additions:
+            return RecognizerRegistryConfig.model_validate(
+                config, context={ADDITIONS: True, STRICT_REGISTRY: strict_registry}
+            )
+        return RecognizerRegistryConfig(**config)
+
+    @staticmethod
+    def _registry_settings(
+        validated_config: RecognizerRegistryConfig,
+    ) -> Dict[str, Any]:
+        """Return a validated registry configuration as a dictionary.
+
+        Serializing an entry runs the code of its recognizer class's settings,
+        which may raise, whatever its error points at.
+
+        :param validated_config: The validated configuration.
+        :return: The configuration, as a dictionary.
+        """
+        dumped_config = ConfigurationValidator._dump_recognizer_registry_configuration(
+            validated_config
+        )
+        for recognizer in dumped_config["recognizers"]:
+            if isinstance(recognizer, dict):
+                normalize_score_thresholds(recognizer.get("score_thresholds"))
+        return dumped_config
 
     @staticmethod
     def _dump_recognizer_registry_configuration(

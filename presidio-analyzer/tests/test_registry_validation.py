@@ -10,6 +10,7 @@ from pydantic import (
     BaseModel,
     PlainSerializer,
     ValidationError,
+    field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError, PydanticKnownError
@@ -107,6 +108,37 @@ class SerializedReferenceRecognizer(PatternRecognizer):
         name=None,
         supported_language="en",
     ):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class ReferenceSettings(BaseModel):
+    """Settings that reject every reference, repeating it in the error."""
+
+    reference: str
+
+    @field_validator("reference")
+    @classmethod
+    def reject(cls, value):
+        raise ValueError(f"Rejected {value}")
+
+
+class SettingsDumpRules(BaseModel):
+    """Validates the reference with other settings when an entry is dumped."""
+
+    def model_dump(self, *args, **kwargs):
+        ReferenceSettings(reference=self.reference)
+        return super().model_dump(*args, **kwargs)
+
+
+class SettingsDumpRecognizer(PatternRecognizer):
+    CONFIG_MODEL = SettingsDumpRules
+
+    def __init__(self, reference: str = "known", name=None, supported_language="en"):
         super().__init__(
             supported_entity="REFERENCE",
             deny_list=["REF1234"],
@@ -486,6 +518,44 @@ def test_invalid_top_level_setting_is_reported_with_a_model_its_class_cant_dump(
             "Invalid language code format. Expected format: 'en' or 'en-US'",
         )
     ]
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["not-strict", "strict"])
+def test_error_of_dumping_an_entry_is_reported_at_it_without_its_message(strict):
+    dumped = {"name": "SettingsDumpRecognizer", "reference": SENTINEL}
+
+    errors = validate_registry_config(
+        registry(
+            dumped,
+            {"name": "NoSuchRecognizer"},
+            {"name": "UsSsnRecognizer", "country_code": "zz"},
+            strict=strict,
+        )
+    )
+
+    assert errors == [
+        ConfigError(("recognizers", 0), "value_error", UNSHOWN),
+        ConfigError(("recognizers", 1, "name"), "unknown_class", UNKNOWN_CLASS),
+        ConfigError(
+            ("recognizers", 2, "country_code"),
+            "country_code",
+            "country_code must match UsSsnRecognizer's COUNTRY_CODE (us).",
+        ),
+    ]
+    with pytest.raises(ValueError):
+        RecognizerRegistryProvider(
+            registry_configuration=registry(dumped, strict=strict)
+        ).create_recognizer_registry()
+
+
+def test_strict_model_whose_name_was_deleted_validates_as_it_loads():
+    entry = PredefinedRecognizerConfig(name="my-email", class_name="EmailRecognizer")
+    del entry.name
+
+    assert validate_registry_config(registry(entry, strict=True)) == []
+    RecognizerRegistryProvider(
+        registry_configuration=registry(entry, strict=True)
+    ).create_recognizer_registry()
 
 
 def test_strict_model_error_points_at_its_setting():

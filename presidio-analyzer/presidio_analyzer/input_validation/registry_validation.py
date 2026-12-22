@@ -34,6 +34,7 @@ _NLP_RECOGNIZER = "SpacyRecognizer"
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
 # What tells an entry's type and class.
 _CLASS_KEYS = ("type", "class_name", "name", "patterns", "deny_list")
+_ABSENT = object()
 _KEYWORD_KINDS = (
     inspect.Parameter.POSITIONAL_OR_KEYWORD,
     inspect.Parameter.KEYWORD_ONLY,
@@ -356,10 +357,8 @@ def _parsed(
 
     configuration = {**others, _RECOGNIZERS: [entry]}
     try:
-        validated = ConfigurationValidator.validate_recognizer_registry_configuration(
-            configuration
-        )
-    except ValueError as error:
+        model = ConfigurationValidator._registry_model(configuration)
+    except ValidationError as error:
         # A model is validated by what it sets, so its errors are found there,
         # unless the class's own code fails to serialize it. Serialized without
         # warnings: loading doesn't serialize it here, so it wouldn't warn.
@@ -388,6 +387,19 @@ def _parsed(
         return None, [
             ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
         ]
+    try:
+        validated = ConfigurationValidator._registry_settings(model)
+    except Exception as error:
+        # Raised once the model has validated the entry: by Presidio, such as
+        # for its score_thresholds, or by its class's own code serializing it,
+        # whose error is about the entry, whatever it points at.
+        if isinstance(error, ValueError):
+            code, message, path = _reported(error)
+        elif by_presidio:
+            raise
+        else:
+            code, message, path = "value_error", _UNSHOWN_MESSAGE, ()
+        return None, [ConfigError(_located(() if bare else path, index), code, message)]
     return validated, []
 
 
@@ -725,7 +737,7 @@ def _names_nlp_recognizer(name: str) -> bool:
 def _parse_errors(
     configuration: Mapping[str, Any],
     index: Optional[int],
-    error: Optional[ValueError],
+    validation: Optional[ValidationError],
     by_presidio: bool = True,
 ) -> List[ConfigError]:
     """Return the errors of validating a configuration with the registry model.
@@ -733,30 +745,23 @@ def _parse_errors(
     :param configuration: The configuration that was validated, holding only
         the entry at ``index`` when it's not None.
     :param index: The index of that entry in the configuration as given.
-    :param error: The error validating it raised, or None to validate it here.
+    :param validation: The registry model's error validating it, or None to
+        validate it here.
     :param by_presidio: Whether only Presidio's code defines the rules that
         entry is checked with. If not, a rule of its class may have put a
         configured value in an error's details or location, so an error in the
         entry is given without its details, and at keys the entry has.
     """
-    if error is None:
+    if validation is None:
         # Imported here: the registry imports the configuration layer.
         from presidio_analyzer.input_validation import ConfigurationValidator
 
         try:
-            ConfigurationValidator.validate_recognizer_registry_configuration(
-                dict(configuration)
-            )
-        except ValueError as raised:
-            error = raised
+            ConfigurationValidator._registry_model(dict(configuration))
+        except ValidationError as raised:
+            validation = raised
         else:
             return []
-    validation = error if isinstance(error, ValidationError) else error.__cause__
-    if not isinstance(validation, ValidationError):
-        # Raised after the model validated the entry, such as for its
-        # score_thresholds.
-        code, message, path = _reported(error)
-        return [ConfigError(_located(path, index), code, message)]
 
     errors = []
     lines = validation.errors(include_url=False, include_input=False)
@@ -865,10 +870,13 @@ def _model_outside_presidio(entry: Any) -> bool:
     recognizer_cls = model_cls.recognizer_class
     if recognizer_cls is not None and _outside(recognizer_cls) is not None:
         return True
-    # Read rather than serialized, which runs the class's own code.
-    named = {
-        key: getattr(entry, key) for key in _CLASS_KEYS if key in entry.model_fields_set
-    }
+    # Read rather than serialized, which runs the class's own code. A setting
+    # deleted after the model was built isn't serialized either.
+    named = {}
+    for key in _CLASS_KEYS:
+        value = getattr(entry, key, _ABSENT)
+        if key in entry.model_fields_set and value is not _ABSENT:
+            named[key] = value
     return _class_outside_presidio(named) is not None
 
 
