@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from collections.abc import Mapping
 from difflib import get_close_matches
 from pathlib import Path
@@ -46,6 +47,30 @@ class PredefinedRecognizerNotFoundError(Exception):
 # layout used for the bundled predefined recognizers. Kept as a module-level
 # constant so country detection stays in lockstep with the directory tree.
 _COUNTRY_SPECIFIC_MODULE_SEGMENT = "country_specific"
+
+# The end of most recognizer class names, also misspelled, as in "Recognizr".
+_RECOGNIZER_SUFFIX = re.compile(r"recogni[sz](?:e?r)?$")
+
+
+def _similar_class_names(name: str, class_names: Iterable[str]) -> List[str]:
+    """Return the class name that a name looks like a typo of, if any.
+
+    Names are compared without case and without the "Recognizer" that most of
+    them end with, which would make any two such names look alike.
+
+    :param name: The name that isn't a class name.
+    :param class_names: The names of the recognizer classes.
+    """
+
+    def stem(text: str) -> str:
+        text = text.lower()
+        return _RECOGNIZER_SUFFIX.sub("", text) or text
+
+    by_stem: Dict[str, str] = {}
+    for class_name in sorted(class_names):
+        by_stem.setdefault(stem(class_name), class_name)
+    matches = get_close_matches(stem(name), list(by_stem), n=1, cutoff=TYPO_CUTOFF)
+    return [by_stem[match] for match in matches]
 
 
 class RecognizerListLoader:
@@ -196,11 +221,9 @@ class RecognizerListLoader:
             f"Recognizer of name {recognizer_name} was not found in the "
             f"list of recognizers inheriting the EntityRecognizer class",
             suggestions=(
-                get_close_matches(
+                _similar_class_names(
                     recognizer_name,
-                    sorted({cls.__name__ for cls in all_existing_recognizers}),
-                    n=1,
-                    cutoff=TYPO_CUTOFF,
+                    (cls.__name__ for cls in all_existing_recognizers),
                 )
                 if isinstance(recognizer_name, str)
                 else ()

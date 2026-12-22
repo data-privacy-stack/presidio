@@ -272,16 +272,77 @@ def test_unknown_key_warns_without_strict_as_loading_does(settings, strict):
         assert validate_registry_config(config, strict=strict) == []
 
 
-def test_unknown_class_suggests_a_class_without_repeating_the_name_given():
-    assert validate_registry_config(
-        registry({"class_name": "CreditCardRecognizr"})
-    ) == [
+UNKNOWN_CLASS = (
+    "Unknown recognizer class: name a predefined recognizer class, or a class of "
+    "your own that inherits from EntityRecognizer and has been imported."
+)
+
+
+@pytest.mark.parametrize(
+    "class_name,suggestion",
+    [
+        ("CreditCardRecognizr", " Did you mean 'CreditCardRecognizer'?"),
+        ("creditcardrecognizer", " Did you mean 'CreditCardRecognizer'?"),
+        ("NoSuchRecognizer", ""),
+    ],
+    ids=["typo", "case", "no-similar-class"],
+)
+def test_unknown_class_suggests_only_a_similar_class_without_repeating_the_name(
+    class_name, suggestion
+):
+    assert validate_registry_config(registry({"class_name": class_name})) == [
         ConfigError(
-            ("recognizers", 0, "class_name"),
-            "unknown_class",
-            "Unknown recognizer class: name a predefined recognizer class, or a "
-            "class of your own that inherits from EntityRecognizer and has been "
-            "imported. Did you mean 'CreditCardRecognizer'?",
+            ("recognizers", 0, "class_name"), "unknown_class", UNKNOWN_CLASS + suggestion
+        )
+    ]
+
+
+def test_unknown_class_name_alone_is_reported_at_its_entry():
+    assert validate_registry_config(registry("NoSuchRecognizer")) == [
+        ConfigError(("recognizers", 0), "unknown_class", UNKNOWN_CLASS)
+    ]
+
+
+def test_entry_that_isnt_a_mapping_or_a_name_is_an_error():
+    assert validate_registry_config(registry(5, "CreditCardRecognizer")) == [
+        ConfigError(
+            ("recognizers", 0),
+            "entry_type",
+            "A recognizer entry must be a mapping or the name of a recognizer class.",
+        )
+    ]
+
+
+def test_unknown_top_level_key_names_the_likely_key():
+    config = {"supported_language": ["en"], "recognizers": ["CreditCardRecognizer"]}
+
+    assert validate_registry_config(config) == [
+        ConfigError(
+            ("supported_language",),
+            "unknown_key",
+            "The registry configuration doesn't take this key. Did you mean "
+            "'supported_languages'? Accepted keys: ['global_regex_flags', "
+            "'recognizers', 'strict', 'supported_countries', 'supported_languages'].",
+        )
+    ]
+
+
+def test_custom_entry_without_languages_is_an_error_at_that_entry():
+    # Without supported_languages, the predefined entry loads in English.
+    config = {
+        "recognizers": [
+            "CreditCardRecognizer",
+            {"name": "titles", "supported_entity": "TITLE", "deny_list": ["Dr."]},
+        ]
+    }
+
+    assert validate_registry_config(config) == [
+        ConfigError(
+            ("recognizers", 1),
+            "value_error",
+            "Language configuration missing for custom recognizer 'titles': Either "
+            "specify 'supported_languages' on the recognizer or provide global "
+            "'supported_languages' in the registry configuration.",
         )
     ]
 
@@ -327,8 +388,16 @@ def test_country_mismatch_points_at_country_code():
                 "Invalid language code format. Expected format: 'en' or 'en-US'",
             ),
         ),
+        (
+            [{"context": ["address"]}],
+            ConfigError(
+                ("recognizers", 0, "supported_languages", 0, "language"),
+                "missing",
+                "Field required",
+            ),
+        ),
     ],
-    ids=["not-a-list", "language-mapping"],
+    ids=["not-a-list", "invalid-language", "language-left-out"],
 )
 def test_error_of_a_union_points_at_the_input_with_the_matching_member(
     languages, expected
