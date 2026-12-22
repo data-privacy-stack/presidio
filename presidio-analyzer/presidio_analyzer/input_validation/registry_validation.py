@@ -35,6 +35,8 @@ _ENTITY_KEYS = ("supported_entity", "supported_entities")
 # What tells an entry's type and class.
 _CLASS_KEYS = ("type", "class_name", "name", "patterns", "deny_list")
 _ABSENT = object()
+# Said of keys that an entry's class adds when it serializes the entry.
+_MADE_KEYS = "The keys aren't shown, because they may repeat a configured value."
 _KEYWORD_KINDS = (
     inspect.Parameter.POSITIONAL_OR_KEYWORD,
     inspect.Parameter.KEYWORD_ONLY,
@@ -277,7 +279,13 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         if result is not None:
             validated = result
             parsed.append(
-                (index, result[_RECOGNIZERS][0], nlp_name, isinstance(entry, str))
+                (
+                    index,
+                    result[_RECOGNIZERS][0],
+                    nlp_name,
+                    isinstance(entry, str),
+                    None if by_presidio else candidate,
+                )
             )
 
     if validated is None:
@@ -294,10 +302,10 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         flag_errors = _flag_errors(languages, validated)
         root_errors.extend(flag_errors)
         if not flag_errors:
-            for index, entry, nlp_name, bare in parsed:
+            for index, entry, nlp_name, bare, given in parsed:
                 if nlp_name:
                     continue
-                specs, errors = _specs(entry, index, languages, validated)
+                specs, errors = _specs(entry, index, languages, validated, given)
                 entry_errors.extend(
                     (index, _at_entry(error, index) if bare else error)
                     for error in errors
@@ -396,6 +404,8 @@ def _parsed(
         # whose error is about the entry, whatever it points at.
         if isinstance(error, ValueError):
             code, message, path = _reported(error)
+            if not by_presidio and not _names_given_keys(code, path, entry):
+                message, path = _UNSHOWN_MESSAGE, ()
         elif by_presidio:
             raise
         else:
@@ -431,7 +441,11 @@ def _flag_errors(
 
 
 def _specs(
-    entry: Any, index: int, languages: List[str], validated: Mapping[str, Any]
+    entry: Any,
+    index: int,
+    languages: List[str],
+    validated: Mapping[str, Any],
+    given: Any = None,
 ) -> Tuple[List[Any], List[ConfigError]]:
     """Return the specs of a validated entry, or the errors of making them.
 
@@ -439,6 +453,9 @@ def _specs(
     it's known without running a constructor (see :func:`_build_problem`), and
     keys that a constructor doesn't take. Keys that it takes as deprecated flat
     options are reported with a warning, as building it warns about them.
+
+    :param given: The entry as the caller gave it, if its class is outside
+        Presidio; None if only Presidio's code checks it.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation.yaml_recognizer_models import (
@@ -468,6 +485,8 @@ def _specs(
         ]
     except ValueError as error:
         code, message, path = _reported(error)
+        if given is not None and not _names_given_keys(code, path, given):
+            message, path = _UNSHOWN_MESSAGE, ()
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     if not specs:
         return [], []
@@ -477,26 +496,38 @@ def _specs(
             path, code, message = problem
             return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     rejected, flat = _unexpected_keys(specs[0], entry)
-    if rejected:
-        key = rejected[0]
-        return [], [
-            ConfigError(
-                (_RECOGNIZERS, index) + ((key,) if key in entry else ()),
-                "unknown_key",
-                f"{_subject(specs[0])}: the constructor of "
-                f"{specs[0].recognizer_class.__name__} doesn't take {rejected}, so "
-                "building the recognizer would fail.",
-            )
-        ]
     flat = [key for key in flat if key in entry]
+    recognizer = specs[0].recognizer_class.__name__
+    if rejected:
+        if _keys_named(rejected, given):
+            path: ConfigPath = (rejected[0],) if rejected[0] in entry else ()
+            message = (
+                f"{_subject(specs[0])}: the constructor of {recognizer} doesn't "
+                f"take {rejected}, so building the recognizer would fail."
+            )
+        else:
+            path = ()
+            message = (
+                f"{_subject(specs[0])}: when its class serializes the entry, it "
+                f"adds keys that the constructor of {recognizer} doesn't take, so "
+                f"building the recognizer would fail. {_MADE_KEYS}"
+            )
+        return [], [ConfigError((_RECOGNIZERS, index) + path, "unknown_key", message)]
     if flat:
+        if _keys_named(flat, given):
+            opening = f"{_subject(specs[0])} sets {flat}, which aren't settings"
+            closing = _typos(specs[0], flat)
+        else:
+            opening = (
+                f"{_subject(specs[0])}: when its class serializes the entry, it "
+                "adds keys that aren't settings"
+            )
+            closing = f" {_MADE_KEYS}"
         message = (
-            f"{_subject(specs[0])} sets {flat}, which aren't settings of "
-            f"{specs[0].recognizer_class.__name__}: they reach its constructor as "
-            "deprecated flat options, and building it warns about them."
-            f"{_typos(specs[0], flat)} Flat options will be rejected in the next "
-            "major release; set strict: true in the registry configuration to "
-            "reject them now."
+            f"{opening} of {recognizer}: they reach its constructor as deprecated "
+            f"flat options, and building it warns about them.{closing} Flat "
+            "options will be rejected in the next major release; set strict: true "
+            "in the registry configuration to reject them now."
         )
         warnings.warn(message, DeprecationWarning, stacklevel=4)
         logger.warning(message)
@@ -766,6 +797,12 @@ def _parse_errors(
 
     errors = []
     root_lines: Optional[Set[Tuple[Any, ...]]] = None
+    entries = configuration.get(_RECOGNIZERS)
+    # Under strict, a model is checked as its class serializes it, rather than
+    # as the caller gave it.
+    given = entries[0] if isinstance(entries, list) and entries else None
+    if not isinstance(given, Mapping):
+        given = None
     lines = validation.errors(include_url=False, include_input=False)
     for line in _best_union_members(lines, configuration, index):
         location = _input_path(_entry_location(line["loc"], index), configuration)
@@ -785,6 +822,13 @@ def _parse_errors(
         if not shown:
             location = _present_path(location, configuration)
         code, message, path = _line_reported(line, shown)
+        cause = (line.get("ctx") or {}).get("error")
+        if (
+            not shown
+            and isinstance(cause, ConfigValidationError)
+            and not _names_given_keys(code, location[2:] + path, given)
+        ):
+            message, path = _UNSHOWN_MESSAGE, ()
         if code == "extra_forbidden" and len(location) == 1:
             code, message = "unknown_key", _unknown_key_message(location[0])
         if index is not None and location[:1] == (_RECOGNIZERS,):
@@ -795,6 +839,46 @@ def _parse_errors(
             location = (_RECOGNIZERS, index)
         errors.append(ConfigError(location + path, code, message))
     return errors
+
+
+def _names_given_keys(code: str, path: ConfigPath, given: Any) -> bool:
+    """Return True if Presidio's message about an entry names only what was given.
+
+    An entry of a class outside Presidio is checked as the class's own code
+    makes it, whose keys may be made of configured values. Presidio's message
+    names the keys at its path, or settings that the entry lacks, so it's
+    shown only if its path is a key that the caller gave. What the class makes
+    of a setting's value can't be told from what the caller gave, so a message
+    about a key inside a setting isn't shown.
+
+    :param given: The entry as the caller gave it: a mapping, a model, whose
+        settings are named by its fields, or None if what was checked isn't it.
+    """
+    if not path or code == "missing_setting":
+        return True
+    if len(path) > 1 or given is None:
+        return False
+    if isinstance(given, Mapping):
+        return path[0] in given
+    return path[0] in type(given).model_fields
+
+
+def _keys_named(keys: Sequence[Any], given: Any) -> bool:
+    """Return True if keys of an entry, as its class serializes it, can be named.
+
+    :param given: The entry as the caller gave it, if its class is outside
+        Presidio; None if only Presidio's code serializes it.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        PredefinedRecognizerConfig,
+    )
+
+    return given is None or all(
+        key in PredefinedRecognizerConfig.model_fields
+        or _names_given_keys("unknown_key", (key,), given)
+        for key in keys
+    )
 
 
 def _root_lines(configuration: Mapping[str, Any]) -> Set[Tuple[Any, ...]]:

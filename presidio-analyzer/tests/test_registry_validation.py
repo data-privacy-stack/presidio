@@ -147,6 +147,41 @@ class SettingsDumpRecognizer(PatternRecognizer):
         )
 
 
+class KeyMakingRules(BaseModel):
+    """Turns the feature an entry sets into a key, when the entry is dumped."""
+
+    def model_dump(self, *args, **kwargs):
+        dumped = super().model_dump(*args, **kwargs)
+        if "feature" in dumped:
+            dumped[dumped.pop("feature")] = True
+        return dumped
+
+
+class KeyMakingRecognizer(PatternRecognizer):
+    CONFIG_MODEL = KeyMakingRules
+
+    def __init__(self, feature: str = "known", name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class EntityMakingRules(BaseModel):
+    """Turns the feature an entry sets into an entity of its score_thresholds."""
+
+    def model_dump(self, *args, **kwargs):
+        dumped = super().model_dump(*args, **kwargs)
+        dumped["score_thresholds"] = {dumped.pop("feature"): "high"}
+        return dumped
+
+
+class EntityMakingRecognizer(KeyMakingRecognizer):
+    CONFIG_MODEL = EntityMakingRules
+
+
 class PositionalLanguageRecognizer(PatternRecognizer):
     """Takes its language by position, or by name through its keywords."""
 
@@ -609,6 +644,56 @@ def test_error_raised_reading_a_setting_of_an_entry_is_reported_at_it(reject):
             "country_code must match UsSsnRecognizer's COUNTRY_CODE (us).",
         ),
     ]
+
+
+@pytest.mark.parametrize(
+    "as_model, strict, message",
+    [
+        (
+            False,
+            False,
+            "KeyMakingRecognizer entry 'KeyMakingRecognizer': when its class "
+            "serializes the entry, it adds keys that the constructor of "
+            "KeyMakingRecognizer doesn't take, so building the recognizer would "
+            "fail. The keys aren't shown, because they may repeat a configured value.",
+        ),
+        (
+            False,
+            True,
+            "KeyMakingRecognizer entry 'KeyMakingRecognizer': when its class "
+            "serializes the entry, it adds keys that the constructor of "
+            "KeyMakingRecognizer doesn't take, so building the recognizer would "
+            "fail. The keys aren't shown, because they may repeat a configured value.",
+        ),
+        # Checked again as its class dumps it.
+        (True, True, UNSHOWN),
+    ],
+    ids=["mapping", "mapping-strict", "model-strict"],
+)
+def test_key_that_a_class_adds_when_it_dumps_an_entry_isnt_named(
+    as_model, strict, message
+):
+    entry = {"name": "KeyMakingRecognizer", "feature": SENTINEL}
+    if as_model:
+        entry = derive_config_model(KeyMakingRecognizer)(**entry)
+
+    errors = validate_registry_config(registry(entry, strict=strict))
+
+    assert errors == [ConfigError(("recognizers", 0), "unknown_key", message)]
+
+
+def test_threshold_entity_that_a_class_adds_when_it_dumps_an_entry_isnt_named():
+    errors = validate_registry_config(
+        registry(
+            {
+                "name": "EntityMakingRecognizer",
+                "feature": SENTINEL,
+                "score_thresholds": {},
+            }
+        )
+    )
+
+    assert errors == [ConfigError(("recognizers", 0), "score_threshold", UNSHOWN)]
 
 
 def test_strict_model_error_points_at_its_setting():
