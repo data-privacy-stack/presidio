@@ -379,9 +379,10 @@ configuration's own `strict` applies, and what loading only warns about, such
 as an unknown key, gives the same warning rather than an error. Warnings that
 recognizers give as they're built, such as for `trust_remote_code`, aren't
 given. An entry given as a model whose class has its own `model_dump` is dumped
-by it, as when loading, with the warnings it gives. A file that can't be read
-is an error, where the provider would load its default recognizers instead, and
-a dictionary is checked as a complete configuration.
+by it, as when loading, with the warnings it gives, which can repeat a value
+the model holds. A file that can't be read is an error, where the provider
+would load its default recognizers instead, and a dictionary is checked as a
+complete configuration.
 
 Like loading, validation doesn't limit the memory or time it takes, for example
 for a YAML alias that repeats a large value, or a regular expression with nested

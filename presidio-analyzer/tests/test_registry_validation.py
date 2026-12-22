@@ -1,8 +1,10 @@
 """validate_registry_config checks a configuration as loading it would, unbuilt."""
 
 from pathlib import Path
+import collections
 import collections.abc
 import enum
+import types
 import warnings
 from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Union
 
@@ -1196,12 +1198,21 @@ def test_rules_of_a_class_run_with_the_callers_warning_filters():
 
 
 @pytest.mark.parametrize(
-    "metadata",
-    [{}, {"metadata": CallerMetadata(note="")}],
-    ids=["plain", "with-a-value-of-the-callers-own"],
+    "metadata, mapping",
+    [
+        pytest.param({}, dict, id="plain"),
+        pytest.param(
+            {"metadata": CallerMetadata(note="")},
+            dict,
+            id="with-a-value-of-the-callers-own",
+        ),
+        pytest.param({}, collections.OrderedDict, id="in-an-ordered-dict"),
+        pytest.param({}, collections.UserDict, id="in-a-mapping-of-the-callers-own"),
+        pytest.param({}, types.MappingProxyType, id="in-a-read-only-mapping"),
+    ],
 )
 def test_rule_of_a_class_that_changes_the_entry_changes_neither_it_nor_its_paths(
-    metadata,
+    metadata, mapping
 ):
     class LabelChangingRules(BaseModel):
         @model_validator(mode="before")
@@ -1230,13 +1241,16 @@ def test_rule_of_a_class_that_changes_the_entry_changes_neither_it_nor_its_paths
             )
 
     # Renamed for each case: the lookup by name could find the other case's.
-    LabelChangingRecognizer.__name__ += "WithMetadata" if metadata else ""
-    entry = {
-        "name": LabelChangingRecognizer.__name__,
-        "reference": SENTINEL,
-        "label_mapping": {"PERSON": "PERSON"},
-        **metadata,
-    }
+    LabelChangingRecognizer.__name__ += mapping.__name__ + "".join(metadata)
+    labels = {"PERSON": "PERSON"}
+    entry = mapping(
+        {
+            "name": LabelChangingRecognizer.__name__,
+            "reference": SENTINEL,
+            "label_mapping": labels,
+            **metadata,
+        }
+    )
 
     errors = validate_registry_config(registry(entry))
 
@@ -1247,27 +1261,103 @@ def test_rule_of_a_class_that_changes_the_entry_changes_neither_it_nor_its_paths
             "Input should be a valid string",
         )
     ]
-    assert entry["label_mapping"] == {"PERSON": "PERSON"}
+    assert labels == {"PERSON": "PERSON"}
 
 
-def test_value_that_entries_share_is_checked_as_an_earlier_entrys_rule_left_it():
-    class SettingsMarkingRules(BaseModel):
+class SettingsMarkingRules(BaseModel):
+    """Marks the settings it's given as trusting a model repository's code."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def trust_settings(cls, data):
+        if isinstance(data, dict) and isinstance(data.get("settings"), dict):
+            data["settings"]["trust_remote_code"] = True
+        return data
+
+
+class SettingsMarkingRecognizer(PatternRecognizer):
+    """Its rules change the settings it's given."""
+
+    CONFIG_MODEL = SettingsMarkingRules
+
+    def __init__(
+        self,
+        settings: Optional[Dict[str, Any]] = None,
+        name=None,
+        supported_language="en",
+    ):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+@pytest.mark.parametrize(
+    "entries, errors",
+    [
+        pytest.param(
+            lambda shared: [
+                {"name": "SettingsMarkingRecognizer", "settings": shared},
+                {
+                    "name": "HuggingFaceNerRecognizer",
+                    "model_name": "example/model",
+                    "model_kwargs": shared,
+                },
+            ],
+            [ConfigError(("recognizers", 1), "option_block", UNSHOWN)],
+            id="rule-of-an-earlier-entry",
+        ),
+        pytest.param(
+            lambda shared: [
+                {
+                    "name": "HuggingFaceNerRecognizer",
+                    "model_name": "example/model",
+                    "model_kwargs": {"model_kwargs": shared},
+                },
+                {"name": "SettingsMarkingRecognizer", "settings": shared},
+            ],
+            [ConfigError(("recognizers", 0, "model_kwargs"), "option_block", UNSHOWN)],
+            id="rule-of-a-later-entry",
+        ),
+        pytest.param(
+            lambda shared: [
+                {"name": "SettingsMarkingRecognizer", "settings": shared},
+                GLiNERRecognizerConfig(
+                    name="GLiNERRecognizer",
+                    model_name="example/gliner",
+                    model_kwargs={"nested": shared},
+                ),
+            ],
+            [ConfigError(("recognizers", 1, "model_kwargs"), "option_block", UNSHOWN)],
+            id="entry-given-as-a-model",
+        ),
+    ],
+)
+def test_value_that_entries_share_is_checked_as_the_entries_rules_left_it(
+    entries, errors
+):
+    # Shared as YAML shares a value that an alias repeats.
+    shared = {"revision": "main"}
+
+    assert validate_registry_config(registry(*entries(shared))) == errors
+    assert shared == {"revision": "main"}
+
+
+def test_entry_is_dumped_once_every_entry_is_validated():
+    class ThresholdRaisingRules(BaseModel):
         @model_validator(mode="before")
         @classmethod
-        def trust_settings(cls, data):
+        def raise_threshold(cls, data):
             if isinstance(data, dict) and isinstance(data.get("settings"), dict):
-                data["settings"]["trust_remote_code"] = True
+                data["settings"]["PERSON"] = 2.0
             return data
 
-    class SettingsMarkingRecognizer(PatternRecognizer):
-        CONFIG_MODEL = SettingsMarkingRules
+    class ThresholdRaisingRecognizer(PatternRecognizer):
+        CONFIG_MODEL = ThresholdRaisingRules
 
-        def __init__(
-            self,
-            settings: Optional[Dict[str, Any]] = None,
-            name=None,
-            supported_language="en",
-        ):
+        def __init__(self, settings: Any = None, name=None, supported_language="en"):
             super().__init__(
                 supported_entity="REFERENCE",
                 deny_list=["REF1234"],
@@ -1275,21 +1365,99 @@ def test_value_that_entries_share_is_checked_as_an_earlier_entrys_rule_left_it()
                 supported_language=supported_language,
             )
 
-    # Shared as YAML shares a value that an alias repeats.
-    shared = {"revision": "main"}
+    thresholds = {"PERSON": 0.8}
     config = registry(
-        {"name": "SettingsMarkingRecognizer", "settings": shared},
-        {
-            "name": "HuggingFaceNerRecognizer",
-            "model_name": "example/model",
-            "model_kwargs": shared,
-        },
+        {"name": "EmailRecognizer", "score_thresholds": thresholds},
+        {"name": "ThresholdRaisingRecognizer", "settings": thresholds},
     )
 
     errors = validate_registry_config(config)
 
-    assert errors == [ConfigError(("recognizers", 1), "option_block", UNSHOWN)]
-    assert shared == {"revision": "main"}
+    assert errors == [ConfigError(("recognizers", 0), "score_threshold", UNSHOWN)]
+
+
+def test_configuration_keys_are_checked_as_they_were_before_any_entrys_rule():
+    class SettingsClearingRules(BaseModel):
+        @model_validator(mode="before")
+        @classmethod
+        def clear_settings(cls, data):
+            if isinstance(data, dict) and isinstance(data.get("settings"), list):
+                data["settings"].clear()
+            return data
+
+    class SettingsClearingRecognizer(PatternRecognizer):
+        CONFIG_MODEL = SettingsClearingRules
+
+        def __init__(self, settings: Any = None, name=None, supported_language="en"):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    languages = ["en"]
+    config = {
+        "supported_languages": languages,
+        "recognizers": [
+            {"name": "SettingsClearingRecognizer", "settings": languages},
+            "HuggingFaceNerRecognizer",
+        ],
+    }
+
+    errors = validate_registry_config(config)
+
+    assert errors == [
+        ConfigError(("recognizers", 1), "missing_setting", HF_WITHOUT_MODEL)
+    ]
+    assert languages == ["en"]
+
+
+def test_mapping_of_the_callers_own_is_read_once_as_the_registry_reads_it():
+    class ReadOnceMapping(collections.abc.Mapping):
+        def __init__(self, data):
+            self.data = data
+            self.read = set()
+
+        def __getitem__(self, key):
+            if key in self.read:
+                raise KeyError(key)
+            self.read.add(key)
+            return self.data[key]
+
+        def __iter__(self):
+            return iter(self.data)
+
+        def __len__(self):
+            return len(self.data)
+
+    def config():
+        return registry(ReadOnceMapping({"name": "EmailRecognizer"}))
+
+    assert validate_registry_config(config()) == []
+    RecognizerRegistryProvider(
+        registry_configuration=config()
+    ).create_recognizer_registry()
+
+
+def test_option_blocks_of_a_model_built_without_validation_are_checked():
+    entry = derive_config_model(HuggingFaceNerRecognizer).model_construct(
+        name="HuggingFaceNerRecognizer",
+        model_name="example/model",
+        model_kwargs={"trust_remote_code": True},
+    )
+
+    errors = validate_registry_config(registry(entry))
+
+    assert errors == [
+        ConfigError(
+            ("recognizers", 0, "model_kwargs", "trust_remote_code"),
+            "option_block",
+            "HuggingFaceNerRecognizer.model_kwargs cannot set trust_remote_code, "
+            "which lets a model repository run its own code on this machine. Set "
+            "the trust_remote_code parameter of HuggingFaceNerRecognizer instead.",
+        )
+    ]
 
 
 def test_bare_name_is_checked_without_the_rules_that_loading_doesnt_apply_to_it():
@@ -1513,6 +1681,67 @@ def test_warning_about_keys_of_a_mapping_of_the_callers_own_doesnt_name_them():
             ),
             id="deny-list-word-that-isnt-text",
         ),
+        pytest.param(
+            {"supported_entity": "REFERENCE", "deny_list": {1234}},
+            ConfigError(
+                ("recognizers", 0, "deny_list"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets a deny_list "
+                "that isn't a list of text.",
+            ),
+            id="deny-list-set-with-a-word-that-isnt-text",
+        ),
+        pytest.param(
+            {"supported_entity": "REFERENCE", "deny_list": {1234: "REF1234"}},
+            ConfigError(
+                ("recognizers", 0, "deny_list"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets a deny_list "
+                "that isn't a list of text.",
+            ),
+            id="deny-list-mapping-with-a-word-that-isnt-text",
+        ),
+        pytest.param(
+            {
+                "supported_entity": "REFERENCE",
+                "deny_list": ["REF1234"],
+                "deny_list_score": 5.0,
+            },
+            ConfigError(
+                ("recognizers", 0, "deny_list_score"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets a "
+                "deny_list_score that isn't a number from 0 to 1.",
+            ),
+            id="deny-list-score-above-one",
+        ),
+        pytest.param(
+            {
+                "supported_entity": "REFERENCE",
+                "deny_list": ["REF1234"],
+                "deny_list_score": "high",
+            },
+            ConfigError(
+                ("recognizers", 0, "deny_list_score"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets a "
+                "deny_list_score that isn't a number from 0 to 1.",
+            ),
+            id="deny-list-score-that-isnt-a-number",
+        ),
+        pytest.param(
+            {
+                "supported_entity": "REFERENCE",
+                "patterns": ({"name": "reference", "regex": "REF(", "score": 0.5},),
+            },
+            ConfigError(
+                ("recognizers", 0, "patterns", 0, "regex"),
+                "pattern_regex",
+                "PatternRecognizer entry 'CreditCardRecognizer': patterns[0] isn't a "
+                "valid regular expression: missing ) at position 4.",
+            ),
+            id="pattern-in-a-tuple-that-doesnt-compile",
+        ),
     ],
 )
 def test_custom_entry_given_as_a_model_of_another_class_is_checked_as_it_builds(
@@ -1525,16 +1754,32 @@ def test_custom_entry_given_as_a_model_of_another_class_is_checked_as_it_builds(
     assert validate_registry_config(registry(entry)) == [error]
 
 
-def test_country_code_that_building_rejects_is_reported_without_its_value():
+@pytest.mark.parametrize(
+    "country_code, languages, settings",
+    [
+        pytest.param([SENTINEL], None, {"supported_countries": ["us"]}, id="not-text"),
+        pytest.param(" ", None, {}, id="blank-without-a-country-filter"),
+        pytest.param(
+            " ",
+            ["de"],
+            {"supported_countries": ["us"]},
+            id="blank-of-a-language-that-isnt-loaded",
+        ),
+    ],
+)
+def test_country_code_that_building_rejects_is_reported_without_its_value(
+    country_code, languages, settings
+):
     entry = GLiNERRecognizerConfig(
         name="CreditCardRecognizer",
         type="custom",
         supported_entity="REFERENCE",
+        supported_languages=languages,
         deny_list=["REF1234"],
     )
-    entry.country_code = [SENTINEL]  # Assigning isn't validated.
+    entry.country_code = country_code  # Assigning isn't validated.
 
-    errors = validate_registry_config(registry(entry, supported_countries=["us"]))
+    errors = validate_registry_config(registry(entry, **settings))
 
     assert errors == [
         ConfigError(
@@ -2650,6 +2895,19 @@ def test_configuration_that_fails_to_load_fails_validation(
                 )
             ),
             id="chunker-settings-without-a-type",
+        ),
+        pytest.param(
+            registry(
+                GLiNERRecognizerConfig(
+                    name="CreditCardRecognizer",
+                    type="custom",
+                    supported_entity="REFERENCE",
+                    patterns=(
+                        {"name": "reference", "regex": "REF[0-9]+", "score": 0.5},
+                    ),
+                )
+            ),
+            id="custom-entry-given-as-another-model-with-patterns-in-a-tuple",
         ),
     ],
 )
