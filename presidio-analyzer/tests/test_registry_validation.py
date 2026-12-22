@@ -77,6 +77,31 @@ class DefaultModelHuggingFaceRecognizer(HuggingFaceNerRecognizer):
         super().__init__(**kwargs)
 
 
+class PositionalCodeRecognizer(PatternRecognizer):
+    """Takes its code only by position, which a configuration can't give."""
+
+    def __init__(self, code, /, name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="CODE",
+            deny_list=[code],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class ContextRequiredRecognizer(PatternRecognizer):
+    """Requires context words."""
+
+    def __init__(self, context, name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="CODE",
+            deny_list=["CODE1234"],
+            name=name,
+            supported_language=supported_language,
+            context=context,
+        )
+
+
 class OwnEntityRecognizer(PatternRecognizer):
     """Sets its own entity and passes its other settings on."""
 
@@ -641,6 +666,27 @@ def test_custom_entry_without_languages_is_an_error_at_that_entry():
     ]
 
 
+def test_presidio_error_about_a_class_outside_presidio_is_raised_as_loading_raises_it():
+    class FieldsModel(BaseModel):
+        reference: str = ""
+
+    class FieldsModelRecognizer(PatternRecognizer):
+        CONFIG_MODEL = FieldsModel
+
+        def __init__(self, name=None, supported_language="en"):
+            super().__init__(
+                supported_entity="CODE",
+                deny_list=["CODE1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    with pytest.raises(TypeError, match=r"CONFIG_MODEL declares fields"):
+        validate_registry_config(
+            registry({"class_name": FieldsModelRecognizer.__name__, "name": "codes"})
+        )
+
+
 def test_unexpected_error_is_raised_rather_than_reported(monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("bug")
@@ -1062,6 +1108,36 @@ NOT_LOADABLE = [
         registry(BaseRecognizerConfig(name="NoSuchRecognizer")),
         ConfigError(("recognizers", 0, "name"), "unknown_class", UNKNOWN_CLASS),
         id="model-of-an-unknown-class",
+    ),
+    pytest.param(
+        registry({"name": "PositionalCodeRecognizer"}),
+        ConfigError(
+            ("recognizers", 0, "name"),
+            "value_error",
+            "PositionalCodeRecognizer entry 'PositionalCodeRecognizer' can't be "
+            "built from a configuration: the constructor of "
+            "PositionalCodeRecognizer takes ['code'] only by position.",
+        ),
+        id="argument-taken-only-by-position",
+    ),
+    pytest.param(
+        registry(
+            {
+                "name": "ContextRequiredRecognizer",
+                "supported_languages": [
+                    {"language": "en", "context": ["code"]},
+                    {"language": "es"},
+                ],
+            },
+            supported_languages=["en", "es"],
+        ),
+        ConfigError(
+            ("recognizers", 0, "supported_languages", 1, "context"),
+            "missing_setting",
+            "ContextRequiredRecognizer entry 'ContextRequiredRecognizer' doesn't "
+            "set ['context'], which ContextRequiredRecognizer requires.",
+        ),
+        id="context-a-language-leaves-out",
     ),
     pytest.param(
         registry(

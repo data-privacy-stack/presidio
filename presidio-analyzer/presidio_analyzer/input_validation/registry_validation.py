@@ -11,6 +11,7 @@ no file that an entry names and calls no service.
 import inspect
 import logging
 import os
+import sys
 import typing
 import warnings
 from collections.abc import Collection, Iterator
@@ -37,6 +38,8 @@ _KEYWORD_KINDS = (
     inspect.Parameter.KEYWORD_ONLY,
 )
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+# Packages whose code validating a configuration runs, besides Python's own.
+_VALIDATION_PACKAGES = frozenset({"presidio_analyzer", "pydantic", "pydantic_core"})
 # pydantic's built-in error types, and those that a rule's own exception makes.
 _PYDANTIC_TYPES = frozenset(typing.get_args(ErrorType))
 _CUSTOM_RULE_TYPES = frozenset({"value_error", "assertion_error"})
@@ -355,11 +358,11 @@ def _parsed(
                 for e in errors
             ]
         return None, errors
-    except Exception:
+    except Exception as error:
         # Raised by a rule of a class outside Presidio, which pydantic doesn't
         # turn into an error line; its message may repeat a configured value.
         # Loading raises it as well. Presidio's own errors are raised.
-        if by_presidio:
+        if by_presidio or not _ran_code_outside_presidio(error):
             raise
         return None, [
             ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
@@ -508,6 +511,20 @@ def _build_problem(
         return None
     # Without the recognizer being built, such as self.
     parameters = list(nearest[2].parameters.values())[1:]
+    # The registry passes every setting by name.
+    by_position = [
+        parameter.name
+        for parameter in parameters
+        if parameter.kind is inspect.Parameter.POSITIONAL_ONLY
+        and (parameter.default is inspect.Parameter.empty or parameter.name in kwargs)
+    ]
+    if by_position:
+        return (
+            (_class_key(entry),),
+            "value_error",
+            f"{subject} can't be built from a configuration: the constructor of "
+            f"{recognizer_cls.__name__} takes {by_position} only by position.",
+        )
     missing = [
         parameter.name
         for parameter in parameters
@@ -517,7 +534,7 @@ def _build_problem(
     ]
     if missing:
         return (
-            (missing[0],),
+            _setting_path(entry, spec.supported_language, missing[0]),
             "missing_setting",
             f"{subject} doesn't set {missing}, which {recognizer_cls.__name__} "
             "requires.",
@@ -538,6 +555,22 @@ def _build_problem(
             "own.",
         )
     return None
+
+
+def _setting_path(entry: Mapping[str, Any], language: Any, key: str) -> ConfigPath:
+    """Return where an entry sets a setting for a language.
+
+    Context words can come with each language that the entry lists.
+    """
+    languages = entry.get("supported_languages")
+    if key != "context" or not isinstance(languages, list):
+        return (key,)
+    for index, item in enumerate(languages):
+        if isinstance(item, Mapping) and item.get("language") == language:
+            return ("supported_languages", index, key)
+        if item == language:
+            return ("supported_languages", index)
+    return (key,)
 
 
 def _class_key(entry: Mapping[str, Any]) -> str:
@@ -783,6 +816,24 @@ def _raised_by_presidio(error: BaseException) -> bool:
             return False
         traceback = traceback.tb_next
     return True
+
+
+def _ran_code_outside_presidio(error: BaseException) -> bool:
+    """Return True if code besides Presidio's, pydantic's or Python's raised an error.
+
+    That's code that a recognizer class outside Presidio brings, such as a rule
+    of its ``CONFIG_MODEL``, anywhere on the way to the error.
+    """
+    traceback = error.__traceback__
+    while traceback is not None:
+        package = traceback.tb_frame.f_globals.get("__name__", "").split(".")[0]
+        if (
+            package not in _VALIDATION_PACKAGES
+            and package not in sys.stdlib_module_names
+        ):
+            return True
+        traceback = traceback.tb_next
+    return False
 
 
 def _rules_by_presidio(entry: Any) -> bool:
