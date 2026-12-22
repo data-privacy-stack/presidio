@@ -182,6 +182,13 @@ name it doesn't take, the error names the recognizer and the block's keys. For
 `predict_kwargs` on `HuggingFaceNerRecognizer`, that error is raised instead of
 skipping the text.
 
+For `HuggingFaceNerRecognizer`, hub options such as `revision` and `token` go at
+the top level of `model_kwargs`. A `model_kwargs` key inside the block is passed
+by transformers to the model's configuration, tokenizer and model as they load,
+for options such as `cache_dir`. To load a model offline, set the
+`HF_HUB_OFFLINE=1` environment variable, or set `model_name` to a local model
+directory.
+
 Some options let a model repository run its own code on your machine.
 `trust_remote_code` is never accepted inside a block: `HuggingFaceNerRecognizer`
 has an explicit `trust_remote_code` setting instead. It's off by default, and
@@ -215,7 +222,10 @@ Besides the keys above, an entry can set any parameter of the recognizer's
 constructor, such as `replacement_pairs` on `CreditCardRecognizer`. A value is
 checked against the parameter's type when the configuration loads, so a wrong
 value fails then, with a message that names the setting. So does an enabled
-entry that leaves out a parameter the recognizer requires. A recognizer can add
+entry that leaves out a parameter the recognizer requires, or that names a class
+an entry can't build: an abstract class, or `PatternRecognizer` in a predefined
+entry rather than a custom one. An enabled `HuggingFaceNerRecognizer` entry
+also needs a `model_name`. A recognizer can add
 rules for its settings: for example, `PhoneRecognizer` takes `supported_regions`
 as ISO 3166-1 alpha-2 codes and a `leniency` from `0` (most lenient) to `3`
 (strictest). National numbers written without a country prefix are found only
@@ -334,6 +344,45 @@ A disabled entry removes only the recognizer it names, in its languages: other
 instances of its class stay. An NLP recognizer listed by its class name alone,
 such as `- SpacyRecognizer`, is kept out of a language only by a disabled entry
 with that name.
+
+## Validating a configuration without loading it
+
+`validate_registry_config` checks a configuration file, or a configuration
+dictionary, by the rules `RecognizerRegistryProvider` loads it with, but it
+builds no recognizer: it loads no model, reads no file that an entry names and
+calls no service. It returns a list of errors, which is empty for a valid
+configuration:
+
+```python
+from presidio_analyzer.input_validation import validate_registry_config
+
+for error in validate_registry_config("recognizers.yaml", strict=True):
+    print(error.path, error.code, error.message)
+```
+
+Each error has a `path` to the problem, such as `("recognizers", 0,
+"model_kwargs")` for the `model_kwargs` of the first entry, a `code` for the
+kind of problem, such as `unknown_key`, and a `message` that says how to fix
+it. Messages name keys, and an entry by its name, but no other configured
+values. Every entry is checked, so the problems of different entries are
+reported together. `strict=True` checks the configuration as `strict: true`
+would. By default the configuration's own `strict` applies, and what loading
+only warns about, such as an unknown key, gives the same warning rather than
+an error. A file that can't be read or parsed is an error, where the provider
+would load its default recognizers instead, and a dictionary is checked as a
+complete configuration.
+
+Some problems show only when a recognizer is built, so only loading the
+configuration finds them:
+
+- checks that a recognizer's constructor makes itself, beyond the types of its
+  settings and the rules of the configuration layer;
+- whether a model is available, and whether its library accepts the options in
+  `model_kwargs` and `predict_kwargs`;
+- credentials, endpoints and the other services or files that a recognizer
+  uses, such as a LangExtract `config_path`;
+- the NLP engine's own recognizers, which depend on the engine the registry is
+  used with.
 
 ## Using a custom registry file with the Presidio Analyzer server
 

@@ -475,7 +475,9 @@ NOT_LOADABLE_AS_PREDEFINED_ENTRY_ERRORS: Dict[str, Tuple[Type[Exception], str]] 
     # EntityRecognizer requires supported_entities, which supported_entity
     # doesn't set: the entry fails while it's parsed.
     "LocalRecognizer": (ValueError, "doesn't set ['supported_entities']"),
-    "PatternRecognizer": (ValueError, "patterns or with deny list"),
+    # Only a custom entry sets the patterns or deny list it requires: the entry
+    # fails while it's parsed.
+    "PatternRecognizer": (ValueError, "only a custom entry sets them"),
 }
 
 

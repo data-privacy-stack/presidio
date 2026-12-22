@@ -107,6 +107,9 @@ touching the layer**. The short version:
   entry is built, so its constructor errors surface even when the language or
   country filter leaves it out. A failed addition leaves the registry
   unchanged.
+- `validate_registry_config` runs the same parse and spec stages without
+  building anything, so a rule it should report goes in those stages, not only
+  in a constructor; raise `ConfigValidationError` with the key's `path`.
 - Validate at parse time with actionable messages, and never break existing
   YAML — legacy singular fields, bare-string entries, and inferred `type` all
   stay supported.

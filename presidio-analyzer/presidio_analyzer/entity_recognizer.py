@@ -83,6 +83,14 @@ class EntityRecognizer:
     #: its parents' parameters aren't settings of the entry.
     CONFIG_PASS_THROUGH: ClassVar[bool] = False
 
+    #: Constructor parameters that a registry entry has to give a value, though
+    #: the constructor has a default for them: the recognizer can't be built
+    #: without one, as ``HuggingFaceNerRecognizer`` can't load a model without
+    #: ``model_name``. ``RecognizerFactory`` rejects an enabled entry that
+    #: leaves one out, or sets it to null or an empty string, before any
+    #: recognizer is built.
+    REQUIRED_SETTINGS: ClassVar[Tuple[str, ...]] = ()
+
     #: How the recognizer got its name: "given" when a name of its own was set,
     #: "derived" when a registry derived it from the class and the model, and
     #: "default" when it has its class's name because it wasn't given one of

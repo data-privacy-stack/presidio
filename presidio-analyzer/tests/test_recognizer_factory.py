@@ -524,3 +524,32 @@ def test_each_recognizer_gets_its_own_copy_of_a_tuple_setting():
     )
 
     assert [r.groups for r in registry.recognizers] == [(["first", "seen"],)] * 2
+
+
+def fail_if_built(spec):
+    raise AssertionError("A recognizer was built")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "HuggingFaceNerRecognizer"},
+        {"name": "HuggingFaceNerRecognizer", "model_name": None},
+        {"name": "HuggingFaceNerRecognizer", "model_name": " "},
+        "HuggingFaceNerRecognizer",
+    ],
+    ids=["omitted", "null", "blank", "class-name-alone"],
+)
+def test_entry_without_a_setting_its_class_needs_fails_before_anything_is_built(
+    monkeypatch, entry
+):
+    monkeypatch.setattr(RecognizerFactory, "build", fail_if_built)
+
+    with pytest.raises(ValueError) as error:
+        provider_registry(["CreditCardRecognizer", entry])
+
+    assert str(error.value) == (
+        "HuggingFaceNerRecognizer entry 'HuggingFaceNerRecognizer' doesn't set "
+        "'model_name', which HuggingFaceNerRecognizer needs to be built. Set it, "
+        "or set 'enabled: false' to turn the entry off."
+    )

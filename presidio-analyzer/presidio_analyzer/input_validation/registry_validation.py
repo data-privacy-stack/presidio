@@ -1,0 +1,662 @@
+"""Validate a recognizer registry configuration without building its recognizers.
+
+``validate_registry_config`` checks a configuration with the rules that
+``RecognizerRegistryProvider`` applies when it loads one: each entry's keys and
+settings, and the specs that ``RecognizerFactory`` makes of the entries before
+it builds anything. It then checks the names of the recognizers the
+configuration would load. It builds no recognizer, so it loads no model, reads
+no file that an entry names and calls no service.
+"""
+
+import inspect
+import logging
+import os
+import warnings
+from dataclasses import dataclass
+from difflib import get_close_matches
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+import yaml
+from pydantic import ValidationError
+
+from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
+from presidio_analyzer._model_options import TYPO_CUTOFF
+from presidio_analyzer.file_utils import ConfigFileEncodingError, read_utf8_file
+
+logger = logging.getLogger("presidio-analyzer")
+
+_RECOGNIZERS = "recognizers"
+_ENTITY_KEYS = ("supported_entity", "supported_entities")
+_VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+# Shown for an error that code outside Presidio raised, such as a recognizer's
+# own CONFIG_MODEL rule: its message may repeat a configured value.
+_UNSHOWN_MESSAGE = (
+    "The entry breaks a rule of its recognizer class. The rule's message isn't "
+    "shown, because it may repeat a configured value: load the configuration to "
+    "see it."
+)
+
+
+@dataclass(frozen=True)
+class ConfigError:
+    """A problem of a recognizer registry configuration.
+
+    :param path: Where the problem is: keys and zero-based list indices, such as
+        ``("recognizers", 0, "model_kwargs")``. An empty path is the whole
+        configuration.
+    :param code: The kind of problem, such as ``"unknown_key"``.
+    :param message: What's wrong and how to fix it. It names keys, and an entry
+        by the name it sets, but never other configured values.
+    """
+
+    path: ConfigPath
+    code: str
+    message: str
+
+
+def validate_registry_config(
+    path_or_dict: Union[str, "os.PathLike[str]", Mapping[str, Any]],
+    *,
+    strict: Optional[bool] = None,
+) -> List[ConfigError]:
+    """Validate a recognizer registry configuration without loading any model.
+
+    The configuration is checked as ``RecognizerRegistryProvider`` would load
+    it, without building its recognizers: their constructors don't run. Every
+    entry is checked, so the errors of independent entries are reported
+    together. A warning that loading gives, such as for an unknown key without
+    ``strict``, is given as well, and isn't an error. A file that can't be read
+    or parsed is an error too, where the provider would load its default
+    recognizers instead; a dictionary is checked as a complete configuration,
+    without the defaults filling in the keys it leaves out.
+
+    :param path_or_dict: The path of a YAML configuration file, or the
+        configuration as a dictionary.
+    :param strict: Whether to reject unknown keys, and recognizers that can't be
+        told apart, as ``strict: true`` in the configuration does. None keeps
+        the configuration's own ``strict``.
+    :return: The errors, in the order of the configuration; an empty list for a
+        valid configuration.
+    """
+    configuration, errors = _read(path_or_dict)
+    if errors:
+        return errors
+    if strict is not None:
+        configuration["strict"] = strict
+    entries = configuration.get(_RECOGNIZERS)
+    if not isinstance(entries, list) or not entries:
+        # The registry model reports what's wrong with the list, if anything.
+        return _deduplicated(_parse_errors(configuration, None, None))
+    return _deduplicated(_check(configuration, entries))
+
+
+def _read(
+    path_or_dict: Union[str, "os.PathLike[str]", Mapping[str, Any]],
+) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
+    """Return the configuration as a dictionary, or the errors of reading it."""
+    if isinstance(path_or_dict, (str, os.PathLike)):
+        try:
+            text = read_utf8_file(path_or_dict)
+        except ConfigFileEncodingError:
+            return None, [
+                ConfigError(
+                    (),
+                    "file_encoding",
+                    "The configuration file isn't valid UTF-8: save it as UTF-8.",
+                )
+            ]
+        except OSError:
+            return None, [
+                ConfigError(
+                    (),
+                    "file_read",
+                    "The configuration file can't be read: check its path and "
+                    "permissions.",
+                )
+            ]
+        try:
+            configuration = yaml.safe_load(text)
+        except yaml.YAMLError as error:
+            # The parser's own message can quote the file, so only the position
+            # is given.
+            mark = getattr(error, "problem_mark", None)
+            where = (
+                f" at line {mark.line + 1}, column {mark.column + 1}"
+                if mark is not None
+                else ""
+            )
+            return None, [
+                ConfigError(
+                    (),
+                    "yaml_syntax",
+                    f"The configuration file isn't valid YAML{where}.",
+                )
+            ]
+    else:
+        configuration = path_or_dict
+    if not isinstance(configuration, Mapping):
+        return None, [
+            ConfigError(
+                (),
+                "mapping_type",
+                "A recognizer registry configuration must be a mapping with a "
+                "'recognizers' list.",
+            )
+        ]
+    if any(not isinstance(key, str) for key in configuration):
+        return None, [
+            ConfigError(
+                (),
+                "mapping_keys",
+                "The configuration has keys that aren't text. Quote them: YAML "
+                "reads unquoted on, off, yes and no as booleans.",
+            )
+        ]
+    return dict(configuration), []
+
+
+def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigError]:
+    """Check a configuration entry by entry, then the recognizers it would load.
+
+    Each entry is validated with the configuration's other keys, as part of a
+    configuration of its own, so that one entry's error doesn't hide another's.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_identity import (
+        identity_message,
+        report_identity_problems,
+        spec_identity_problems,
+    )
+
+    others = {key: value for key, value in configuration.items() if key != _RECOGNIZERS}
+    root_errors: List[ConfigError] = []
+    entry_errors: List[Tuple[int, ConfigError]] = []
+    validated: Optional[Dict[str, Any]] = None
+    parsed = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, (str, Mapping)):
+            entry_errors.append(
+                (
+                    index,
+                    ConfigError(
+                        (_RECOGNIZERS, index),
+                        "entry_type",
+                        "A recognizer entry must be a mapping or the name of a "
+                        "recognizer class.",
+                    ),
+                )
+            )
+            continue
+        nlp_name = isinstance(entry, str) and _names_nlp_recognizer(entry)
+        # A bare class name stands for an entry with that name, as the registry
+        # reads it, so it's checked as one. An NLP recognizer's name stands for
+        # the NLP engine's recognizer, which the registry builds from the engine.
+        if isinstance(entry, str) and not nlp_name:
+            candidate: Any = {"name": entry, "type": "predefined"}
+        else:
+            candidate = entry
+        result, errors = _parsed(others, candidate, index, isinstance(entry, str))
+        for error in errors:
+            if error.path[:1] == (_RECOGNIZERS,):
+                entry_errors.append((index, error))
+            else:
+                root_errors.append(error)
+        if result is not None:
+            validated = result
+            parsed.append(
+                (index, result[_RECOGNIZERS][0], nlp_name, isinstance(entry, str))
+            )
+
+    loaded = []
+    if validated is not None and not root_errors:
+        languages = validated["supported_languages"]
+        if languages is None:
+            languages = ["en"]
+        flag_errors = _flag_errors(languages, validated)
+        root_errors.extend(flag_errors)
+        if not flag_errors:
+            for index, entry, nlp_name, bare in parsed:
+                if nlp_name:
+                    continue
+                specs, errors = _specs(entry, index, languages, validated)
+                entry_errors.extend(
+                    (index, _at_entry(error, index) if bare else error)
+                    for error in errors
+                )
+                loaded.extend(
+                    (index, spec)
+                    for spec in specs
+                    if _loads(spec, languages, validated["supported_countries"])
+                )
+
+    # Checked on what would load, as the registry checks what it loads.
+    problems = spec_identity_problems([spec for _, spec in loaded])
+    if validated is not None and validated["strict"]:
+        index_of = {id(spec): index for index, spec in loaded}
+        for problem in problems:
+            for index in sorted({index_of[id(spec)] for spec in problem.to_rename}):
+                entry_errors.append(
+                    (
+                        index,
+                        ConfigError(
+                            (_RECOGNIZERS, index),
+                            problem.code,
+                            identity_message([problem.message]),
+                        ),
+                    )
+                )
+    else:
+        report_identity_problems(
+            list(dict.fromkeys(problem.message for problem in problems)),
+            strict=False,
+        )
+    entry_errors.sort(key=lambda item: item[0])
+    return root_errors + [error for _, error in entry_errors]
+
+
+def _parsed(
+    others: Mapping[str, Any], entry: Any, index: int, bare: bool
+) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
+    """Validate one entry with the configuration's other keys, as the provider does.
+
+    :param bare: Whether the entry is a bare class name, whose errors are
+        reported at the entry rather than at keys it doesn't have.
+    :return: The validated configuration, or None, and the errors.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation import ConfigurationValidator
+
+    configuration = {**others, _RECOGNIZERS: [entry]}
+    try:
+        validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+            configuration
+        )
+    except ValueError as error:
+        errors = _parse_errors(configuration, index, error)
+        if bare:
+            errors = [
+                _at_entry(e, index) if e.path[:1] == (_RECOGNIZERS,) else e
+                for e in errors
+            ]
+        return None, errors
+    return validated, []
+
+
+def _at_entry(error: ConfigError, index: int) -> ConfigError:
+    """Return an entry's error located at the entry itself.
+
+    A bare class name has no keys for an error to point at.
+    """
+    return ConfigError((_RECOGNIZERS, index), error.code, error.message)
+
+
+def _flag_errors(
+    languages: List[str], validated: Mapping[str, Any]
+) -> List[ConfigError]:
+    """Return the error of regex flags that can't compile a regular expression."""
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.recognizer_registry import RecognizerFactory
+
+    try:
+        # Without entries, only the configuration's regex flags are checked.
+        RecognizerFactory.create_specs(
+            [], languages, validated["global_regex_flags"], strict=validated["strict"]
+        )
+    except ValueError as error:
+        code, message, path = _reported(error)
+        return [ConfigError(path, code, message)]
+    return []
+
+
+def _specs(
+    entry: Any, index: int, languages: List[str], validated: Mapping[str, Any]
+) -> Tuple[List[Any], List[ConfigError]]:
+    """Return the specs of a validated entry, or the errors of making them.
+
+    Also reports what building the specs' recognizers would reject: keys that a
+    constructor doesn't take. Keys that it takes as deprecated flat options are
+    reported with a warning, as building it warns about them.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.recognizer_registry import RecognizerFactory
+
+    try:
+        specs = RecognizerFactory.create_specs(
+            [entry],
+            languages,
+            validated["global_regex_flags"],
+            strict=validated["strict"],
+        )
+    except ValueError as error:
+        code, message, path = _reported(error)
+        return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
+    if not specs:
+        return [], []
+    rejected, flat = _unexpected_keys(specs[0], entry)
+    if rejected:
+        key = rejected[0]
+        return [], [
+            ConfigError(
+                (_RECOGNIZERS, index) + ((key,) if key in entry else ()),
+                "unknown_key",
+                f"{_subject(specs[0])}: the constructor of "
+                f"{specs[0].recognizer_class.__name__} doesn't take {rejected}, so "
+                "building the recognizer would fail.",
+            )
+        ]
+    flat = [key for key in flat if key in entry]
+    if flat:
+        message = (
+            f"{_subject(specs[0])} sets {flat}, which aren't settings of "
+            f"{specs[0].recognizer_class.__name__}: they reach its constructor as "
+            "deprecated flat options, and building it warns about them."
+            f"{_typos(specs[0], flat)} Flat options will be rejected in the next "
+            "major release; set strict: true in the registry configuration to "
+            "reject them now."
+        )
+        warnings.warn(message, DeprecationWarning, stacklevel=4)
+        logger.warning(message)
+    return specs, []
+
+
+def _unexpected_keys(
+    spec: Any, entry: Mapping[str, Any]
+) -> Tuple[List[str], List[str]]:
+    """Return the keys that a spec passes to a constructor that doesn't declare them.
+
+    Only a class that passes keys that aren't its settings to its constructor
+    gets them (see ``CONFIG_PASS_THROUGH``), and a registry key, such as
+    ``name``, reaches every constructor. The first list holds the keys that the
+    constructor receiving them can't take, which Python rejects; the second
+    those that it takes in its ``**kwargs``, as flat options.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        _constructor_chain,
+    )
+
+    chain = list(_constructor_chain(spec.recognizer_class))
+    if not chain:
+        return [], []
+    declared = {
+        name
+        for _, _, signature in chain
+        for name, parameter in signature.parameters.items()
+        if parameter.kind not in _VARIADIC
+    }
+    extra = sorted(
+        key
+        for key in spec.constructor_kwargs
+        if key not in declared and key not in _ENTITY_KEYS
+    )
+    receiver = chain[-1][2]
+    if any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in receiver.parameters.values()
+    ):
+        return [], extra
+    return extra, []
+
+
+def _typos(spec: Any, keys: Sequence[str]) -> str:
+    """Return the likely typos among keys, as a sentence for each, if any."""
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        constructor_parameters,
+    )
+
+    settings = sorted(constructor_parameters(spec.recognizer_class))
+    text = ""
+    for key in keys:
+        match = get_close_matches(key, settings, n=1, cutoff=TYPO_CUTOFF)
+        if match:
+            text += f" Did you mean '{match[0]}' instead of '{key}'?"
+    return text
+
+
+def _subject(spec: Any) -> str:
+    """Name a spec's entry in a message, by a name that wasn't derived."""
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_identity import DERIVED_NAME
+
+    recognizer = spec.recognizer_class.__name__
+    if isinstance(spec.name, str) and spec.name_source != DERIVED_NAME:
+        return f"{recognizer} entry '{spec.name}'"
+    return f"A {recognizer} entry"
+
+
+def _loads(spec: Any, languages: List[str], countries: Optional[List[str]]) -> bool:
+    """Return True if the registry keeps a spec's recognizer once it's built.
+
+    It keeps those in its languages, and, when it filters by country, those of
+    its countries and those of no country (see ``RecognizerFactory.build_all``).
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+        RecognizerListLoader,
+    )
+
+    if spec.supported_language not in languages:
+        return False
+    if countries is None:
+        return True
+    recognizer_cls = spec.recognizer_class
+    country = RecognizerListLoader._country_of(
+        recognizer_cls,
+        recognizer_cls._resolve_country_code(
+            spec.constructor_kwargs.get("country_code")
+        ),
+    )
+    return country is None or country in countries
+
+
+def _names_nlp_recognizer(name: str) -> bool:
+    """Return True if a bare entry names an NLP recognizer class.
+
+    The provider builds such an entry from its NLP engine.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.predefined_recognizers import SpacyRecognizer
+    from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+        PredefinedRecognizerNotFoundError,
+        RecognizerListLoader,
+    )
+
+    try:
+        recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(name)
+    except PredefinedRecognizerNotFoundError:
+        return False
+    return issubclass(recognizer_cls, SpacyRecognizer)
+
+
+def _parse_errors(
+    configuration: Mapping[str, Any],
+    index: Optional[int],
+    error: Optional[ValueError],
+) -> List[ConfigError]:
+    """Return the errors of validating a configuration with the registry model.
+
+    :param configuration: The configuration that was validated, holding only
+        the entry at ``index`` when it's not None.
+    :param index: The index of that entry in the configuration as given.
+    :param error: The error validating it raised, or None to validate it here.
+    """
+    if error is None:
+        # Imported here: the registry imports the configuration layer.
+        from presidio_analyzer.input_validation import ConfigurationValidator
+
+        try:
+            ConfigurationValidator.validate_recognizer_registry_configuration(
+                dict(configuration)
+            )
+        except ValueError as raised:
+            error = raised
+        else:
+            return []
+    validation = error if isinstance(error, ValidationError) else error.__cause__
+    if not isinstance(validation, ValidationError):
+        # Raised after the model validated the entry, such as for its
+        # score_thresholds.
+        code, message, path = _reported(error)
+        return [ConfigError(_located(path, index), code, message)]
+
+    errors = []
+    lines = validation.errors(include_url=False, include_input=False)
+    for line in _best_union_members(lines, configuration, index):
+        location = _input_path(_entry_location(line["loc"], index), configuration)
+        cause = line.get("ctx", {}).get("error")
+        if isinstance(cause, BaseException):
+            code, message, path = _reported(cause)
+        elif line["type"] == "extra_forbidden" and len(location) == 1:
+            code, message, path = "unknown_key", _unknown_key_message(location[0]), ()
+        else:
+            code, message, path = line["type"], line["msg"], ()
+        if index is not None and location[:1] == (_RECOGNIZERS,):
+            location = (_RECOGNIZERS, index) + location[2:]
+        elif index is not None and not location:
+            # A rule of the whole configuration about the entry, such as a
+            # custom entry without languages.
+            location = (_RECOGNIZERS, index)
+        errors.append(ConfigError(location + path, code, message))
+    return errors
+
+
+def _reported(error: BaseException) -> Tuple[str, str, ConfigPath]:
+    """Return the code, message and path to report for an error.
+
+    A message that code outside Presidio raised isn't shown: it may repeat a
+    configured value.
+    """
+    if not _raised_by_presidio(error):
+        return "value_error", _UNSHOWN_MESSAGE, ()
+    if isinstance(error, ConfigValidationError):
+        return error.code, error.safe_message, error.path
+    return "value_error", str(error), ()
+
+
+def _raised_by_presidio(error: BaseException) -> bool:
+    """Return True if Presidio's own code raised an error.
+
+    Presidio's configuration messages name keys, never their values. Other
+    code, such as a ``CONFIG_MODEL`` rule of a recognizer outside Presidio, may
+    repeat a configured value, such as a secret, in its message.
+    """
+    traceback = error.__traceback__
+    if traceback is None:
+        return False
+    while traceback.tb_next is not None:
+        traceback = traceback.tb_next
+    module = traceback.tb_frame.f_globals.get("__name__", "")
+    return module == "presidio_analyzer" or module.startswith("presidio_analyzer.")
+
+
+def _located(path: ConfigPath, index: Optional[int]) -> ConfigPath:
+    """Return a path relative to an entry as one in the configuration."""
+    return path if index is None else (_RECOGNIZERS, index) + path
+
+
+def _entry_location(loc: Sequence[Any], index: Optional[int]) -> Tuple[Any, ...]:
+    """Return a location in a one-entry configuration with the entry's index.
+
+    An entry's errors are located relative to it, after "recognizers".
+    """
+    loc = tuple(loc)
+    if index is None or loc[:1] != (_RECOGNIZERS,):
+        return loc
+    if len(loc) > 1 and isinstance(loc[1], int):
+        return loc
+    return (_RECOGNIZERS, 0) + loc[1:]
+
+
+def _input_path(loc: Sequence[Any], data: Any) -> ConfigPath:
+    """Return an error's location as keys and indices of the input.
+
+    pydantic names the member of a union that rejected a value, such as
+    ``list[str]``, in the location; that isn't a key of the input.
+    """
+    return _walk(loc, data)[0]
+
+
+def _walk(loc: Sequence[Any], data: Any) -> Tuple[ConfigPath, Optional[int]]:
+    """Return a location's input keys, and the position of its first union member."""
+    path: List[Any] = []
+    member = None
+    current = data
+    for position, part in enumerate(loc):
+        if isinstance(current, Mapping) and part in current:
+            path.append(part)
+            current = current[part]
+        elif isinstance(current, (list, tuple)) and isinstance(part, int):
+            path.append(part)
+            current = current[part] if -len(current) <= part < len(current) else None
+        elif isinstance(part, str) and (
+            (current is not None and not isinstance(current, Mapping))
+            or _is_union_member(part)
+        ):
+            if member is None:
+                member = position
+        else:
+            path.append(part)
+            current = None
+    return tuple(path), member
+
+
+def _is_union_member(part: str) -> bool:
+    """Return True if a part of a location names a member of a union.
+
+    pydantic names a member by its type, such as ``str``, ``list[str]`` or a
+    model class name; configuration keys are lowercase.
+    """
+    return "[" in part or part[:1].isupper() or part in ("str", "int", "float", "bool")
+
+
+def _best_union_members(
+    lines: List[Dict[str, Any]], data: Any, index: Optional[int]
+) -> List[Dict[str, Any]]:
+    """Keep, for a value that a union rejects, its members' most specific errors.
+
+    pydantic reports how each member of a union rejects the value. The member
+    that matches the value's shape gets furthest into it, and its errors say
+    what to fix: for a list of language mappings, the mapping's error rather
+    than "should be a valid string".
+    """
+    groups: Dict[Tuple[Any, ...], Dict[Any, List[int]]] = {}
+    depths: Dict[int, int] = {}
+    for number, line in enumerate(lines):
+        loc = _entry_location(line["loc"], index)
+        path, member = _walk(loc, data)
+        if member is None:
+            continue
+        depths[number] = len(path)
+        groups.setdefault(loc[:member], {}).setdefault(loc[member], []).append(number)
+    dropped = set()
+    for members in groups.values():
+        deepest = {
+            name: max(depths[number] for number in numbers)
+            for name, numbers in members.items()
+        }
+        best = max(deepest.values())
+        for name, numbers in members.items():
+            if deepest[name] < best:
+                dropped.update(numbers)
+    return [line for number, line in enumerate(lines) if number not in dropped]
+
+
+def _unknown_key_message(key: Any) -> str:
+    """Say that the configuration doesn't take a top-level key."""
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        RecognizerRegistryConfig,
+    )
+
+    accepted = sorted(RecognizerRegistryConfig.model_fields)
+    message = "The registry configuration doesn't take this key."
+    match = get_close_matches(str(key), accepted, n=1, cutoff=TYPO_CUTOFF)
+    if match:
+        message += f" Did you mean '{match[0]}'?"
+    return f"{message} Accepted keys: {accepted}."
+
+
+def _deduplicated(errors: List[ConfigError]) -> List[ConfigError]:
+    """Return the errors without repeats, in order."""
+    return list(dict.fromkeys(errors))

@@ -19,6 +19,7 @@ from presidio_analyzer.recognizer_registry.recognizers_loader_utils import Recog
 from presidio_analyzer import RecognizerRegistry
 
 from tests.config_defaults_recognizer import ConfigDefaultsRecognizer
+from tests.identity_model_recognizer import IdentityModelRecognizer  # noqa: F401
 
 
 def assert_default_configuration(
@@ -1022,4 +1023,30 @@ def test_nlp_recognizer_the_provider_adds_is_checked_with_the_others(
         "Recognizers are identified by their name and language: 2 recognizers are "
         "named 'SpacyRecognizer' in one language. Give each recognizer its own "
         "name, and list each language once."
+    )
+
+
+def test_strict_provider_names_every_identity_problem_in_one_error():
+    # validate_registry_config reports each at its entry instead.
+    with pytest.raises(ValueError) as error:
+        RecognizerRegistryProvider(
+            registry_configuration={
+                "strict": True,
+                "supported_languages": ["en"],
+                "recognizers": [
+                    "CreditCardRecognizer",
+                    "CreditCardRecognizer",
+                    {"class_name": "IdentityModelRecognizer"},
+                    {"class_name": "IdentityModelRecognizer", "name": "named-model"},
+                    {"name": "IpRecognizer", "supported_languages": ["en", "en"]},
+                ],
+            }
+        ).create_recognizer_registry()
+
+    assert str(error.value) == (
+        "Recognizers are identified by their name and language: 2 recognizers are "
+        "named 'CreditCardRecognizer' in one language. 2 recognizers are named "
+        "'IpRecognizer' in one language. 2 IdentityModelRecognizer recognizers run "
+        "the same model in one language, and not every one of them has a name of "
+        "its own. Give each recognizer its own name, and list each language once."
     )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 import logging
 from collections.abc import Mapping
+from difflib import get_close_matches
 from pathlib import Path
 from typing import (
     Any,
@@ -20,15 +21,24 @@ from typing import (
 import yaml
 
 from presidio_analyzer import EntityRecognizer
+from presidio_analyzer._configuration_errors import ConfigValidationError
+from presidio_analyzer._model_options import TYPO_CUTOFF
 from presidio_analyzer.file_utils import ConfigFileEncodingError, read_utf8_file
 
 logger = logging.getLogger("presidio-analyzer")
 
 
 class PredefinedRecognizerNotFoundError(Exception):
-    """Exception raised when a predefined recognizer is not found."""
+    """Exception raised when a predefined recognizer is not found.
 
-    pass
+    :param message: The error's message.
+    :param suggestions: Names of recognizer classes that the name looks like a
+        typo of.
+    """
+
+    def __init__(self, message: str = "", suggestions: Iterable[str] = ()):
+        super().__init__(message)
+        self.suggestions = tuple(suggestions)
 
 
 # Module path segment that identifies country-specific recognizers. Matches
@@ -184,7 +194,17 @@ class RecognizerListLoader:
 
         raise PredefinedRecognizerNotFoundError(
             f"Recognizer of name {recognizer_name} was not found in the "
-            f"list of recognizers inheriting the EntityRecognizer class"
+            f"list of recognizers inheriting the EntityRecognizer class",
+            suggestions=(
+                get_close_matches(
+                    recognizer_name,
+                    sorted({cls.__name__ for cls in all_existing_recognizers}),
+                    n=1,
+                    cutoff=TYPO_CUTOFF,
+                )
+                if isinstance(recognizer_name, str)
+                else ()
+            ),
         )
 
     @staticmethod
@@ -391,9 +411,12 @@ class RecognizerListLoader:
             return
 
         if not isinstance(yaml_country, str) or not yaml_country.strip():
-            raise ValueError(
+            raise ConfigValidationError(
                 f"Recognizer {recognizer_name!r}: YAML ``country_code`` must be "
-                f"a non-empty string, got {yaml_country!r}."
+                f"a non-empty string, got {yaml_country!r}.",
+                code="country_code",
+                path=("country_code",),
+                safe_message="country_code must be a non-empty string.",
             )
 
         normalized_yaml = yaml_country.strip().lower()
@@ -407,21 +430,33 @@ class RecognizerListLoader:
         )
 
         if cls_country is None:
-            raise ValueError(
+            raise ConfigValidationError(
                 f"Recognizer {recognizer_name!r}: YAML declares "
                 f"``country_code: {normalized_yaml!r}`` but the recognizer "
                 f"class {recognizer_cls.__name__} has no ``COUNTRY_CODE`` "
                 f"attribute. Set ``COUNTRY_CODE = {normalized_yaml!r}`` on "
-                f"the class, or remove the YAML field."
+                f"the class, or remove the YAML field.",
+                code="country_code",
+                path=("country_code",),
+                safe_message=(
+                    f"{recognizer_cls.__name__} has no COUNTRY_CODE, so its entry "
+                    "can't set country_code: remove it from the entry."
+                ),
             )
 
         if cls_country != normalized_yaml:
-            raise ValueError(
+            raise ConfigValidationError(
                 f"Recognizer {recognizer_name!r}: YAML "
                 f"``country_code: {normalized_yaml!r}`` disagrees with "
                 f"class-level ``{recognizer_cls.__name__}.COUNTRY_CODE = "
                 f"{raw_class_code!r}``. The class attribute is the source "
-                f"of truth — update one to match the other."
+                f"of truth — update one to match the other.",
+                code="country_code",
+                path=("country_code",),
+                safe_message=(
+                    f"country_code must match {recognizer_cls.__name__}'s "
+                    f"COUNTRY_CODE ({cls_country})."
+                ),
             )
 
     @staticmethod
@@ -454,10 +489,24 @@ class RecognizerListLoader:
             declared = recognizer.country_code()
         except Exception:  # pragma: no cover — defensive: third-party subclasses
             declared = None
+        return RecognizerListLoader._country_of(type(recognizer), declared)
+
+    @staticmethod
+    def _country_of(
+        recognizer_cls: Type[EntityRecognizer], declared: Optional[str]
+    ) -> Optional[str]:
+        """Return a recognizer's country from the code it declares, or its module.
+
+        See :meth:`_get_recognizer_country`, which this resolves for a built
+        recognizer; it resolves it as well for one that isn't built.
+
+        :param recognizer_cls: The recognizer's class.
+        :param declared: The country code the recognizer declares, if any.
+        """
         if isinstance(declared, str) and declared:
             return declared.lower()
 
-        module_name = type(recognizer).__module__ or ""
+        module_name = recognizer_cls.__module__ or ""
         parts = module_name.split(".")
         try:
             idx = parts.index(_COUNTRY_SPECIFIC_MODULE_SEGMENT)

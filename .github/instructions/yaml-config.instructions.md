@@ -110,6 +110,19 @@ constructor. When reviewing:
 - An entry's `context` applies to each of its languages that doesn't set its
   own, and replaces the recognizer's default words, as in Python.
 
+## Validation without loading
+
+- `validate_registry_config` checks a configuration with the same stages as
+  loading, the entry models and `RecognizerFactory.create_specs`, without
+  building any recognizer. A rule that validation should report belongs in
+  those stages: a derived model, a `CONFIG_MODEL` or the spec stage, not only a
+  constructor, which validation doesn't run. A setting that a recognizer
+  can't be built without, though its constructor has a default for it, is
+  declared in the class's `REQUIRED_SETTINGS`.
+- Raise `ConfigValidationError` with a `path` for an error about one key, so
+  that validation points at it. Validation shows only the messages Presidio's
+  own code raises: another module's message may repeat a configured value.
+
 ## `extra` must be a deliberate choice
 
 - `extra="forbid"` for closed configs (`TextChunkerConfig`,

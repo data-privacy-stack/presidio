@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, Union
 import regex as re
 
 from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer._configuration_errors import ConfigValidationError
 from presidio_analyzer.score_thresholds import normalize_score_thresholds
 
 from .recognizers_loader_utils import RecognizerListLoader
@@ -119,9 +120,11 @@ class RecognizerFactory:
         :raises TypeError: If an entry is neither a mapping nor a class name.
         :raises ValueError: If ``global_regex_flags`` can't be used to compile a
             regular expression, or if an entry is invalid in a way building
-            would report: an enabled entry with an empty ``supported_languages``,
-            an invalid ``score_thresholds`` or ``country_code``, or a pattern
-            that isn't a valid regular expression.
+            would report: an enabled entry with an empty ``supported_languages``
+            or without a setting its class needs to be built (its
+            ``REQUIRED_SETTINGS``), an invalid ``score_thresholds`` or
+            ``country_code``, or a pattern that isn't a valid regular
+            expression.
         """
         if global_regex_flags is not None:
             _check_configuration_flags(global_regex_flags)
@@ -254,6 +257,7 @@ def _predefined_specs(
     _check_singular_language(entry, pairs, _subject(entry, class_name), strict)
 
     settings = {k: v for k, v in entry.items() if k not in _PREDEFINED_REGISTRY_ONLY}
+    _check_settings_to_build(recognizer_cls, settings, _subject(entry, class_name))
     # An entry that selects its class with class_name and sets no name gets one
     # derived from the class and the model. One without class_name names its
     # class, so it has the class's name rather than one of its own.
@@ -271,6 +275,7 @@ def _predefined_specs(
                 own_flags,
                 f"{_subject(entry, class_name)}: its regex flags can't be used to "
                 "compile a regular expression.",
+                path=(recognizer_cls.REGEX_FLAGS_PARAMETER,),
             )
         elif global_regex_flags is not None:
             attributes["global_regex_flags"] = global_regex_flags
@@ -376,10 +381,11 @@ def _language_contexts(
     if entry_languages is None:
         return [(language, context) for language in languages]
     if not entry_languages:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{subject} has an empty 'supported_languages' list, so it would load "
             "in no language. List the languages it should load in, or set "
-            "'enabled: false' to turn it off."
+            "'enabled: false' to turn it off.",
+            path=("supported_languages",),
         )
     pairs = []
     for language in entry_languages:
@@ -389,6 +395,43 @@ def _language_contexts(
         else:
             pairs.append((language, context))
     return pairs
+
+
+def _check_settings_to_build(
+    recognizer_cls: Type[EntityRecognizer],
+    settings: Mapping[str, Any],
+    subject: str,
+) -> None:
+    """Reject an entry without a setting that its class needs to be built.
+
+    Those are the class's ``REQUIRED_SETTINGS``. A setting the entry leaves out
+    has its constructor default.
+
+    :raises ValueError: If one has no value: None, or text that's empty or
+        blank.
+    """
+    # Imported here: the configuration layer builds on the registry.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        constructor_parameters,
+    )
+
+    parameters = constructor_parameters(recognizer_cls)
+    for key in recognizer_cls.REQUIRED_SETTINGS:
+        parameter = parameters.get(key)
+        default = None if parameter is None else parameter.default
+        value = settings.get(key, default)
+        if (
+            value is None
+            or value is inspect.Parameter.empty
+            or (isinstance(value, str) and not value.strip())
+        ):
+            raise ConfigValidationError(
+                f"{subject} doesn't set '{key}', which {recognizer_cls.__name__} "
+                "needs to be built. Set it, or set 'enabled: false' to turn the "
+                "entry off.",
+                code="missing_setting",
+                path=(key,),
+            )
 
 
 def _check_singular_language(
@@ -413,7 +456,7 @@ def _check_singular_language(
         "its languages in 'supported_languages' instead."
     )
     if strict:
-        raise ValueError(message)
+        raise ConfigValidationError(message, path=("supported_language",))
     message += (
         " This is deprecated; set strict: true in the registry configuration to "
         "reject it now."
@@ -499,22 +542,24 @@ def _check_configuration_flags(flags: Any) -> None:
         flags,
         "The configuration's 'global_regex_flags' can't be used to compile a "
         "regular expression.",
+        path=("global_regex_flags",),
     )
 
 
-def _check_flags(flags: Any, message: str) -> None:
+def _check_flags(flags: Any, message: str, path: Tuple[str, ...]) -> None:
     """Check that regex flags can compile a regular expression.
 
     ``DEBUG`` is left out, so that checking doesn't print anything.
 
     :param message: The error's message, which mustn't repeat the flags.
+    :param path: The key that sets the flags (see ``ConfigValidationError``).
     :raises ValueError: If they can't, for example because they combine flags
         that exclude each other.
     """
     try:
         re.compile("", flags=int(flags) & ~int(re.DEBUG), cache_pattern=False)
     except (ValueError, TypeError, KeyError, OverflowError):
-        raise ValueError(message) from None
+        raise ConfigValidationError(message, path=path) from None
 
 
 def _compiler_reason(message: str) -> str:
@@ -559,12 +604,13 @@ def _check_patterns(patterns: Any, deny_list: Any, flags: Any, subject: str) -> 
     message = (
         f"{subject}: its regex flags can't be used to compile a regular expression."
     )
+    flags_key = (PatternRecognizer.REGEX_FLAGS_PARAMETER,)
     if deny_list:
-        _check_flags(flags, message)
+        _check_flags(flags, message, path=flags_key)
     try:
         check_flags = int(flags) & ~int(re.DEBUG)
     except (ValueError, TypeError, OverflowError):
-        raise ValueError(message) from None
+        raise ConfigValidationError(message, path=flags_key) from None
     if not isinstance(patterns, list):
         return
     for index, pattern in enumerate(patterns):
@@ -578,14 +624,18 @@ def _check_patterns(patterns: Any, deny_list: Any, flags: Any, subject: str) -> 
         except re.error as error:
             reason = _compiler_reason(error.msg)
             position = "" if error.pos is None else f" at position {error.pos}"
-            raise ValueError(
+            raise ConfigValidationError(
                 f"{subject}: patterns[{index}] isn't a valid regular expression: "
-                f"{reason}{position}."
+                f"{reason}{position}.",
+                code="pattern_regex",
+                path=("patterns", index, "regex"),
             ) from None
         except (ValueError, TypeError, KeyError, OverflowError):
-            raise ValueError(
+            raise ConfigValidationError(
                 f"{subject}: patterns[{index}] can't be compiled with the regex "
-                "flags the recognizer would use."
+                "flags the recognizer would use.",
+                code="pattern_regex",
+                path=("patterns", index, "regex"),
             ) from None
 
 

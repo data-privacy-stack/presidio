@@ -43,6 +43,7 @@ from pydantic import (
 )
 
 from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer._configuration_errors import ConfigValidationError
 from presidio_analyzer._model_options import REMOTE_CODE_OPTION, TYPO_CUTOFF
 from presidio_analyzer.chunkers import BaseTextChunker
 
@@ -163,7 +164,9 @@ def derive_config_model(recognizer_cls: type) -> Type[PredefinedRecognizerConfig
     parts YAML can't express, such as a class built in Python; a text chunker is
     configured with its settings. A parameter that defaults to None also
     accepts None. The recognizer's ``CONFIG_MODEL`` validators apply as well.
-    The model is built once per class.
+    An enabled entry is rejected if its class can't be built from it: an
+    abstract class, or ``PatternRecognizer`` itself, which needs the patterns
+    of a custom entry. The model is built once per class.
 
     :param recognizer_cls: The recognizer class.
     :return: A subclass of PredefinedRecognizerConfig for the class.
@@ -219,12 +222,20 @@ def validate_recognizer_entry(
     entry = dict(entry)
     unknown = sorted(set(entry) - set(model.model_fields))
     if unknown and strict:
-        raise ValueError(_unknown_keys_message(model, entry, unknown))
+        raise ConfigValidationError(
+            _unknown_keys_message(model, entry, unknown),
+            code="unknown_key",
+            path=(unknown[0],),
+        )
     passes_through = model.model_config.get("extra") == "allow"
     if unknown and reject_set_unknown_keys and not passes_through and _enabled(entry):
         set_keys = [key for key in unknown if entry[key] is not None]
         if set_keys:
-            raise ValueError(_unknown_keys_message(model, entry, set_keys))
+            raise ConfigValidationError(
+                _unknown_keys_message(model, entry, set_keys),
+                code="unknown_key",
+                path=(set_keys[0],),
+            )
     if unknown and not passes_through:
         message = (
             f"{_unknown_keys_message(model, entry, unknown)} These keys are "
@@ -269,32 +280,49 @@ def check_pattern_structure(patterns: Any) -> Any:
 
     :param patterns: The entry's patterns, or None.
     :return: The patterns.
-    :raises ValueError: If a pattern isn't valid.
+    :raises ValueError: If a pattern isn't valid. Its ``path`` (see
+        ``ConfigValidationError``) is the pattern's index, and the key when the
+        error is about one.
     """
     if patterns is None:
         return None
     if not isinstance(patterns, list):
-        raise ValueError("Patterns should be a list")
+        raise ConfigValidationError("Patterns should be a list")
     parameters = constructor_parameters(Pattern)
     for index, pattern in enumerate(patterns):
         where = f"patterns[{index}]"
         if not isinstance(pattern, dict):
-            raise ValueError(f"{where}: Pattern should be a dict")
+            raise ConfigValidationError(
+                f"{where}: Pattern should be a dict", path=(index,)
+            )
         for name, parameter in parameters.items():
             if parameter.default is inspect.Parameter.empty and name not in pattern:
-                raise ValueError(f"{where}: Pattern should contain a {name} field")
+                raise ConfigValidationError(
+                    f"{where}: Pattern should contain a {name} field",
+                    code="missing_setting",
+                    path=(index, name),
+                )
         unknown = sorted((key for key in pattern if key not in parameters), key=str)
         if unknown:
-            raise ValueError(
+            raise ConfigValidationError(
                 f"{where}: Pattern doesn't take {unknown}. "
-                f"Accepted keys: {sorted(parameters)}."
+                f"Accepted keys: {sorted(parameters)}.",
+                code="unknown_key",
+                path=(index, unknown[0]),
             )
         if not isinstance(pattern["regex"], str):
-            raise ValueError(f"{where}: Pattern regex should be a string")
+            raise ConfigValidationError(
+                f"{where}: Pattern regex should be a string", path=(index, "regex")
+            )
         if not isinstance(pattern["score"], (int, float)):
-            raise ValueError(f"{where}: Pattern score should be a float")
+            raise ConfigValidationError(
+                f"{where}: Pattern score should be a float", path=(index, "score")
+            )
         if not 0.0 <= pattern["score"] <= 1.0:
-            raise ValueError(f"{where}: Pattern score should be between 0 and 1")
+            raise ConfigValidationError(
+                f"{where}: Pattern score should be between 0 and 1",
+                path=(index, "score"),
+            )
         for name in pattern.keys() - {"name", "regex", "score"}:
             parameter = parameters[name]
             field_type = _yaml_type(parameter.annotation, False)
@@ -303,8 +331,9 @@ def check_pattern_structure(patterns: Any) -> Any:
             try:
                 pattern[name] = TypeAdapter(field_type).validate_python(pattern[name])
             except ValidationError as error:
-                raise ValueError(
-                    f"{where}: Pattern {name}: {error.errors()[0]['msg']}"
+                raise ConfigValidationError(
+                    f"{where}: Pattern {name}: {error.errors()[0]['msg']}",
+                    path=(index, name),
                 ) from None
     return patterns
 
@@ -363,6 +392,8 @@ def _derive_model(
         ),
         # The model is built at run time, so pickle can't find it by name.
         "__reduce__": _reduce_entry,
+        # Checked first: setting what the class requires wouldn't help.
+        "validate_buildable_class": model_validator(mode="after")(_check_buildable),
         "validate_required_settings": model_validator(mode="after")(
             _check_required_settings
         ),
@@ -440,9 +471,43 @@ def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfi
     ]
     if entry.enabled and missing:
         recognizer = model.recognizer_class.__name__
-        raise ValueError(
+        raise ConfigValidationError(
             f"{_entry_subject(model, {'name': entry.name})} doesn't set {missing}, "
-            f"which {recognizer} requires."
+            f"which {recognizer} requires.",
+            code="missing_setting",
+            path=(missing[0],),
+        )
+    return entry
+
+
+def _check_buildable(entry: BaseRecognizerConfig) -> BaseRecognizerConfig:
+    """Reject an enabled entry whose class a predefined entry can't build.
+
+    An abstract class can't be built at all, and a predefined entry can't build
+    ``PatternRecognizer`` itself: its patterns or deny list come only with a
+    custom entry. The registry would fail when it builds either.
+    """
+    model = type(entry)
+    recognizer_cls = model.recognizer_class
+    if not entry.enabled:
+        return entry
+    key = "class_name" if entry.class_name else "name"
+    subject = _entry_subject(model, {"name": entry.name})
+    if inspect.isabstract(recognizer_cls):
+        raise ConfigValidationError(
+            f"{subject} can't be built: {recognizer_cls.__name__} is abstract. "
+            "Name one of its concrete subclasses instead.",
+            path=(key,),
+        )
+    if recognizer_cls is PatternRecognizer and issubclass(
+        model, PredefinedRecognizerConfig
+    ):
+        raise ConfigValidationError(
+            f"{subject} builds a PatternRecognizer, which needs patterns or a deny "
+            "list, and only a custom entry sets them. Make it a custom entry: give "
+            "it a name of its own and 'patterns' or 'deny_list', without "
+            "'class_name' or 'type: predefined'.",
+            path=(key,),
         )
     return entry
 

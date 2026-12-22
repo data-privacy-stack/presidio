@@ -13,7 +13,18 @@ import inspect
 import logging
 import warnings
 from collections import defaultdict
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from dataclasses import dataclass
+from functools import cached_property
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Tuple,
+)
 
 from presidio_analyzer import PatternRecognizer
 
@@ -25,6 +36,84 @@ logger = logging.getLogger("presidio-analyzer")
 GIVEN_NAME = "given"
 DERIVED_NAME = "derived"
 DEFAULT_NAME = "default"
+
+
+@dataclass(frozen=True)
+class IdentityProblem:
+    """Recognizers that can't be told apart by their name and language.
+
+    :param code: ``"duplicate_identity"`` for recognizers that share a name or
+        have an empty one, and ``"repeated_model"`` for recognizers of one class
+        that run the same model without a name of their own each.
+    :param message: The problem in one sentence, which names a recognizer only
+        by a name that wasn't derived: a derived name holds the model.
+    :param to_rename: The recognizers, or the specs that build them, that need
+        a name of their own for the problem to go away.
+    """
+
+    code: str
+    message: str
+    to_rename: Tuple[Any, ...]
+
+
+class _Identity:
+    """What tells a recognizer apart from the others, for the identity check.
+
+    :param item: The recognizer, or the spec that builds it.
+    :param source_of: Returns how the recognizer got its name. It's called only
+        for recognizers that share a name or a model, since it can inspect a
+        constructor.
+    """
+
+    def __init__(
+        self,
+        item: Any,
+        recognizer_class: type,
+        name: Any,
+        language: Any,
+        model: Any,
+        source_of: Callable[[], str],
+    ):
+        self.item = item
+        self.recognizer_class = recognizer_class
+        self.name = name
+        self.language = language
+        self.model = model
+        self._source_of = source_of
+
+    @cached_property
+    def source(self) -> str:
+        """Return how the recognizer got its name (see :func:`name_source`)."""
+        return self._source_of()
+
+    @classmethod
+    def of_recognizer(cls, recognizer: Any) -> "_Identity":
+        """Return the identity of a built recognizer."""
+        return cls(
+            recognizer,
+            type(recognizer),
+            getattr(recognizer, "name", None),
+            getattr(recognizer, "supported_language", None),
+            getattr(recognizer, "model_name", None),
+            lambda: name_source(recognizer),
+        )
+
+    @classmethod
+    def of_spec(cls, spec: Any) -> "_Identity":
+        """Return the identity of the recognizer that a spec builds, as configured.
+
+        A custom entry without a name builds a recognizer with
+        ``PatternRecognizer``'s default name, its class name.
+        """
+        recognizer_cls = spec.recognizer_class
+        return cls(
+            spec,
+            recognizer_cls,
+            spec.name if spec.name is not None else recognizer_cls.__name__,
+            spec.supported_language,
+            model_identity(recognizer_cls, spec.constructor_kwargs),
+            lambda: spec.name_source,
+        )
 
 
 def model_identity(recognizer_cls: type, settings: Mapping[str, Any]) -> Optional[str]:
@@ -130,82 +219,137 @@ def check_recognizer_identities(
     :raises ValueError: If ``strict`` is True and some recognizers can't be
         told apart.
     """
-    new = list(recognizers)
+    new = [_Identity.of_recognizer(recognizer) for recognizer in recognizers]
     if not new:
         return
-    new_ids = {id(recognizer) for recognizer in new}
+    problems = _identity_problems(
+        new, [_Identity.of_recognizer(recognizer) for recognizer in existing]
+    )
+    # The same problem in several languages is reported once.
+    report_identity_problems(
+        list(dict.fromkeys(problem.message for problem in problems)), strict
+    )
+
+
+def spec_identity_problems(specs: Iterable[Any]) -> List[IdentityProblem]:
+    """Return the problems that the recognizers of specs would have, unbuilt.
+
+    The rules are those of :func:`check_recognizer_identities`, applied to each
+    recognizer as its spec configures it: its class, name, language and model.
+
+    :param specs: The ``RecognizerSpec`` objects of what a registry would load.
+    :return: The problems, in the order of the specs.
+    """
+    return _identity_problems([_Identity.of_spec(spec) for spec in specs], [])
+
+
+def identity_message(problems: List[str]) -> str:
+    """Return the message that names problems of recognizers that can't be told apart.
+
+    :param problems: The problems, one sentence each.
+    """
+    return (
+        "Recognizers are identified by their name and language: "
+        + " ".join(problems)
+        + " Give each recognizer its own name, and list each language once."
+    )
+
+
+def _identity_problems(
+    new: List[_Identity], existing: List[_Identity]
+) -> List[IdentityProblem]:
+    """Return the problems of recognizers that involve the new ones.
+
+    See :func:`check_recognizer_identities` for the rules.
+    """
+    if not new:
+        return []
+    new_ids = {id(identity) for identity in new}
 
     problems = []
-    by_name: Dict[Tuple[str, str], List[Any]] = defaultdict(list)
-    by_model: Dict[Tuple[type, str, str], List[Any]] = defaultdict(list)
-    for recognizer in list(existing) + new:
-        name = getattr(recognizer, "name", None)
-        language = getattr(recognizer, "supported_language", None)
-        if not isinstance(language, str):
+    by_name: Dict[Tuple[str, str], List[_Identity]] = defaultdict(list)
+    by_model: Dict[Tuple[type, str, str], List[_Identity]] = defaultdict(list)
+    for identity in existing + new:
+        name = identity.name
+        if not isinstance(identity.language, str):
             continue
         if isinstance(name, str) and not name.strip():
-            if id(recognizer) in new_ids:
+            if id(identity) in new_ids:
                 problems.append(
-                    f"A recognizer of {type(recognizer).__name__} has an empty name."
+                    IdentityProblem(
+                        "duplicate_identity",
+                        f"A recognizer of {identity.recognizer_class.__name__} has "
+                        "an empty name.",
+                        (identity.item,),
+                    )
                 )
         elif isinstance(name, str):
-            by_name[(name, language)].append(recognizer)
-        model = getattr(recognizer, "model_name", None)
+            by_name[(name, identity.language)].append(identity)
+        model = identity.model
         if isinstance(model, str) and model.strip():
-            by_model[(type(recognizer), model, language)].append(recognizer)
+            by_model[(identity.recognizer_class, model, identity.language)].append(
+                identity
+            )
 
-    sources: Dict[int, str] = {}
-
-    def source(recognizer: Any) -> str:
-        # Only recognizers that share a name or a model get here, so the
-        # constructors of the others aren't inspected.
-        if id(recognizer) not in sources:
-            sources[id(recognizer)] = name_source(recognizer)
-        return sources[id(recognizer)]
-
-    def involves_new(group: List[Any]) -> bool:
-        return len(group) > 1 and any(id(r) in new_ids for r in group)
+    def involves_new(group: List[_Identity]) -> bool:
+        return len(group) > 1 and any(id(i) in new_ids for i in group)
 
     for (name, _), group in by_name.items():
         if not involves_new(group):
             continue
         # A custom pattern recognizer that was given no name.
         checked = [
-            r
-            for r in group
-            if not (type(r) is PatternRecognizer and source(r) == DEFAULT_NAME)
+            i
+            for i in group
+            if not (
+                i.recognizer_class is PatternRecognizer and i.source == DEFAULT_NAME
+            )
         ]
         if not involves_new(checked):
             continue
-        if any(source(r) == DERIVED_NAME and name != type(r).__name__ for r in checked):
+        derived = [
+            i
+            for i in checked
+            if i.source == DERIVED_NAME and name != i.recognizer_class.__name__
+        ]
+        if derived:
             # A name derived with a model holds it; a message doesn't repeat it.
-            classes = sorted({type(r).__name__ for r in checked})
+            classes = sorted({i.recognizer_class.__name__ for i in checked})
             problems.append(
-                f"{len(checked)} recognizers ({', '.join(classes)}) share a name "
-                "derived from their class and model in one language."
+                IdentityProblem(
+                    "duplicate_identity",
+                    f"{len(checked)} recognizers ({', '.join(classes)}) share a name "
+                    "derived from their class and model in one language.",
+                    tuple(i.item for i in derived),
+                )
             )
         else:
             problems.append(
-                f"{len(checked)} recognizers are named '{name}' in one language."
+                IdentityProblem(
+                    "duplicate_identity",
+                    f"{len(checked)} recognizers are named '{name}' in one language.",
+                    tuple(i.item for i in checked[1:]),
+                )
             )
     for (recognizer_cls, _, _), group in by_model.items():
-        names = {
-            r.name if isinstance(getattr(r, "name", None), str) else id(r)
-            for r in group
-        }
+        names = {i.name if isinstance(i.name, str) else id(i) for i in group}
         if (
             not involves_new(group)
-            or all(source(r) == GIVEN_NAME for r in group)
+            or all(i.source == GIVEN_NAME for i in group)
             # Reported above: they share a name.
             or len(names) == 1
         ):
             continue
         problems.append(
-            f"{len(group)} {recognizer_cls.__name__} recognizers run the same model "
-            "in one language, and not every one of them has a name of its own."
+            IdentityProblem(
+                "repeated_model",
+                f"{len(group)} {recognizer_cls.__name__} recognizers run the same "
+                "model in one language, and not every one of them has a name of "
+                "its own.",
+                tuple(i.item for i in group if i.source != GIVEN_NAME),
+            )
         )
-    # The same problem in several languages is reported once.
-    report_identity_problems(list(dict.fromkeys(problems)), strict)
+    return problems
 
 
 def report_identity_problems(problems: List[str], strict: bool) -> None:
@@ -223,11 +367,7 @@ def report_identity_problems(problems: List[str], strict: bool) -> None:
     """
     if not problems:
         return
-    message = (
-        "Recognizers are identified by their name and language: "
-        + " ".join(problems)
-        + " Give each recognizer its own name, and list each language once."
-    )
+    message = identity_message(problems)
     if strict:
         raise ValueError(message)
     message += (

@@ -14,6 +14,8 @@ import warnings
 from difflib import get_close_matches
 from typing import Any, Iterator, Mapping, Optional, Set, Tuple
 
+from presidio_analyzer._configuration_errors import ConfigValidationError
+
 logger = logging.getLogger("presidio-analyzer")
 
 # Lets a model repository run its own code on this machine. Only an explicit
@@ -96,32 +98,52 @@ def validate_model_options(
     for block, options in blocks.items():
         if options is None:
             continue
-        _require_mapping(f"{name}.{block}", options)
-        _reject_repository_code(
-            recognizer_cls, f"{name}.{block}", options, parameters, trust_remote_code
-        )
-        _reject_malformed_tokens(f"{name}.{block}", options)
-        _check_block(name, block, options, parameters, reserved)
+        try:
+            _require_mapping(f"{name}.{block}", options)
+            _reject_repository_code(
+                recognizer_cls,
+                f"{name}.{block}",
+                options,
+                parameters,
+                trust_remote_code,
+            )
+            _reject_malformed_tokens(f"{name}.{block}", options)
+            _check_block(name, block, options, parameters, reserved)
+        except ValueError as error:
+            raise ConfigValidationError(
+                str(error), code="option_block", path=(block,)
+            ) from None
 
     legacy = dict(legacy_kwargs or {})
     if not legacy:
         return
-    _reject_repository_code(
-        recognizer_cls, f"{name} flat options", legacy, parameters, trust_remote_code
-    )
-    _reject_malformed_tokens(f"{name} flat options", legacy)
+    try:
+        _reject_repository_code(
+            recognizer_cls,
+            f"{name} flat options",
+            legacy,
+            parameters,
+            trust_remote_code,
+        )
+        _reject_malformed_tokens(f"{name} flat options", legacy)
+    except ValueError as error:
+        raise ConfigValidationError(str(error), code="option_block") from None
     repeated = sorted(set(legacy) & set(blocks.get("model_kwargs") or ()))
     if repeated:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{name} sets {repeated} both as flat options and inside model_kwargs. "
-            "Keep them in model_kwargs only."
+            "Keep them in model_kwargs only.",
+            code="option_block",
+            path=(repeated[0],),
         )
     passed = sorted(set(legacy) & set(reserved.get("model_kwargs", ())))
     if passed:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{name} received {passed} as flat options, which conflict with the "
             f"arguments {name} passes to the library. Use the recognizer's own "
-            "settings instead."
+            "settings instead.",
+            code="option_block",
+            path=(passed[0],),
         )
 
 

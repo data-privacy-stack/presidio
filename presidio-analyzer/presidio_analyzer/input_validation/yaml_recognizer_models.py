@@ -9,6 +9,7 @@ from typing import (
     Any,
     ClassVar,
     Dict,
+    Iterable,
     List,
     Literal,
     Mapping,
@@ -30,6 +31,7 @@ from pydantic import (
     model_validator,
 )
 
+from presidio_analyzer._configuration_errors import ConfigValidationError
 from presidio_analyzer._model_options import named_parameters, validate_model_options
 from presidio_analyzer.input_validation import validate_language_codes
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
@@ -62,6 +64,20 @@ def _entry_subject(entry: Mapping[Any, Any]) -> str:
     """
     name = entry.get("name")
     return f"Recognizer '{name}'" if isinstance(name, str) else "A recognizer entry"
+
+
+def _unknown_class_message(suggestions: Iterable[str]) -> str:
+    """Say that an entry's class isn't found, without repeating the name it gives.
+
+    :param suggestions: Class names that the name looks like a typo of.
+    """
+    message = (
+        "Unknown recognizer class: name a predefined recognizer class, or a class "
+        "of your own that inherits from EntityRecognizer and has been imported."
+    )
+    for suggestion in suggestions:
+        message += f" Did you mean '{suggestion}'?"
+    return message
 
 
 def _take_first_entity(entry: Dict[str, Any], strict: bool) -> None:
@@ -133,11 +149,12 @@ def _reject_normalize_text(entry: Any) -> None:
     :raises ValueError: If the entry sets normalize_text.
     """
     if isinstance(entry, dict) and "normalize_text" in entry:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{_entry_subject(entry)} sets 'normalize_text', which is not a "
             "recognizer setting. "
             "Add a 'text_normalizer' section to the analyzer configuration "
-            "instead, next to 'context_aware_enhancer'."
+            "instead, next to 'context_aware_enhancer'.",
+            path=("normalize_text",),
         )
 
 
@@ -1019,9 +1036,10 @@ class RecognizerRegistryConfig(BaseModel):
     def validate_recognizers_not_empty(self):
         """Ensure recognizers list is not empty after all defaults are applied."""
         if not self.recognizers:
-            raise ValueError(
+            raise ConfigValidationError(
                 "The 'recognizers' field must contain at least one recognizer. "
-                "Found an empty recognizers list."
+                "Found an empty recognizers list.",
+                path=("recognizers",),
             )
         return self
 
@@ -1099,11 +1117,12 @@ class RecognizerRegistryConfig(BaseModel):
                 if recognizer_type == "predefined" and (
                     "patterns" in recognizer or "deny_list" in recognizer
                 ):
-                    raise ValueError(
+                    raise ConfigValidationError(
                         f"{_entry_subject(recognizer)} is marked "
                         f"as 'predefined' but contains 'patterns' or 'deny_list' "
                         f"which are only valid for custom recognizers. "
-                        f"Either use type: 'custom' or remove these fields."
+                        f"Either use type: 'custom' or remove these fields.",
+                        path=("patterns" if "patterns" in recognizer else "deny_list",),
                     )
 
                 # Checked before unknown keys are handled, so that it stays an
@@ -1129,13 +1148,17 @@ class RecognizerRegistryConfig(BaseModel):
                         # that pydantic can, such as bytes.
                         named = PredefinedRecognizerConfig.model_validate(recognizer)
                         class_name = named.class_name or named.name
+                    class_key = "class_name" if recognizer.get("class_name") else "name"
                     try:
                         recognizer_cls = (
                             RecognizerListLoader.get_existing_recognizer_cls(class_name)
                         )
                     except PredefinedRecognizerNotFoundError as e:
-                        raise ValueError(
-                            f"Predefined recognizer '{class_name}' not found: {str(e)}"
+                        raise ConfigValidationError(
+                            f"Predefined recognizer '{class_name}' not found: {str(e)}",
+                            code="unknown_class",
+                            path=(class_key,),
+                            safe_message=_unknown_class_message(e.suggestions),
                         ) from e
                     model = derive_config_model(recognizer_cls)
                 elif recognizer_type == "custom":
@@ -1146,9 +1169,9 @@ class RecognizerRegistryConfig(BaseModel):
                         if "name" in recognizer and recognizer["name"] is None:
                             del recognizer["name"]
                 else:
-                    raise ValueError(
-                        f"Invalid recognizer type: {recognizer_type}. "
-                        f"Must be 'predefined' or 'custom'."
+                    raise ConfigValidationError(
+                        "Invalid recognizer type. Must be 'predefined' or 'custom'.",
+                        path=("type",),
                     )
                 parsed_recognizers.append(
                     validate_recognizer_entry(

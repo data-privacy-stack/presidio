@@ -724,3 +724,35 @@ def test_mapping_keys_that_never_reached_a_constructor_are_ignored(entry):
             registry_configuration=_configuration(MappingProxyType(entry))
         )
 
+
+
+@pytest.mark.parametrize(
+    "entry,message",
+    [
+        (
+            {"name": "LMRecognizer", "supported_entity": "REFERENCE"},
+            "LMRecognizer entry 'LMRecognizer' can't be built: LMRecognizer is "
+            "abstract. Name one of its concrete subclasses instead.",
+        ),
+        (
+            {"class_name": "PatternRecognizer", "supported_entity": "REFERENCE"},
+            "A PatternRecognizer entry builds a PatternRecognizer, which needs "
+            "patterns or a deny list, and only a custom entry sets them. Make it a "
+            "custom entry: give it a name of its own and 'patterns' or "
+            "'deny_list', without 'class_name' or 'type: predefined'.",
+        ),
+    ],
+    ids=["abstract-class", "pattern-recognizer"],
+)
+def test_entry_of_a_class_it_cant_build_fails_while_it_is_parsed(entry, message):
+    assert _rejection(entry) == message
+
+
+def test_disabled_entry_of_a_class_it_cant_build_still_loads():
+    registry = RecognizerRegistryProvider(
+        registry_configuration=_configuration(
+            {"name": "LMRecognizer", "enabled": False}
+        )
+    ).create_recognizer_registry()
+
+    assert registry.recognizers == []
