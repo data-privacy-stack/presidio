@@ -343,7 +343,7 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     for key, value in configuration.items():
         if key == _RECOGNIZERS or key not in keys:
             continue
-        if isinstance(value, Iterator):
+        if _read_by_iterating(value):
             try:
                 value = list(value)
             except Exception:
@@ -354,17 +354,15 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 continue
         located_others[key] = value
     # Each entry as the registry reads it, which errors are located in: a
-    # mapping of another type than dict is read once, into a dict.
+    # mapping of another type than dict is read into a dict, once for each
+    # place it's in.
     read: List[Any] = []
-    snapshots: Dict[int, Any] = {}
     for index, entry in enumerate(entries):
         if isinstance(entry, Mapping) and type(entry) is not dict:
-            if id(entry) not in snapshots:
-                try:
-                    snapshots[id(entry)] = dict(entry)
-                except Exception:
-                    snapshots[id(entry)] = _ABSENT
-            entry = snapshots[id(entry)]
+            try:
+                entry = dict(entry)
+            except Exception:
+                entry = _ABSENT
             if entry is _ABSENT:
                 entry_errors.append(
                     (
@@ -560,6 +558,22 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         )
     entry_errors.sort(key=lambda item: item[0])
     return unknown_keys + root_errors + [error for _, error in entry_errors]
+
+
+def _read_by_iterating(value: Any) -> bool:
+    """Return True if pydantic reads a value of the caller's own by iterating it.
+
+    It reads a list from any iterable but a mapping, text or bytes. Such a value
+    may be read only once, so it's read once for every entry.
+    """
+    kind = type(value)
+    if kind in _PLAIN_SCALARS or kind in (dict, list, tuple, set, frozenset):
+        return False
+    if isinstance(value, Iterator):
+        return True
+    return getattr(kind, "__iter__", None) is not None and not isinstance(
+        value, (Mapping, str, bytes, bytearray)
+    )
 
 
 def _sort_errors(
@@ -833,8 +847,8 @@ def _build_problem(
     checked when the nearest constructor names it; one passed on through
     ``**kwargs`` may be replaced. A custom entry's patterns, deny list and
     country code are checked as building it checks them, a text chunker's
-    settings as the registry takes them to build it, and option blocks as the
-    entry model checks them.
+    settings as the registry takes them to build it, and model options as the
+    entry model checks them (see :func:`_option_problem`).
 
     :param position: The spec's position among the entry's specs, which is
         that of its language when the entry lists languages.
@@ -842,15 +856,10 @@ def _build_problem(
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer import PatternRecognizer
-    from presidio_analyzer._model_options import validate_model_options
     from presidio_analyzer.input_validation.recognizer_configuration import (
         _constructor_chain,
         chunker_settings,
-        constructor_parameters,
         unbuildable_message,
-    )
-    from presidio_analyzer.input_validation.yaml_recognizer_models import (
-        _OPTION_BLOCKS,
     )
 
     kwargs = spec.constructor_kwargs
@@ -878,22 +887,9 @@ def _build_problem(
                 problem = _chunker_problem(settings)
                 if problem:
                     return (key,), "value_error", f"{subject} sets {key} {problem}"
-        # As the entry model checks the option blocks it sets, for a model that
-        # wasn't validated.
-        settings = constructor_parameters(recognizer_cls)
-        blocks = {
-            block: kwargs.get(block) for block in _OPTION_BLOCKS if block in settings
-        }
-        if blocks:
-            try:
-                validate_model_options(
-                    recognizer_cls,
-                    blocks,
-                    trust_remote_code=kwargs.get("trust_remote_code") is True,
-                )
-            except ValueError as error:
-                code, message, path = _reported(error)
-                return path, code, message
+        problem = _option_problem(recognizer_cls, kwargs, subject)
+        if problem:
+            return problem
     nearest = next(_constructor_chain(recognizer_cls), None)
     if nearest is None:
         return None
@@ -999,8 +995,15 @@ def _custom_problem(spec: Any, subject: str) -> Optional[Tuple[ConfigPath, str, 
         except ConfigValidationError as error:
             return error.path, error.code, error.safe_message
     # The recognizer escapes each word that its deny list holds, and matches
-    # the words with its deny_list_score.
+    # the words with its deny_list_score, in a pattern it adds to its patterns.
     deny_list = kwargs.get("deny_list")
+    if in_tuple and not patterns and deny_list:
+        return (
+            ("patterns",),
+            "value_error",
+            f"{subject} sets patterns to an empty tuple, which the recognizer "
+            "can't add its deny list to: leave patterns out, or make it a list.",
+        )
     if deny_list and not _words(deny_list):
         return (
             ("deny_list",),
@@ -1018,6 +1021,66 @@ def _custom_problem(spec: Any, subject: str) -> Optional[Tuple[ConfigPath, str, 
     except (TypeError, ValueError):
         # Its message repeats the value.
         return ("country_code",), "value_error", _country_message(spec)
+    return None
+
+
+def _option_problem(
+    recognizer_cls: type, kwargs: Mapping[str, Any], subject: str
+) -> Optional[Tuple[ConfigPath, str, str]]:
+    """Return what the entry model's rules for model options reject, if anything.
+
+    An entry given as a model that wasn't validated, or as a model of another
+    class, skips these rules, which building the recognizer applies again: the
+    option blocks it passes to a model library, its ``trust_remote_code``, and
+    GLiNER's flat options and entities.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer._model_options import (
+        REMOTE_CODE_OPTION,
+        named_parameters,
+        validate_model_options,
+    )
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        constructor_parameters,
+    )
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        _OPTION_BLOCKS,
+    )
+    from presidio_analyzer.predefined_recognizers import GLiNERRecognizer
+
+    settings = constructor_parameters(recognizer_cls)
+    trusting = REMOTE_CODE_OPTION in settings and REMOTE_CODE_OPTION in kwargs
+    if trusting and type(kwargs[REMOTE_CODE_OPTION]) is not bool:
+        return (
+            (REMOTE_CODE_OPTION,),
+            "bool_type",
+            f"{subject} sets {REMOTE_CODE_OPTION} to a value that isn't true or false.",
+        )
+    blocks = {block: kwargs.get(block) for block in _OPTION_BLOCKS if block in settings}
+    flat: Dict[str, Any] = {}
+    if issubclass(recognizer_cls, GLiNERRecognizer):
+        if kwargs.get("entity_mapping") and kwargs.get("supported_entities"):
+            return (
+                ("entity_mapping",),
+                "value_error",
+                f"{subject} sets both entity_mapping and supported_entities, which "
+                "can't be used together.",
+            )
+        # GLiNER takes the keys that its constructor doesn't name as flat options.
+        named = named_parameters(recognizer_cls, receiver=GLiNERRecognizer)
+        flat = {key: value for key, value in kwargs.items() if key not in named}
+    if not blocks and not flat:
+        return None
+    try:
+        validate_model_options(
+            recognizer_cls,
+            blocks,
+            legacy_kwargs=flat,
+            trust_remote_code=trusting and kwargs[REMOTE_CODE_OPTION] is True,
+        )
+    except ValueError as error:
+        code, message, path = _reported(error)
+        return path, code, message
     return None
 
 
@@ -1041,6 +1104,8 @@ def _score(score: Any) -> bool:
     A value of another type than Python's own isn't compared: comparing it runs
     its own code.
     """
+    if type(score) in (list, tuple, set, frozenset, dict):
+        return False
     if type(score) not in _PLAIN_SCALARS and type(score) is not decimal.Decimal:
         return True
     try:
@@ -1592,7 +1657,7 @@ def _copy_containers(value: Any) -> Any:
         kind = type(item)
         if kind is set and all(type(member) in _PLAIN_SCALARS for member in item):
             return copies.setdefault(id(item), set(item))
-        if BaseModel in kind.__mro__ and _stored_as_pydantic_stores(kind):
+        if BaseModel in kind.__mro__ and _copyable_model(kind):
             if id(item) in copies:
                 return copies[id(item)]
             # Made without its constructor or code of its class's.
@@ -1627,13 +1692,15 @@ def _copy_containers(value: Any) -> Any:
     return copied(value)
 
 
-def _stored_as_pydantic_stores(kind: type) -> bool:
-    """Return True if a model class stores its instances only as pydantic does.
+def _copyable_model(kind: type) -> bool:
+    """Return True if a copy of a model holds what the model holds, and only that.
 
-    A class with slots of its own keeps more than a copy would.
+    A class with slots of its own keeps more than a copy would, and one that
+    finalizes its instances would finalize the copy too, such as by closing a
+    resource that the copy shares with the caller's instance.
     """
     return all(
-        not klass.__dict__.get("__slots__")
+        not klass.__dict__.get("__slots__") and "__del__" not in klass.__dict__
         for klass in kind.__mro__
         if klass not in BaseModel.__mro__
     )

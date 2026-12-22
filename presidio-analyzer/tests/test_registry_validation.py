@@ -4,6 +4,7 @@ from pathlib import Path
 import collections
 import collections.abc
 import enum
+import gc
 import types
 import warnings
 from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Union
@@ -13,9 +14,11 @@ import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
+    ConfigDict,
     Discriminator,
     Field,
     PlainSerializer,
+    PrivateAttr,
     Tag,
     ValidationError,
     field_validator,
@@ -1413,24 +1416,41 @@ def test_configuration_keys_are_checked_as_they_were_before_any_entrys_rule():
     assert languages == ["en"]
 
 
+class ReadOnceMapping(collections.abc.Mapping):
+    """A mapping of the caller's own, whose keys can each be read once."""
+
+    def __init__(self, data):
+        self.data = data
+        self.read = set()
+
+    def __getitem__(self, key):
+        if key in self.read:
+            raise KeyError(key)
+        self.read.add(key)
+        return self.data[key]
+
+    def __iter__(self):
+        return iter(self.data)
+
+    def __len__(self):
+        return len(self.data)
+
+
+def test_mapping_in_two_places_is_read_for_each_as_the_registry_reads_it():
+    def config():
+        entry = ReadOnceMapping({"name": "EmailRecognizer"})
+        return registry(entry, entry)
+
+    errors = validate_registry_config(config())
+
+    assert errors == [ConfigError(("recognizers", 1), "iteration_error", UNSHOWN)]
+    with pytest.raises(KeyError):
+        RecognizerRegistryProvider(
+            registry_configuration=config()
+        ).create_recognizer_registry()
+
+
 def test_mapping_of_the_callers_own_is_read_once_as_the_registry_reads_it():
-    class ReadOnceMapping(collections.abc.Mapping):
-        def __init__(self, data):
-            self.data = data
-            self.read = set()
-
-        def __getitem__(self, key):
-            if key in self.read:
-                raise KeyError(key)
-            self.read.add(key)
-            return self.data[key]
-
-        def __iter__(self):
-            return iter(self.data)
-
-        def __len__(self):
-            return len(self.data)
-
     def config():
         return registry(ReadOnceMapping({"name": "EmailRecognizer"}))
 
@@ -1440,23 +1460,156 @@ def test_mapping_of_the_callers_own_is_read_once_as_the_registry_reads_it():
     ).create_recognizer_registry()
 
 
-def test_option_blocks_of_a_model_built_without_validation_are_checked():
-    entry = derive_config_model(HuggingFaceNerRecognizer).model_construct(
-        name="HuggingFaceNerRecognizer",
-        model_name="example/model",
-        model_kwargs={"trust_remote_code": True},
-    )
+GLINER_ENTRY = derive_config_model(GLiNERRecognizer)
 
-    errors = validate_registry_config(registry(entry))
+
+@pytest.mark.parametrize(
+    "entry, error",
+    [
+        pytest.param(
+            lambda: derive_config_model(HuggingFaceNerRecognizer).model_construct(
+                name="HuggingFaceNerRecognizer",
+                model_name="example/model",
+                model_kwargs={"trust_remote_code": True},
+            ),
+            ConfigError(
+                ("recognizers", 0, "model_kwargs", "trust_remote_code"),
+                "option_block",
+                "HuggingFaceNerRecognizer.model_kwargs cannot set trust_remote_code, "
+                "which lets a model repository run its own code on this machine. "
+                "Set the trust_remote_code parameter of HuggingFaceNerRecognizer "
+                "instead.",
+            ),
+            id="block-that-trusts-repository-code",
+        ),
+        pytest.param(
+            lambda: derive_config_model(BasicLangExtractRecognizer)(
+                name="HuggingFaceNerRecognizer",
+                model_name="example/model",
+                trust_remote_code="false",
+            ),
+            ConfigError(
+                ("recognizers", 0, "trust_remote_code"),
+                "bool_type",
+                "HuggingFaceNerRecognizer entry 'HuggingFaceNerRecognizer' sets "
+                "trust_remote_code to a value that isn't true or false.",
+            ),
+            id="trust-remote-code-that-isnt-a-boolean",
+        ),
+        pytest.param(
+            lambda: GLINER_ENTRY.model_construct(
+                name="GLiNERRecognizer",
+                model_name="example/gliner",
+                revision="main",
+                model_kwargs={"revision": "other"},
+            ),
+            ConfigError(
+                ("recognizers", 0, "revision"),
+                "option_block",
+                "GLiNERRecognizer sets ['revision'] both as flat options and inside "
+                "model_kwargs. Keep them in model_kwargs only.",
+            ),
+            id="gliner-flat-option-that-the-block-sets",
+        ),
+        pytest.param(
+            lambda: derive_config_model(BasicLangExtractRecognizer)(
+                name="GLiNERRecognizer",
+                model_name="example/gliner",
+                token=f" {SENTINEL}\n",
+            ),
+            ConfigError(
+                ("recognizers", 0, "token"),
+                "option_block",
+                "GLiNERRecognizer flat options sets ['token'] with surrounding "
+                "whitespace or control characters. Remove them: the library would "
+                "repeat such a token in its error messages.",
+            ),
+            id="gliner-flat-token-with-whitespace",
+        ),
+        pytest.param(
+            lambda: HuggingFaceRecognizerConfig(
+                name="GLiNERRecognizer",
+                model_name="example/gliner",
+                trust_remote_code=True,
+                model_kwargs={"allow_all_kernels": True},
+            ),
+            ConfigError(
+                ("recognizers", 0, "model_kwargs", "allow_all_kernels"),
+                "option_block",
+                "GLiNERRecognizer.model_kwargs sets ['allow_all_kernels'], which let "
+                "a model repository run code on this machine. GLiNERRecognizer "
+                "doesn't accept them.",
+            ),
+            id="gliner-block-that-runs-repository-code-with-trust-it-hasnt",
+        ),
+        pytest.param(
+            lambda: GLINER_ENTRY.model_construct(
+                name="GLiNERRecognizer",
+                model_name="example/gliner",
+                entity_mapping={"person": "PERSON"},
+                supported_entities=["PERSON"],
+            ),
+            ConfigError(
+                ("recognizers", 0, "entity_mapping"),
+                "value_error",
+                "GLiNERRecognizer entry 'GLiNERRecognizer' sets both entity_mapping "
+                "and supported_entities, which can't be used together.",
+            ),
+            id="gliner-entity-mapping-and-entities",
+        ),
+    ],
+)
+def test_model_options_of_an_entry_that_skipped_its_model_are_checked_as_it_builds(
+    entry, error
+):
+    assert validate_registry_config(registry(entry())) == [error]
+
+
+def test_model_of_the_callers_that_finalizes_itself_keeps_its_resources():
+    class Handle:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    class ClientModel(BaseModel):
+        model_config = ConfigDict(arbitrary_types_allowed=True)
+        _handle: Any = PrivateAttr(default=None)
+
+        def __del__(self):
+            if self._handle is not None:
+                self._handle.close()
+
+    handle = Handle()
+    client = ClientModel()
+    client._handle = handle
+
+    with pytest.warns(DeprecationWarning):
+        validate_registry_config(
+            registry({"name": "EmailRecognizer", "client": client})
+        )
+    gc.collect()
+
+    assert handle.closed is False
+
+
+def test_top_level_value_that_can_be_read_once_is_read_once_for_every_entry():
+    class ReadOnceLanguages:
+        def __init__(self):
+            self.languages = iter(["en"])
+
+        def __iter__(self):
+            return self.languages
+
+    config = {
+        "supported_languages": ReadOnceLanguages(),
+        "recognizers": ["EmailRecognizer", "HuggingFaceNerRecognizer"],
+    }
+
+    errors = validate_registry_config(config)
 
     assert errors == [
-        ConfigError(
-            ("recognizers", 0, "model_kwargs", "trust_remote_code"),
-            "option_block",
-            "HuggingFaceNerRecognizer.model_kwargs cannot set trust_remote_code, "
-            "which lets a model repository run its own code on this machine. Set "
-            "the trust_remote_code parameter of HuggingFaceNerRecognizer instead.",
-        )
+        ConfigError(("recognizers", 1), "missing_setting", HF_WITHOUT_MODEL)
     ]
 
 
@@ -1728,6 +1881,31 @@ def test_warning_about_keys_of_a_mapping_of_the_callers_own_doesnt_name_them():
                 "deny_list_score that isn't a number from 0 to 1.",
             ),
             id="deny-list-score-that-isnt-a-number",
+        ),
+        pytest.param(
+            {
+                "supported_entity": "REFERENCE",
+                "deny_list": ["REF1234"],
+                "deny_list_score": [0.6],
+            },
+            ConfigError(
+                ("recognizers", 0, "deny_list_score"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets a "
+                "deny_list_score that isn't a number from 0 to 1.",
+            ),
+            id="deny-list-score-in-a-list",
+        ),
+        pytest.param(
+            {"supported_entity": "REFERENCE", "patterns": (), "deny_list": ["REF1234"]},
+            ConfigError(
+                ("recognizers", 0, "patterns"),
+                "value_error",
+                "PatternRecognizer entry 'CreditCardRecognizer' sets patterns to an "
+                "empty tuple, which the recognizer can't add its deny list to: leave "
+                "patterns out, or make it a list.",
+            ),
+            id="empty-tuple-of-patterns-with-a-deny-list",
         ),
         pytest.param(
             {
