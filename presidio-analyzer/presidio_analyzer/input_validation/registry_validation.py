@@ -139,6 +139,13 @@ _MODEL_SLOTS = (
 )
 # How pydantic reads a list setting, without checking its items.
 _ANY_LIST = TypeAdapter(Optional[List[Any]])
+
+
+class _Unreadable:
+    """Stands for a setting that pydantic couldn't read as a list, which it rejects."""
+
+
+_UNREADABLE = _Unreadable()
 # Deeper than YAML nests a configuration.
 _PLAIN_DEPTH = 100
 # Said of recognizers that can't be told apart, when a class's own code names
@@ -341,18 +348,17 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     root_errors: List[ConfigError] = []
     entry_errors: List[Tuple[int, ConfigError]] = []
     # The configuration's own keys, which errors are located in. A list setting
-    # of the caller's own type is read once, as pydantic reads it: every entry
-    # is checked with it.
+    # of the caller's own type is read once, as pydantic reads it, in the order
+    # pydantic reads the settings: every entry is checked with it.
     located_others: Dict[str, Any] = {}
-    for key, value in configuration.items():
-        if key == _RECOGNIZERS or key not in keys:
+    for key in keys:
+        if key == _RECOGNIZERS or key not in configuration:
             continue
-        if _reads_a_list(keys[key].annotation) and type(value) not in (
-            type(None),
-            list,
-            tuple,
-            set,
-            frozenset,
+        value = configuration[key]
+        if (
+            _reads_a_list(keys[key].annotation)
+            and type(value) not in _PLAIN_SCALARS
+            and type(value) not in (dict, list, tuple, set, frozenset)
         ):
             try:
                 value = _ANY_LIST.validate_python(value)
@@ -364,7 +370,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                         ConfigError((key,), "iteration_error", _UNSHOWN_MESSAGE)
                     )
                     continue
-                # Not read as a list, such as a mapping: checked as it is.
+                # Not read as a list: rejected as it was, without reading it
+                # again, which may give something else.
+                value = _UNREADABLE
             except Exception:
                 root_errors.append(
                     ConfigError((key,), "iteration_error", _UNSHOWN_MESSAGE)

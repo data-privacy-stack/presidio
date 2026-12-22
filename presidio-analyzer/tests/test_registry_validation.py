@@ -1663,6 +1663,47 @@ def test_top_level_list_of_the_callers_own_is_read_once_as_pydantic_reads_it(
     ]
 
 
+def test_list_settings_are_read_in_the_order_that_pydantic_reads_them():
+    # Given first, but read after the languages, as the registry model reads them.
+    codes = iter(["de"])
+    config = {
+        "supported_countries": codes,
+        "supported_languages": codes,
+        "recognizers": ["HuggingFaceNerRecognizer"],
+    }
+
+    errors = validate_registry_config(config)
+
+    assert errors == [
+        ConfigError(("recognizers", 0), "missing_setting", HF_WITHOUT_MODEL)
+    ]
+
+
+def test_list_setting_that_pydantic_cant_read_isnt_read_again():
+    class FailingOnceLanguages:
+        def __init__(self):
+            self.reads = 0
+
+        def __iter__(self):
+            self.reads += 1
+            if self.reads == 1:
+                raise TypeError("not yet")
+            return iter(["en"])
+
+    config = {
+        "supported_languages": FailingOnceLanguages(),
+        "recognizers": ["EmailRecognizer"],
+    }
+
+    errors = validate_registry_config(config)
+
+    assert errors == [
+        ConfigError(
+            ("supported_languages",), "list_type", "Input should be a valid list"
+        )
+    ]
+
+
 def test_problem_of_an_entry_whose_class_dumps_it_is_reported_at_the_entry():
     class FlatKeyMakingRules(BaseModel):
         def model_dump(self, *args, **kwargs):
