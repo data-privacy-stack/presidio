@@ -25,7 +25,6 @@ import warnings
 from collections.abc import (
     Collection,
     Iterable,
-    Iterator,
     MutableMapping,
     MutableSequence,
 )
@@ -35,8 +34,9 @@ from dataclasses import dataclass
 from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
+import regex
 import yaml
-from pydantic import BaseModel, Strict, ValidationError
+from pydantic import BaseModel, Strict, TypeAdapter, ValidationError
 from pydantic_core import PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
@@ -109,6 +109,7 @@ _PLAIN_SCALARS = frozenset(
         datetime.date,
         datetime.datetime,
         re.RegexFlag,
+        regex.RegexFlag,
     }
 )
 # Values that pydantic compares a value with, in a constraint, with its own code.
@@ -136,6 +137,8 @@ _MODEL_SLOTS = (
     "__pydantic_fields_set__",
     "__pydantic_private__",
 )
+# How pydantic reads a list setting, without checking its items.
+_ANY_LIST = TypeAdapter(Optional[List[Any]])
 # Deeper than YAML nests a configuration.
 _PLAIN_DEPTH = 100
 # Said of recognizers that can't be told apart, when a class's own code names
@@ -337,17 +340,32 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     ]
     root_errors: List[ConfigError] = []
     entry_errors: List[Tuple[int, ConfigError]] = []
-    # The configuration's own keys, which errors are located in. Each is read
-    # once: every entry is checked with it.
+    # The configuration's own keys, which errors are located in. A list setting
+    # of the caller's own type is read once, as pydantic reads it: every entry
+    # is checked with it.
     located_others: Dict[str, Any] = {}
     for key, value in configuration.items():
         if key == _RECOGNIZERS or key not in keys:
             continue
-        if _read_by_iterating(value):
+        if _reads_a_list(keys[key].annotation) and type(value) not in (
+            type(None),
+            list,
+            tuple,
+            set,
+            frozenset,
+        ):
             try:
-                value = list(value)
+                value = _ANY_LIST.validate_python(value)
+            except ValidationError as error:
+                lines = error.errors(include_url=False, include_input=False)
+                if any(line["type"] == "iteration_error" for line in lines):
+                    # Its own error may repeat a value of the caller's.
+                    root_errors.append(
+                        ConfigError((key,), "iteration_error", _UNSHOWN_MESSAGE)
+                    )
+                    continue
+                # Not read as a list, such as a mapping: checked as it is.
             except Exception:
-                # Its own error may repeat a value of the caller's.
                 root_errors.append(
                     ConfigError((key,), "iteration_error", _UNSHOWN_MESSAGE)
                 )
@@ -560,20 +578,14 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     return unknown_keys + root_errors + [error for _, error in entry_errors]
 
 
-def _read_by_iterating(value: Any) -> bool:
-    """Return True if pydantic reads a value of the caller's own by iterating it.
-
-    It reads a list from any iterable but a mapping, text or bytes. Such a value
-    may be read only once, so it's read once for every entry.
-    """
-    kind = type(value)
-    if kind in _PLAIN_SCALARS or kind in (dict, list, tuple, set, frozenset):
-        return False
-    if isinstance(value, Iterator):
-        return True
-    return getattr(kind, "__iter__", None) is not None and not isinstance(
-        value, (Mapping, str, bytes, bytearray)
-    )
+def _reads_a_list(annotation: Any) -> bool:
+    """Return True if a setting's type is a list, or an optional one."""
+    arguments = [
+        argument
+        for argument in typing.get_args(annotation) or (annotation,)
+        if argument is not type(None)
+    ]
+    return len(arguments) == 1 and typing.get_origin(arguments[0]) is list
 
 
 def _sort_errors(
@@ -798,8 +810,9 @@ def _specs(
     if problem:
         path, code, message = problem
         if not by_presidio:
-            # A key below the setting may be one that the class's code made.
-            path, message = path[:1], _UNSHOWN_MESSAGE
+            # The entry is as its class's code dumped it, which may make a key of
+            # a configured value, such as a flat option's.
+            path, message = (), _UNSHOWN_MESSAGE
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     flat = [key for key in flat if key in entry]
     recognizer = specs[0].recognizer_class.__name__
@@ -1050,7 +1063,9 @@ def _option_problem(
 
     settings = constructor_parameters(recognizer_cls)
     trusting = REMOTE_CODE_OPTION in settings and REMOTE_CODE_OPTION in kwargs
-    if trusting and type(kwargs[REMOTE_CODE_OPTION]) is not bool:
+    # A null reaches the constructor only if its parameter accepts None.
+    trust = kwargs.get(REMOTE_CODE_OPTION)
+    if trusting and trust is not None and type(trust) is not bool:
         return (
             (REMOTE_CODE_OPTION,),
             "bool_type",
@@ -1076,7 +1091,7 @@ def _option_problem(
             recognizer_cls,
             blocks,
             legacy_kwargs=flat,
-            trust_remote_code=trusting and kwargs[REMOTE_CODE_OPTION] is True,
+            trust_remote_code=trusting and trust is True,
         )
     except ValueError as error:
         code, message, path = _reported(error)

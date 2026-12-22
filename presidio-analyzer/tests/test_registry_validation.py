@@ -10,6 +10,7 @@ import warnings
 from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Union
 
 import pytest
+import regex
 import yaml
 from pydantic import (
     AfterValidator,
@@ -444,6 +445,24 @@ class ReferenceFillingRecognizer(PatternRecognizer):
         super().__init__(
             supported_entity="REFERENCE",
             deny_list=[reference],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class OptionalTrustRecognizer(PatternRecognizer):
+    """Takes None for trust_remote_code, which it passes to no library."""
+
+    def __init__(
+        self,
+        trust_remote_code: Optional[bool] = None,
+        model_kwargs: Optional[Dict[str, Any]] = None,
+        name=None,
+        supported_language="en",
+    ):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
             name=name,
             supported_language=supported_language,
         )
@@ -1321,7 +1340,7 @@ class SettingsMarkingRecognizer(PatternRecognizer):
                 },
                 {"name": "SettingsMarkingRecognizer", "settings": shared},
             ],
-            [ConfigError(("recognizers", 0, "model_kwargs"), "option_block", UNSHOWN)],
+            [ConfigError(("recognizers", 0), "option_block", UNSHOWN)],
             id="rule-of-a-later-entry",
         ),
         pytest.param(
@@ -1333,7 +1352,7 @@ class SettingsMarkingRecognizer(PatternRecognizer):
                     model_kwargs={"nested": shared},
                 ),
             ],
-            [ConfigError(("recognizers", 1, "model_kwargs"), "option_block", UNSHOWN)],
+            [ConfigError(("recognizers", 1), "option_block", UNSHOWN)],
             id="entry-given-as-a-model",
         ),
     ],
@@ -1593,16 +1612,47 @@ def test_model_of_the_callers_that_finalizes_itself_keeps_its_resources():
     assert handle.closed is False
 
 
-def test_top_level_value_that_can_be_read_once_is_read_once_for_every_entry():
-    class ReadOnceLanguages:
-        def __init__(self):
-            self.languages = iter(["en"])
+class ReadOnceLanguages:
+    """Languages of the caller's own, which can be iterated once."""
 
-        def __iter__(self):
-            return self.languages
+    def __init__(self, languages):
+        self.languages = iter(languages)
 
+    def __iter__(self):
+        return self.languages
+
+
+class IndexedOnceLanguages:
+    """Languages of the caller's own, which can be read by index once."""
+
+    def __init__(self, languages):
+        self.languages = list(languages)
+        self.done = False
+
+    def __getitem__(self, index):
+        if self.done or index >= len(self.languages):
+            self.done = True
+            raise IndexError(index)
+        return self.languages[index]
+
+
+class StoredLanguages(list):
+    """A list of the caller's own type, whose own iteration differs from its items."""
+
+    def __iter__(self):
+        return iter(())
+
+
+@pytest.mark.parametrize(
+    "languages",
+    [ReadOnceLanguages, IndexedOnceLanguages, StoredLanguages],
+    ids=["iterable-once", "indexed-once", "list-iterating-otherwise"],
+)
+def test_top_level_list_of_the_callers_own_is_read_once_as_pydantic_reads_it(
+    languages,
+):
     config = {
-        "supported_languages": ReadOnceLanguages(),
+        "supported_languages": languages(["en"]),
         "recognizers": ["EmailRecognizer", "HuggingFaceNerRecognizer"],
     }
 
@@ -1611,6 +1661,34 @@ def test_top_level_value_that_can_be_read_once_is_read_once_for_every_entry():
     assert errors == [
         ConfigError(("recognizers", 1), "missing_setting", HF_WITHOUT_MODEL)
     ]
+
+
+def test_problem_of_an_entry_whose_class_dumps_it_is_reported_at_the_entry():
+    class FlatKeyMakingRules(BaseModel):
+        def model_dump(self, *args, **kwargs):
+            dumped = super().model_dump(*args, **kwargs)
+            reference = dumped.pop("reference", None)
+            if reference:
+                dumped[reference] = {"trust_remote_code": True}
+            return dumped
+
+    class FlatKeyMakingGLiNERRecognizer(GLiNERRecognizer):
+        CONFIG_MODEL = FlatKeyMakingRules
+
+        def __init__(self, reference: str = "", **kwargs):
+            super().__init__(**kwargs)
+
+    errors = validate_registry_config(
+        registry(
+            {
+                "name": "FlatKeyMakingGLiNERRecognizer",
+                "model_name": "example/gliner",
+                "reference": SENTINEL,
+            }
+        )
+    )
+
+    assert errors == [ConfigError(("recognizers", 0), "option_block", UNSHOWN)]
 
 
 def test_bare_name_is_checked_without_the_rules_that_loading_doesnt_apply_to_it():
@@ -3086,6 +3164,23 @@ def test_configuration_that_fails_to_load_fails_validation(
                 )
             ),
             id="custom-entry-given-as-another-model-with-patterns-in-a-tuple",
+        ),
+        pytest.param(
+            registry(
+                "EmailRecognizer",
+                global_regex_flags=regex.IGNORECASE | regex.MULTILINE | regex.DOTALL,
+            ),
+            id="regex-flags-of-the-regex-module",
+        ),
+        pytest.param(
+            registry(
+                {
+                    "name": "OptionalTrustRecognizer",
+                    "trust_remote_code": None,
+                    "model_kwargs": {"revision": "main"},
+                }
+            ),
+            id="null-trust-remote-code-that-the-parameter-accepts",
         ),
     ],
 )
