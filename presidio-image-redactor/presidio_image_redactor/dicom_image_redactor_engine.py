@@ -11,7 +11,7 @@ from matplotlib import pyplot as plt  # necessary import for PIL typing # noqa: 
 from PIL import Image, ImageOps
 from presidio_analyzer import PatternRecognizer
 from pydicom.multival import MultiValue
-from pydicom.pixel_data_handlers.util import apply_voi_lut
+from pydicom.pixel_data_handlers.util import apply_modality_lut, apply_voi_lut
 
 from presidio_image_redactor import (
     ImageAnalyzerEngine,  # noqa: F401
@@ -326,7 +326,12 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         # Normalize contrast
         if "WindowWidth" in instance:
             if is_greyscale:
-                image_2d = apply_voi_lut(instance.pixel_array, instance)
+                image_2d = instance.pixel_array
+                # Window values are in rescaled units, such as Hounsfield units in CT.
+                rescale = instance.get("RescaleSlope"), instance.get("RescaleIntercept")
+                if None not in rescale or instance.get("ModalityLUTSequence"):
+                    image_2d = apply_modality_lut(image_2d, instance)
+                image_2d = apply_voi_lut(image_2d, instance)
             else:
                 image_2d = instance.pixel_array
         else:
