@@ -4,6 +4,7 @@ import inspect
 import logging
 from collections.abc import Mapping
 from difflib import SequenceMatcher, get_close_matches
+from functools import cached_property
 from pathlib import Path
 from typing import (
     Any,
@@ -32,13 +33,32 @@ class PredefinedRecognizerNotFoundError(Exception):
     """Exception raised when a predefined recognizer is not found.
 
     :param message: The error's message.
-    :param suggestions: Names of recognizer classes that the name looks like a
-        typo of.
+    :param recognizer_name: The name that no recognizer class has.
     """
 
-    def __init__(self, message: str = "", suggestions: Iterable[str] = ()):
+    def __init__(self, message: str = "", recognizer_name: Any = None):
         super().__init__(message)
-        self.suggestions = tuple(suggestions)
+        self.recognizer_name = recognizer_name
+
+    @cached_property
+    def suggestions(self) -> Tuple[str, ...]:
+        """Names of recognizer classes that the name looks like a typo of.
+
+        Only classes that a predefined entry can build are suggested. They're
+        found when first asked for, since most lookups that fail need none.
+        """
+        if not isinstance(self.recognizer_name, str):
+            return ()
+        return tuple(
+            _similar_class_names(
+                self.recognizer_name,
+                (
+                    cls.__name__
+                    for cls in RecognizerListLoader.get_all_existing_recognizers()
+                    if _entry_can_build(cls)
+                ),
+            )
+        )
 
 
 # Module path segment that identifies country-specific recognizers. Matches
@@ -52,18 +72,13 @@ _RECOGNIZER_SUFFIX = "recognizer"
 
 
 def _entry_can_build(recognizer_cls: Type[EntityRecognizer]) -> bool:
-    """Return True if a predefined entry can build a class.
+    """Return True if a predefined entry can build a class (see unbuildable_message)."""
+    # Imported here: the configuration layer builds on the registry.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        unbuildable_message,
+    )
 
-    It can't build an abstract class, or ``PatternRecognizer`` itself, whose
-    patterns come only with a custom entry.
-    """
-    # Imported here: the package imports this module.
-    from presidio_analyzer import PatternRecognizer
-
-    # Compared by where it's defined: reloading a module makes a new class.
-    defined_as = (recognizer_cls.__module__, recognizer_cls.__qualname__)
-    pattern_recognizer = (PatternRecognizer.__module__, PatternRecognizer.__qualname__)
-    return not inspect.isabstract(recognizer_cls) and defined_as != pattern_recognizer
+    return unbuildable_message(recognizer_cls, "") is None
 
 
 def _similar_class_names(name: str, class_names: Iterable[str]) -> List[str]:
@@ -245,18 +260,7 @@ class RecognizerListLoader:
         raise PredefinedRecognizerNotFoundError(
             f"Recognizer of name {recognizer_name} was not found in the "
             f"list of recognizers inheriting the EntityRecognizer class",
-            suggestions=(
-                _similar_class_names(
-                    recognizer_name,
-                    (
-                        cls.__name__
-                        for cls in all_existing_recognizers
-                        if _entry_can_build(cls)
-                    ),
-                )
-                if isinstance(recognizer_name, str)
-                else ()
-            ),
+            recognizer_name=recognizer_name,
         )
 
     @staticmethod

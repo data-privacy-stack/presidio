@@ -481,35 +481,52 @@ def _check_required_settings(entry: BaseRecognizerConfig) -> BaseRecognizerConfi
 
 
 def _check_buildable(entry: BaseRecognizerConfig) -> BaseRecognizerConfig:
-    """Reject an enabled entry whose class a predefined entry can't build.
+    """Reject an enabled predefined entry whose class it can't build.
 
-    An abstract class can't be built at all, and a predefined entry can't build
-    ``PatternRecognizer`` itself: its patterns or deny list come only with a
-    custom entry. The registry would fail when it builds either.
+    See :func:`unbuildable_message`. The registry would fail when it builds the
+    class.
     """
     model = type(entry)
-    recognizer_cls = model.recognizer_class
-    if not entry.enabled:
+    if not entry.enabled or not issubclass(model, PredefinedRecognizerConfig):
         return entry
-    key = "class_name" if entry.class_name else "name"
-    subject = _entry_subject(model, {"name": entry.name})
+    message = unbuildable_message(
+        model.recognizer_class, _entry_subject(model, {"name": entry.name})
+    )
+    if message:
+        key = "class_name" if entry.class_name else "name"
+        raise ConfigValidationError(message, path=(key,))
+    return entry
+
+
+def unbuildable_message(recognizer_cls: type, subject: str) -> Optional[str]:
+    """Say why a predefined entry can't build a class, if it can't.
+
+    It can't build an abstract class, or ``PatternRecognizer`` itself, whose
+    patterns or deny list come only with a custom entry. A class is compared by
+    where it's defined: reloading its module makes a new class.
+
+    :param recognizer_cls: The class the entry names.
+    :param subject: The entry, as a message names it.
+    :return: The message, or None if the entry can build the class.
+    """
     if inspect.isabstract(recognizer_cls):
-        raise ConfigValidationError(
+        return (
             f"{subject} can't be built: {recognizer_cls.__name__} is abstract. "
-            "Name one of its concrete subclasses instead.",
-            path=(key,),
+            "Name one of its concrete subclasses instead."
         )
-    if recognizer_cls is PatternRecognizer and issubclass(
-        model, PredefinedRecognizerConfig
-    ):
-        raise ConfigValidationError(
+    if _defined_as(recognizer_cls) == _defined_as(PatternRecognizer):
+        return (
             f"{subject} builds a PatternRecognizer, which needs patterns or a deny "
             "list, and only a custom entry sets them. Make it a custom entry: give "
             "it a name of its own and 'patterns' or 'deny_list', without "
-            "'class_name' or 'type: predefined'.",
-            path=(key,),
+            "'class_name' or 'type: predefined'."
         )
-    return entry
+    return None
+
+
+def _defined_as(cls: type) -> Tuple[str, str]:
+    """Return where a class is defined: its module and qualified name."""
+    return cls.__module__, cls.__qualname__
 
 
 def _sets(

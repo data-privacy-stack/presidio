@@ -315,12 +315,14 @@ def _identity_problems(
         if derived:
             # A name derived with a model holds it; a message doesn't repeat it.
             classes = sorted({i.recognizer_class.__name__ for i in checked})
+            # Of the others, one can keep the name.
+            named = [i for i in checked if all(i is not d for d in derived)]
             problems.append(
                 IdentityProblem(
                     "duplicate_identity",
                     f"{len(checked)} recognizers ({', '.join(classes)}) share a name "
                     "derived from their class and model in one language.",
-                    tuple(i.item for i in derived),
+                    tuple(i.item for i in derived + named[1:]),
                 )
             )
         else:

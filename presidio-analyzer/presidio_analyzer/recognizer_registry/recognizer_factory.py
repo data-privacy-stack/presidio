@@ -302,13 +302,29 @@ def _check_entity(entry: Mapping[str, Any], spec: RecognizerSpec, subject: str) 
     """Reject a pattern recognizer's entry that sets an empty entity.
 
     ``PatternRecognizer`` can't be built without an entity. The entity is the
-    one the constructor gets: ``supported_entity``, or the first of
-    ``supported_entities``.
+    one its constructor gets: ``supported_entity``, or the first of
+    ``supported_entities``, which a constructor that passes it on to a parent
+    taking only ``supported_entity`` gets as that (see ``_instantiate``).
 
     :raises ValueError: If it's empty.
     """
     kwargs = spec.constructor_kwargs
-    if _ENTITY in kwargs and not kwargs[_ENTITY]:
+    if _ENTITY in kwargs:
+        entity = kwargs[_ENTITY]
+    else:
+        entities = kwargs.get(_ENTITIES)
+        reachable = RecognizerListLoader._reachable_init_param_names(
+            spec.recognizer_class
+        )
+        if not (
+            isinstance(entities, list)
+            and entities
+            and _ENTITY in reachable
+            and _ENTITIES not in reachable
+        ):
+            return
+        entity = entities[0]
+    if not entity:
         raise ConfigValidationError(
             f"{subject} sets an empty entity, which a pattern recognizer can't be "
             "built with. Set the entity, or leave it out to keep the recognizer's "

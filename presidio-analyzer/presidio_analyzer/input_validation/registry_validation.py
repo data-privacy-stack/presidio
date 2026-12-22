@@ -13,6 +13,7 @@ import logging
 import os
 import typing
 import warnings
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -142,9 +143,10 @@ def _read(
                     f"The configuration file isn't valid YAML{where}.",
                 )
             ]
-        except (ValueError, KeyError, RecursionError):
-            # A value YAML reads but can't convert, such as the date 2026-02-30
-            # or "!!bool maybe", or nesting too deep to read. The error can
+        except Exception:
+            # PyYAML's constructors raise other errors for a value they can't
+            # convert, such as the date 2026-02-30 or "!!bool maybe", and
+            # RecursionError for nesting too deep to read. Their messages can
             # repeat the value.
             return None, [
                 ConfigError(
@@ -202,24 +204,29 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         for key in configuration
         if key not in keys
     ]
+    # Read once: each entry is checked with them.
     others = {
-        key: value
+        key: list(value) if isinstance(value, Iterator) else value
         for key, value in configuration.items()
         if key != _RECOGNIZERS and key in keys
     }
     # Without a language, a bare class name loads nothing, so the registry
     # doesn't look it up.
-    loads_a_language = others.get("supported_languages") != []
+    languages = others.get("supported_languages")
+    loads_a_language = not (
+        isinstance(languages, Collection)
+        and not isinstance(languages, (str, bytes, Mapping))
+        and len(languages) == 0
+    )
     root_errors: List[ConfigError] = []
     entry_errors: List[Tuple[int, ConfigError]] = []
     validated: Optional[Dict[str, Any]] = None
     parsed = []
     checked_keys = False
     for index, entry in enumerate(entries):
-        if isinstance(entry, BaseRecognizerConfig):
-            # Checked by what it sets, as the registry checks it under strict.
-            entry = entry.model_dump(exclude_unset=True, exclude_none=False)
-        if not isinstance(entry, (str, Mapping)):
+        # An entry given as a model is taken as the registry takes it: as it is,
+        # or by what it sets under strict.
+        if not isinstance(entry, (str, Mapping, BaseRecognizerConfig)):
             entry_errors.append(
                 (
                     index,
@@ -262,9 +269,8 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     if not checked_keys:
         # No entry could be checked, so the configuration's own keys are checked
         # with an NLP recognizer's name, which the registry takes as it is.
-        root_errors.extend(
-            _parse_errors({**others, _RECOGNIZERS: [_NLP_RECOGNIZER]}, None, None)
-        )
+        validated, errors = _parsed(others, _NLP_RECOGNIZER, 0, True, True)
+        root_errors.extend(errors)
 
     loaded = []
     if validated is not None and not root_errors:
@@ -383,6 +389,9 @@ def _specs(
     reported with a warning, as building it warns about them.
     """
     # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        unbuildable_message,
+    )
     from presidio_analyzer.recognizer_registry import RecognizerFactory
 
     try:
@@ -397,6 +406,14 @@ def _specs(
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     if not specs:
         return [], []
+    # Reached by a predefined entry given as a model, which isn't parsed as a
+    # mapping is.
+    unbuildable = not specs[0].custom and unbuildable_message(
+        specs[0].recognizer_class, _subject(specs[0])
+    )
+    if unbuildable:
+        key = "class_name" if entry.get("class_name") else "name"
+        return [], [ConfigError((_RECOGNIZERS, index, key), "value_error", unbuildable)]
     rejected, flat = _unexpected_keys(specs[0], entry)
     if rejected:
         key = rejected[0]
@@ -642,18 +659,21 @@ def _reported(error: BaseException) -> Tuple[str, str, ConfigPath]:
 
 
 def _raised_by_presidio(error: BaseException) -> bool:
-    """Return True if Presidio's own code raised an error.
+    """Return True if only Presidio's own code raised an error.
 
     Presidio's configuration messages name keys, never their values. Other
     code, such as a ``CONFIG_MODEL`` rule of a recognizer outside Presidio, may
-    repeat a configured value, such as a secret, in its message.
+    repeat a configured value, such as a secret, in its message, also through a
+    function of Presidio's that it calls with the value.
     """
     traceback = error.__traceback__
     if traceback is None:
         return False
-    while traceback.tb_next is not None:
+    while traceback is not None:
+        if not _is_presidio_module(traceback.tb_frame.f_globals.get("__name__", "")):
+            return False
         traceback = traceback.tb_next
-    return _is_presidio_module(traceback.tb_frame.f_globals.get("__name__", ""))
+    return True
 
 
 def _rules_by_presidio(entry: Any) -> bool:
@@ -665,11 +685,16 @@ def _rules_by_presidio(entry: Any) -> bool:
     models only. The class is found as the registry configuration finds it.
     """
     # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        BaseRecognizerConfig,
+    )
     from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
         PredefinedRecognizerNotFoundError,
         RecognizerListLoader,
     )
 
+    if isinstance(entry, BaseRecognizerConfig):
+        entry = entry.model_dump(exclude_unset=True, exclude_none=False)
     if not isinstance(entry, Mapping):
         return True
     recognizer_type = entry.get("type")

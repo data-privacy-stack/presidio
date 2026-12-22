@@ -12,7 +12,9 @@ from presidio_analyzer import AnalyzerEngine, PatternRecognizer
 from presidio_analyzer.chunkers import TextChunkerProvider
 from presidio_analyzer.input_validation import (
     ConfigError,
+    ConfigurationValidator,
     CustomRecognizerConfig,
+    HuggingFaceRecognizerConfig,
     PredefinedRecognizerConfig,
     validate_registry_config,
 )
@@ -66,6 +68,32 @@ class DefaultModelHuggingFaceRecognizer(HuggingFaceNerRecognizer):
 
     def __init__(self, **kwargs):
         kwargs.setdefault("model_name", "example/hf")
+        super().__init__(**kwargs)
+
+
+class OwnEntityRecognizer(PatternRecognizer):
+    """Takes its entity, with a default."""
+
+    def __init__(
+        self,
+        supported_entity="REFERENCE",
+        name=None,
+        supported_language="en",
+        context=None,
+    ):
+        super().__init__(
+            supported_entity=supported_entity,
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+            context=context,
+        )
+
+
+class ForwardingRecognizer(OwnEntityRecognizer):
+    """Passes its settings on to its parent."""
+
+    def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
 
@@ -187,6 +215,10 @@ def reject_with_detailed_known_error(value):
     raise PydanticKnownError("url_parsing", {"error": f"{value} is unreachable"})
 
 
+def reject_through_a_presidio_function(value):
+    ConfigurationValidator.validate_file_path(value)
+
+
 def reject_at_a_location_named_by_the_value(value):
     raise ValidationError.from_exception_data(
         "rule", [{"type": "missing", "loc": (f"key-{value}",), "input": value}]
@@ -205,6 +237,7 @@ def reject_at_a_location_named_by_the_value(value):
             "Input should be a valid string",
         ),
         (reject_with_detailed_known_error, "url_parsing", UNSHOWN),
+        (reject_through_a_presidio_function, "value_error", UNSHOWN),
         (reject_at_a_location_named_by_the_value, "missing", "Field required"),
     ],
     ids=[
@@ -213,6 +246,7 @@ def reject_at_a_location_named_by_the_value(value):
         "pydantic-known-error",
         "pydantic-custom-error-of-a-built-in-type",
         "pydantic-known-error-with-details",
+        "presidio-function",
         "location",
     ],
 )
@@ -359,9 +393,17 @@ def test_yaml_syntax_error_gives_its_position_without_quoting_the_file(tmp_path)
     [
         "recognizers: [CreditCardRecognizer]\nstrict: !!bool maybe\n",
         "recognizers: [CreditCardRecognizer]\nreviewed: 2026-02-30\n",
+        "recognizers: [CreditCardRecognizer]\nreviewed: !!timestamp not-a-date\n",
+        'recognizers: [CreditCardRecognizer]\nglobal_regex_flags: !!int ""\n',
         "recognizers: " + "[" * 5000 + "]" * 5000 + "\n",
     ],
-    ids=["unknown-boolean", "invalid-date", "deep-nesting"],
+    ids=[
+        "unknown-boolean",
+        "invalid-date",
+        "not-a-date",
+        "empty-integer",
+        "deep-nesting",
+    ],
 )
 def test_yaml_value_that_cant_be_read_is_an_error(tmp_path, text):
     path = tmp_path / "registry.yaml"
@@ -462,15 +504,41 @@ def test_unknown_top_level_key_doesnt_hide_the_errors_of_entries():
     ]
 
 
-def test_configuration_keys_are_checked_when_no_entry_can_be():
-    errors = validate_registry_config(
-        {"supported_languages": ["english"], "recognizers": [5]}
-    )
+@pytest.mark.parametrize(
+    "settings,key",
+    [
+        ({"supported_languages": ["english"]}, "supported_languages"),
+        # ASCII and UNICODE exclude each other.
+        ({"global_regex_flags": 128 | 32}, "global_regex_flags"),
+    ],
+    ids=["languages", "regex-flags"],
+)
+def test_configuration_keys_are_checked_when_no_entry_can_be(settings, key):
+    errors = validate_registry_config({**settings, "recognizers": [5]})
 
     assert [(error.path, error.code) for error in errors] == [
-        (("supported_languages",), "value_error"),
+        ((key,), "value_error"),
         (("recognizers", 0), "entry_type"),
     ]
+
+
+def test_settings_given_as_iterators_are_read_once():
+    def config():
+        return {
+            "supported_languages": iter(["en"]),
+            "strict": True,
+            "recognizers": ["IpRecognizer", "IpRecognizer"],
+        }
+
+    errors = validate_registry_config(config())
+
+    assert [(error.path, error.code) for error in errors] == [
+        (("recognizers", 1), "duplicate_identity")
+    ]
+    with pytest.raises(ValueError):
+        RecognizerRegistryProvider(
+            registry_configuration=config()
+        ).create_recognizer_registry()
 
 
 def test_unknown_top_level_key_names_the_likely_key():
@@ -637,6 +705,18 @@ def test_recognizers_that_share_a_name_and_a_model_are_each_reported():
         (("recognizers", 1), "duplicate_identity"),
     ]
     assert validate_registry_config(registry(*named, strict=True)) == []
+
+
+def test_derived_name_that_named_entries_share_is_reported_at_all_but_one():
+    derived = {"class_name": "GLiNERRecognizer", "model_name": "example/gliner"}
+    named = {"class_name": "IpRecognizer", "name": "GLiNERRecognizer:example/gliner"}
+
+    errors = validate_registry_config(registry(derived, named, named, strict=True))
+
+    assert [(error.path, error.code) for error in errors] == [
+        (("recognizers", 0), "duplicate_identity"),
+        (("recognizers", 2), "duplicate_identity"),
+    ]
 
 
 def test_language_listed_twice_is_reported_at_its_entry():
@@ -889,6 +969,30 @@ NOT_LOADABLE = [
         ),
         id="empty-entity-in-a-list",
     ),
+    pytest.param(
+        registry({"name": "ForwardingRecognizer", "supported_entities": [""]}),
+        ConfigError(
+            ("recognizers", 0, "supported_entities", 0),
+            "missing_setting",
+            "ForwardingRecognizer entry 'ForwardingRecognizer' sets an empty "
+            "entity, which a pattern recognizer can't be built with. Set the "
+            "entity, or leave it out to keep the recognizer's own.",
+        ),
+        id="empty-entity-passed-on-to-a-parent",
+    ),
+    pytest.param(
+        registry(
+            HuggingFaceRecognizerConfig(name="MedicalNERRecognizer", chunk_size=100)
+        ),
+        ConfigError(
+            ("recognizers", 0, "chunk_size"),
+            "unknown_key",
+            "MedicalNERRecognizer entry 'MedicalNERRecognizer': the constructor of "
+            "MedicalNERRecognizer doesn't take ['chunk_size'], so building the "
+            "recognizer would fail.",
+        ),
+        id="model-with-a-setting-its-class-doesnt-take",
+    ),
 ]
 
 
@@ -946,6 +1050,10 @@ def test_configuration_that_fails_to_load_fails_validation(
                 "recognizers": ["PatternRecognizer", "NoSuchRecognizer"],
             },
             id="no-language",
+        ),
+        pytest.param(
+            {"supported_languages": (), "recognizers": ["PatternRecognizer"]},
+            id="no-language-in-a-tuple",
         ),
         pytest.param(
             yaml.safe_load(SHIPPED.read_text(encoding="utf-8")),
@@ -1098,6 +1206,13 @@ def test_configuration_regex_flags_that_cant_compile_point_at_the_key():
                 "supported_entity": "REFERENCE",
                 "supported_entities": ["REFERENCE"],
                 "deny_list": ["REF1234"],
+            }
+        ),
+        registry(
+            {
+                "class_name": SENTINEL.encode(),
+                "supported_entity": "REFERENCE",
+                "supported_entities": ["REFERENCE"],
             }
         ),
     ],
