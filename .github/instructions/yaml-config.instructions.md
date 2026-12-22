@@ -95,8 +95,8 @@ constructor. When reviewing:
 - Every way of loading recognizers from configuration (`RecognizerRegistryProvider`,
   `RecognizerListLoader.get`, `RecognizerRegistry.add_recognizers_from_yaml`
   and `add_pattern_recognizer_from_dict`) builds them with `RecognizerFactory`:
-  entries become `RecognizerSpec`s, with `enabled` and countries applied and
-  nothing built, and then each spec is built. Recognizers in languages the
+  entries become `RecognizerSpec`s, with `enabled` applied and nothing built,
+  and then each spec is built. Recognizers in languages or countries the
   registry doesn't load are left out once they're built, as before, so their
   constructor errors still surface. Flag a path that constructs recognizers
   from entries another way.

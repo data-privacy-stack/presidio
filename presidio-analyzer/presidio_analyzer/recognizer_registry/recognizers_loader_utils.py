@@ -267,11 +267,9 @@ class RecognizerListLoader:
 
         The recognizers are initialized according to configuration loaded
         previously, by ``RecognizerFactory``. Nothing is built for a disabled
-        entry, or for one that the country filter below leaves out by its
-        class's ``COUNTRY_CODE`` or its ``country_code``. A recognizer in
-        another language, or one that reports another country once it's built,
-        is left out then, as before, so an error its constructor raises still
-        surfaces.
+        entry. A recognizer in another language or of another country is left
+        out once it's built, as before, so an error its constructor raises
+        still surfaces.
 
         :param recognizers: The recognizer configuration block.
         :param supported_languages: Languages this registry should support.
@@ -297,17 +295,13 @@ class RecognizerListLoader:
         from .recognizer_factory import RecognizerFactory
 
         if supported_countries is not None:
-            # Read once: both the specs and the built recognizers are filtered.
+            # Checked before anything is built.
             supported_countries = sorted(
                 RecognizerListLoader._normalize_countries(supported_countries)
             )
         supported_languages = list(supported_languages)
         specs = RecognizerFactory.create_specs(
-            recognizers,
-            supported_languages,
-            global_regex_flags,
-            supported_countries=supported_countries,
-            strict=strict,
+            recognizers, supported_languages, global_regex_flags, strict=strict
         )
         return RecognizerFactory.build_all(
             specs,

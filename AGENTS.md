@@ -103,9 +103,9 @@ touching the layer**. The short version:
   shared names or repeated models without names of their own warn by default
   and fail with `strict: true`.
 - Every way of loading recognizers from configuration builds them in one place,
-  `RecognizerFactory`: entries become specs first, so a recognizer that the
-  country filter removes by its class's `COUNTRY_CODE` or its entry's
-  `country_code` is never built, and a failed addition leaves the registry
+  `RecognizerFactory`: entries become specs first, and then every enabled
+  entry is built, so its constructor errors surface even when the language or
+  country filter leaves it out. A failed addition leaves the registry
   unchanged.
 - Validate at parse time with actionable messages, and never break existing
   YAML — legacy singular fields, bare-string entries, and inferred `type` all

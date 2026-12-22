@@ -1689,23 +1689,24 @@ def test_null_regex_flags_take_the_registry_flags():
 
 
 class LoadProbeRecognizer(PatternRecognizer):
-    """Fails if it's built: the test that names it expects it to be skipped."""
+    """A recognizer of another country whose constructor fails."""
 
     COUNTRY_CODE = "de"
 
     def __init__(self, name=None, supported_language="en"):
-        raise AssertionError("LoadProbeRecognizer was built")
+        raise ValueError("LoadProbeRecognizer can't be built.")
 
 
-def test_loader_doesnt_build_a_recognizer_of_another_country():
-    recognizers = RecognizerListLoader.get(
-        [{"name": "LoadProbeRecognizer", "type": "predefined"}, "EmailRecognizer"],
-        ["en"],
-        26,
-        supported_countries=["us"],
-    )
+def test_loader_surfaces_the_constructor_error_of_a_recognizer_of_another_country():
+    with pytest.raises(ValueError) as error:
+        RecognizerListLoader.get(
+            [{"name": "LoadProbeRecognizer", "type": "predefined"}],
+            ["en"],
+            26,
+            supported_countries=["us"],
+        )
 
-    assert [type(r).__name__ for r in recognizers] == ["EmailRecognizer"]
+    assert str(error.value) == "LoadProbeRecognizer can't be built."
 
 
 def test_lookup_prefers_the_exported_class_over_another_with_its_name(monkeypatch):

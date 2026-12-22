@@ -674,7 +674,6 @@ class RecognizerRegistry:
             validated["recognizers"],
             languages,
             validated["global_regex_flags"],
-            supported_countries=validated["supported_countries"],
             strict=strict,
         )
         # Kept in the file's languages, as RecognizerRegistryProvider keeps

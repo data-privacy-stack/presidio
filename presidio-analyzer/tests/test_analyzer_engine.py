@@ -846,7 +846,7 @@ def en_es_patient_name_spacy_engine():
     ).create_engine()
 
 
-CREDIT_CARD_ENTRY = {"name": "CreditCardRecognizer", "type": "predefined"}
+CARD_RECOGNIZER_ENTRY = {"name": "CreditCardRecognizer", "type": "predefined"}
 ENGINE_ENTITIES = ["LOCATION", "PATIENT_NAME"]
 
 
@@ -861,7 +861,7 @@ ENGINE_ENTITIES = ["LOCATION", "PATIENT_NAME"]
         ),
         (
             ["en"],
-            ["SpacyRecognizer", CREDIT_CARD_ENTRY],
+            ["SpacyRecognizer", CARD_RECOGNIZER_ENTRY],
             "no_op_nlp_engine",
             [("CreditCardRecognizer", "en", ["CREDIT_CARD"])],
         ),
@@ -895,7 +895,7 @@ ENGINE_ENTITIES = ["LOCATION", "PATIENT_NAME"]
             [
                 "SpacyRecognizer",
                 {"name": "SpacyRecognizer", "type": "predefined", "enabled": False},
-                CREDIT_CARD_ENTRY,
+                CARD_RECOGNIZER_ENTRY,
             ],
             "patient_name_spacy_engine",
             [("CreditCardRecognizer", "en", ["CREDIT_CARD"])],
@@ -981,7 +981,7 @@ def test_registry_with_a_bare_nlp_recognizer_name_is_not_changed_by_analyzers(
         registry_configuration={
             "supported_languages": ["en"],
             "global_regex_flags": 26,
-            "recognizers": ["SpacyRecognizer", CREDIT_CARD_ENTRY],
+            "recognizers": ["SpacyRecognizer", CARD_RECOGNIZER_ENTRY],
         }
     ).create_recognizer_registry()
     text = "My name is David and my card is 4012888888881881."

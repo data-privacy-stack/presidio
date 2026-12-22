@@ -15,7 +15,7 @@ import logging
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type, Union
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Type, Union
 
 import regex as re
 
@@ -88,7 +88,6 @@ class RecognizerFactory:
         recognizers: Iterable[Union[Mapping[str, Any], str]],
         supported_languages: Iterable[str],
         global_regex_flags: Optional[int],
-        supported_countries: Optional[Iterable[str]] = None,
         strict: bool = False,
     ) -> List[RecognizerSpec]:
         """Turn registry entries into specs, without building any recognizer.
@@ -96,17 +95,13 @@ class RecognizerFactory:
         The entries aren't validated here: they're either validated already,
         for example by ``ConfigurationValidator``, or trusted. Predefined entries
         come first, then custom ones, each in the configured order, and each
-        entry gets a spec for each of its languages:
+        entry gets a spec for each of its languages: a disabled entry gets none,
+        and an entry without languages of its own gets ``supported_languages``.
 
-        - a disabled entry gets none;
-        - an entry without languages of its own gets ``supported_languages``;
-        - with ``supported_countries``, a recognizer of another country gets
-          none: a predefined class by its ``COUNTRY_CODE``, a custom entry by
-          its ``country_code``.
-
-        A language that ``supported_languages`` doesn't list still gets a spec:
-        :meth:`build_all` leaves its recognizer out once it's built, as the
-        registry always did, so an error its constructor raises still surfaces.
+        A recognizer in a language that ``supported_languages`` doesn't list, or
+        of a country that the configuration doesn't load, still gets a spec:
+        :meth:`build_all` leaves it out once it's built, as the registry always
+        did, so an error its constructor raises still surfaces.
 
         An entry's ``context`` applies to each of its languages that doesn't
         set its own; an entry or language without it keeps the constructor's
@@ -118,8 +113,6 @@ class RecognizerFactory:
             of its own.
         :param global_regex_flags: The regex flags of the pattern recognizers
             that don't set their own. None leaves each its own flags.
-        :param supported_countries: ISO 3166-1 alpha-2 country codes to keep,
-            or None (the default) to keep every country.
         :param strict: Whether a predefined entry's ``supported_language``,
             which doesn't choose its languages, raises instead of warning.
         :return: The specs.
@@ -133,21 +126,14 @@ class RecognizerFactory:
         if global_regex_flags is not None:
             _check_configuration_flags(global_regex_flags)
         languages = list(supported_languages)
-        countries = (
-            None
-            if supported_countries is None
-            else RecognizerListLoader._normalize_countries(supported_countries)
-        )
         predefined, custom = RecognizerListLoader._split_recognizers(recognizers)
         specs = []
         for entry in predefined:
             specs.extend(
-                _predefined_specs(
-                    entry, languages, global_regex_flags, countries, strict
-                )
+                _predefined_specs(entry, languages, global_regex_flags, strict)
             )
         for entry in custom:
-            specs.extend(_custom_specs(entry, languages, global_regex_flags, countries))
+            specs.extend(_custom_specs(entry, languages, global_regex_flags))
         return specs
 
     @staticmethod
@@ -193,9 +179,9 @@ class RecognizerFactory:
         """Build the recognizers of the specs, in order, and keep those that load.
 
         :param specs: The specs, from :meth:`create_specs`.
-        :param supported_countries: The country filter the specs were created
-            with, if any. It's applied again to the recognizers, for one that
-            reports a country its class doesn't declare.
+        :param supported_countries: The countries to keep, if any. A recognizer
+            of another country is left out once it's built, as the registry
+            always did.
         :param supported_languages: The configuration's languages, if any. A
             recognizer in another language is left out once it's built, with a
             log warning.
@@ -243,7 +229,6 @@ def _predefined_specs(
     entry: Mapping[str, Any],
     languages: List[str],
     global_regex_flags: Optional[int],
-    countries: Optional[Set[str]],
     strict: bool,
 ) -> List[RecognizerSpec]:
     """Return the specs of a predefined entry (see create_specs)."""
@@ -266,11 +251,6 @@ def _predefined_specs(
     RecognizerListLoader._validate_yaml_country_code(
         recognizer_conf=entry, recognizer_cls=recognizer_cls, recognizer_name=class_name
     )
-    if countries is not None and _class_country(recognizer_cls) not in (
-        None,
-        *countries,
-    ):
-        return []
     _check_singular_language(entry, pairs, _subject(entry, class_name), strict)
 
     settings = {k: v for k, v in entry.items() if k not in _PREDEFINED_REGISTRY_ONLY}
@@ -315,7 +295,6 @@ def _custom_specs(
     entry: Mapping[str, Any],
     languages: List[str],
     global_regex_flags: Optional[int],
-    countries: Optional[Set[str]],
 ) -> List[RecognizerSpec]:
     """Return the specs of a custom entry (see create_specs)."""
     # Imported here: the configuration layer builds on the registry.
@@ -344,8 +323,6 @@ def _custom_specs(
         pairs = [(entry["supported_language"], entry.get("context"))]
     else:
         pairs = _language_contexts(entry, languages, subject)
-    if countries is not None and _custom_country(entry) not in (None, *countries):
-        return []
 
     name = settings.get("name")
     specs = []
@@ -503,25 +480,6 @@ def _with_language(
     if context is not None:
         values["context"] = context
     return values
-
-
-def _class_country(recognizer_cls: Type[EntityRecognizer]) -> Optional[str]:
-    """Return the country a class declares with COUNTRY_CODE, or None.
-
-    It's the country its recognizers report, unless the class reports its
-    country another way; such a class, like one without COUNTRY_CODE, is left
-    to the filter of the built recognizers.
-    """
-    if recognizer_cls.country_code is not EntityRecognizer.country_code:
-        return None
-    code = getattr(recognizer_cls, "COUNTRY_CODE", None)
-    return code.lower() if isinstance(code, str) and code else None
-
-
-def _custom_country(entry: Mapping[str, Any]) -> Optional[str]:
-    """Return the country a custom entry sets, as its recognizer will hold it."""
-    code = entry.get("country_code")
-    return code.strip().lower() if isinstance(code, str) and code.strip() else None
 
 
 def _runtime_flags(global_regex_flags: Optional[int]) -> int:
