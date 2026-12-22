@@ -8,19 +8,32 @@ configuration would load. It builds no recognizer, so it loads no model, reads
 no file that an entry names and calls no service.
 """
 
+import datetime
+import decimal
 import inspect
 import logging
 import os
-import sys
+import pathlib
+import re
+import types
 import typing
+import uuid
 import warnings
-from collections.abc import Collection, Iterator
+from collections.abc import (
+    Collection,
+    Iterable,
+    Iterator,
+    MutableMapping,
+    MutableSequence,
+)
+from collections.abc import Mapping as AbstractMapping
+from collections.abc import Sequence as AbstractSequence
 from dataclasses import dataclass
 from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 import yaml
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, Strict, ValidationError
 from pydantic_core import PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
@@ -36,6 +49,55 @@ _ENTITY_KEYS = ("supported_entity", "supported_entities")
 # What tells an entry's type and class.
 _CLASS_KEYS = ("type", "class_name", "name", "patterns", "deny_list")
 _ABSENT = object()
+# Types that pydantic checks and dumps with its own code.
+_PASSIVE_TYPES = frozenset(
+    {
+        str,
+        int,
+        float,
+        bool,
+        bytes,
+        type(None),
+        list,
+        dict,
+        tuple,
+        set,
+        frozenset,
+        datetime.date,
+        datetime.datetime,
+        datetime.time,
+        datetime.timedelta,
+        decimal.Decimal,
+        uuid.UUID,
+        pathlib.Path,
+        pathlib.PurePath,
+    }
+)
+_PASSIVE_ORIGINS = frozenset(
+    {
+        typing.Union,
+        types.UnionType,
+        list,
+        dict,
+        tuple,
+        set,
+        frozenset,
+        AbstractSequence,
+        AbstractMapping,
+        MutableSequence,
+        MutableMapping,
+        Collection,
+        Iterable,
+    }
+)
+# Constraints that pydantic applies itself, from annotated_types, which pydantic
+# uses for bounds and lengths.
+_PASSIVE_CONSTRAINTS = frozenset(
+    {"Gt", "Ge", "Lt", "Le", "MultipleOf", "MinLen", "MaxLen"}
+)
+_PLAIN_SCALARS = frozenset({str, int, float, bool, type(None), re.RegexFlag})
+# Deeper than YAML nests a configuration.
+_PLAIN_DEPTH = 100
 # Said of recognizers that can't be told apart, when a class's own code names
 # one of them.
 _UNNAMED_IDENTITIES = (
@@ -263,8 +325,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             candidate: Any = {"name": entry, "type": "predefined"}
         else:
             candidate = entry
+        # Values of the caller's that aren't plain data can run code of theirs.
         if isinstance(candidate, BaseRecognizerConfig):
-            by_presidio = not _model_runs_code(candidate)
+            by_presidio = not _model_runs_code(candidate) and _plain(candidate)
         else:
             outside = _class_outside_presidio(candidate)
             if outside is not None:
@@ -273,7 +336,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 # raises it, and every error while the entry is checked comes
                 # from its rules.
                 derive_config_model(outside)
-            by_presidio = outside is None or not _runs_code(outside)
+            by_presidio = (outside is None or not _runs_code(outside)) and _plain(
+                candidate
+            )
         result, errors = _parsed(
             others, candidate, index, isinstance(entry, str), by_presidio
         )
@@ -381,7 +446,9 @@ def _parsed(
 
     configuration = {**others, _RECOGNIZERS: [entry]}
     try:
-        model = ConfigurationValidator._registry_model(configuration)
+        model = ConfigurationValidator._registry_model(
+            configuration, serializer_warnings=False
+        )
     except ValidationError as error:
         # A model is validated by what it sets, so its errors are found there
         # if only Presidio's code serializes it; a value of the caller's own
@@ -413,7 +480,9 @@ def _parsed(
             ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
         ]
     try:
-        validated = ConfigurationValidator._registry_settings(model)
+        validated = ConfigurationValidator._registry_settings(
+            model, serializer_warnings=False
+        )
     except Exception as error:
         # Raised once the model has validated the entry: by Presidio, such as
         # for its score_thresholds, or by its class's own code serializing it,
@@ -490,6 +559,7 @@ def _specs(
             languages,
             validated["global_regex_flags"],
             strict=validated["strict"],
+            name_entries=by_presidio,
         )
     except PredefinedRecognizerNotFoundError as error:
         # An entry given as a model isn't parsed as a mapping is, so its class
@@ -806,7 +876,9 @@ def _parse_errors(
         from presidio_analyzer.input_validation import ConfigurationValidator
 
         try:
-            ConfigurationValidator._registry_model(dict(configuration))
+            ConfigurationValidator._registry_model(
+                dict(configuration), serializer_warnings=False
+            )
         except ValidationError as raised:
             validation = raised
         else:
@@ -857,7 +929,7 @@ def _root_lines(configuration: Mapping[str, Any]) -> Set[Tuple[Any, ...]]:
     others = {key: value for key, value in configuration.items() if key != _RECOGNIZERS}
     try:
         ConfigurationValidator._registry_model(
-            {**others, _RECOGNIZERS: [_NLP_RECOGNIZER]}
+            {**others, _RECOGNIZERS: [_NLP_RECOGNIZER]}, serializer_warnings=False
         )
     except ValidationError as error:
         return {
@@ -974,19 +1046,21 @@ def _model_runs_code(entry: Any) -> bool:
 
 
 def _runs_code(recognizer_cls: type) -> bool:
-    """Return True if a class brings code of its own to check or serialize entries.
+    """Return True if a class may bring code of its own to check or dump entries.
 
-    That's a class outside Presidio with a ``CONFIG_MODEL`` of its own, or with
-    a constructor of its own that has a setting whose type runs more code than
-    pydantic's, such as a validator, a serializer or a model of its own. Such
-    code can repeat a configured value, or make a key or a name of one, and
-    Presidio's checks then describe what it made. An entry of another class is
-    checked by Presidio's and pydantic's code only.
+    Such code can repeat a configured value, or make a key or a name of one,
+    and Presidio's checks then describe what it made. A class of Presidio's
+    brings none. A class outside Presidio brings none only if it has no
+    ``CONFIG_MODEL`` of its own and each setting that a constructor of its own
+    declares has a passive type (see :func:`_passive_type`), as the entry model
+    derived for the class has it: then only Presidio's and pydantic's code
+    checks and dumps its entries. A class that can't be told is taken to bring
+    code.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation.recognizer_configuration import (
         _constructor_chain,
-        _type_hints,
+        derive_config_model,
     )
 
     if _outside(recognizer_cls) is None:
@@ -996,56 +1070,101 @@ def _runs_code(recognizer_cls: type) -> bool:
         getattr(config_model, "__module__", None) or ""
     ):
         return True
-    for klass, init, signature in _constructor_chain(recognizer_cls):
-        if _is_presidio_module(getattr(klass, "__module__", None) or ""):
-            continue
-        hints = _type_hints(init)
-        for name, parameter in signature.parameters.items():
-            annotation = hints.get(name, parameter.annotation)
-            if annotation is inspect.Parameter.empty:
-                continue
-            try:
-                schema = TypeAdapter(annotation).core_schema
-            except Exception:
-                # What its type runs can't be told.
-                return True
-            if _schema_runs_code(schema):
-                return True
+    try:
+        model = derive_config_model(recognizer_cls)
+        settings = model.recognizer_parameters
+        declared = set()
+        # The nearest constructor that declares a setting gives its type.
+        for klass, _, signature in _constructor_chain(recognizer_cls):
+            outside = not _is_presidio_module(getattr(klass, "__module__", None) or "")
+            for name in signature.parameters:
+                if name in declared or name not in settings:
+                    continue
+                declared.add(name)
+                field = model.model_fields.get(name)
+                if outside and (field is None or not _passive_field(field)):
+                    return True
+    except Exception:
+        return True
     return False
 
 
-def _schema_runs_code(schema: Any) -> bool:
-    """Return True if a pydantic core schema runs more code than pydantic's.
+def _passive_field(field: Any) -> bool:
+    """Return True if pydantic checks and dumps a setting with its own code only."""
+    return (
+        field.default_factory is None
+        and field.discriminator is None
+        and all(_passive_marker(marker) for marker in field.metadata)
+        and _passive_type(field.annotation)
+    )
 
-    That's a validator or serializer function other than pydantic's own, or a
-    class other than one of Python's, pydantic's or Presidio's.
+
+def _passive_type(annotation: Any) -> bool:
+    """Return True if pydantic checks and dumps values of a type with its own code.
+
+    That's a scalar, ``Any``, a ``Literal``, a type of Python's that pydantic
+    handles itself, such as a date or a path, one of Presidio's own types, and
+    lists, mappings, tuples, sets and unions of these, with constraints such as
+    bounds and lengths. A validator, serializer, discriminator, enum or class of
+    other code isn't passive.
     """
-    if isinstance(schema, Mapping):
-        for key, value in schema.items():
-            if key == "function":
-                function = (
-                    value.get("function") if isinstance(value, Mapping) else value
-                )
-                if not _is_pydantic_module(getattr(function, "__module__", None) or ""):
-                    return True
-            elif key == "cls":
-                module = getattr(value, "__module__", None) or ""
-                if not (
-                    module.split(".")[0] in sys.stdlib_module_names
-                    or _is_pydantic_module(module)
-                    or _is_presidio_module(module)
-                ):
-                    return True
-            elif _schema_runs_code(value):
-                return True
-    elif isinstance(schema, (list, tuple)):
-        return any(_schema_runs_code(item) for item in schema)
+    if annotation is Any or annotation in _PASSIVE_TYPES:
+        return True
+    origin = typing.get_origin(annotation)
+    if origin is typing.Literal:
+        return True
+    arguments = typing.get_args(annotation)
+    if origin is typing.Annotated:
+        return _passive_type(arguments[0]) and all(
+            _passive_marker(marker) for marker in arguments[1:]
+        )
+    if origin in _PASSIVE_ORIGINS:
+        return all(
+            argument is Ellipsis or _passive_type(argument) for argument in arguments
+        )
+    return isinstance(annotation, type) and _is_presidio_module(
+        getattr(annotation, "__module__", None) or ""
+    )
+
+
+def _passive_marker(marker: Any) -> bool:
+    """Return True if a type's annotation constrains values without code of its own."""
+    kind = type(marker)
+    if kind is Strict:
+        return True
+    if kind.__module__ == "annotated_types":
+        return kind.__name__ in _PASSIVE_CONSTRAINTS
+    # Constraints such as a pattern, which pydantic keeps together.
+    return kind.__name__ == "_PydanticGeneralMetadata" and kind.__module__.startswith(
+        "pydantic."
+    )
+
+
+def _plain(value: Any, depth: int = 0) -> bool:
+    """Return True if a value is plain data, which runs no code when it's read.
+
+    That's what YAML gives: text, numbers, booleans, None, lists and mappings
+    with text keys, and also tuples, regex flags and Presidio's own models of
+    plain data. A value of another type may run code of its caller's, for
+    example when it's dumped.
+    """
+    if depth > _PLAIN_DEPTH:
+        return False
+    kind = type(value)
+    if kind in _PLAIN_SCALARS:
+        return True
+    if kind is dict:
+        return all(
+            type(key) is str and _plain(item, depth + 1) for key, item in value.items()
+        )
+    if kind in (list, tuple):
+        return all(_plain(item, depth + 1) for item in value)
+    if isinstance(value, BaseModel) and _is_presidio_module(kind.__module__):
+        # Read as stored: attributes of a model can run code.
+        stored = object.__getattribute__(value, "__dict__")
+        extra = object.__getattribute__(value, "__pydantic_extra__") or {}
+        return _plain(dict(stored), depth + 1) and _plain(dict(extra), depth + 1)
     return False
-
-
-def _is_pydantic_module(module: str) -> bool:
-    """Return True if a module is one of pydantic's."""
-    return module.split(".")[0] in ("pydantic", "pydantic_core")
 
 
 def _class_outside_presidio(entry: Any) -> Optional[type]:

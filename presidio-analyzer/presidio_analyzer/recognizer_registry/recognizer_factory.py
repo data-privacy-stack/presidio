@@ -90,6 +90,7 @@ class RecognizerFactory:
         supported_languages: Iterable[str],
         global_regex_flags: Optional[int],
         strict: bool = False,
+        name_entries: bool = True,
     ) -> List[RecognizerSpec]:
         """Turn registry entries into specs, without building any recognizer.
 
@@ -116,6 +117,9 @@ class RecognizerFactory:
             that don't set their own. None leaves each its own flags.
         :param strict: Whether a predefined entry's ``supported_language``,
             which doesn't choose its languages, raises instead of warning.
+        :param name_entries: Whether messages name an entry by its name. Without
+            it, they name the entry's class only, for a name that a class's own
+            code may have made of a configured value.
         :return: The specs.
         :raises TypeError: If an entry is neither a mapping nor a class name.
         :raises ValueError: If ``global_regex_flags`` can't be used to compile a
@@ -133,10 +137,14 @@ class RecognizerFactory:
         specs = []
         for entry in predefined:
             specs.extend(
-                _predefined_specs(entry, languages, global_regex_flags, strict)
+                _predefined_specs(
+                    entry, languages, global_regex_flags, strict, name_entries
+                )
             )
         for entry in custom:
-            specs.extend(_custom_specs(entry, languages, global_regex_flags))
+            specs.extend(
+                _custom_specs(entry, languages, global_regex_flags, name_entries)
+            )
         return specs
 
     @staticmethod
@@ -233,6 +241,7 @@ def _predefined_specs(
     languages: List[str],
     global_regex_flags: Optional[int],
     strict: bool,
+    name_entries: bool = True,
 ) -> List[RecognizerSpec]:
     """Return the specs of a predefined entry (see create_specs)."""
     # Imported here: the configuration layer builds on the registry.
@@ -247,17 +256,18 @@ def _predefined_specs(
         return []
     attributes = _score_thresholds(entry)
     class_name = RecognizerListLoader.get_recognizer_name(entry)
-    pairs = _language_contexts(entry, languages, _subject(entry, class_name))
+    subject = _subject(entry if name_entries else {}, class_name)
+    pairs = _language_contexts(entry, languages, subject)
     if not pairs:
         return []
     recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
     RecognizerListLoader._validate_yaml_country_code(
         recognizer_conf=entry, recognizer_cls=recognizer_cls, recognizer_name=class_name
     )
-    _check_singular_language(entry, pairs, _subject(entry, class_name), strict)
+    _check_singular_language(entry, pairs, subject, strict)
 
     settings = {k: v for k, v in entry.items() if k not in _PREDEFINED_REGISTRY_ONLY}
-    _check_settings_to_build(recognizer_cls, settings, _subject(entry, class_name))
+    _check_settings_to_build(recognizer_cls, settings, subject)
     # An entry that selects its class with class_name and sets no name gets one
     # derived from the class and the model. One without class_name names its
     # class, so it has the class's name rather than one of its own.
@@ -273,7 +283,7 @@ def _predefined_specs(
         if own_flags is not None:
             _check_flags(
                 own_flags,
-                f"{_subject(entry, class_name)}: its regex flags can't be used to "
+                f"{subject}: its regex flags can't be used to "
                 "compile a regular expression.",
                 path=(recognizer_cls.REGEX_FLAGS_PARAMETER,),
             )
@@ -300,6 +310,7 @@ def _custom_specs(
     entry: Mapping[str, Any],
     languages: List[str],
     global_regex_flags: Optional[int],
+    name_entries: bool = True,
 ) -> List[RecognizerSpec]:
     """Return the specs of a custom entry (see create_specs)."""
     # Imported here: the configuration layer builds on the registry.
@@ -311,7 +322,7 @@ def _custom_specs(
     if not RecognizerListLoader.is_recognizer_enabled(entry):
         return []
     attributes = _score_thresholds(entry)
-    subject = _subject(entry, PatternRecognizer.__name__)
+    subject = _subject(entry if name_entries else {}, PatternRecognizer.__name__)
     settings = {k: v for k, v in entry.items() if k not in _CUSTOM_REGISTRY_ONLY}
     RecognizerListLoader._convert_supported_entities_to_entity(settings)
     own_flags = settings.get(PatternRecognizer.REGEX_FLAGS_PARAMETER)

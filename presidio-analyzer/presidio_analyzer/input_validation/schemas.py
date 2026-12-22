@@ -11,6 +11,7 @@ from presidio_analyzer.score_thresholds import (
 from . import validate_language_codes
 from .yaml_recognizer_models import (
     ADDITIONS,
+    SERIALIZER_WARNINGS,
     STRICT_REGISTRY,
     BaseRecognizerConfig,
     ContextAwareEnhancerConfig,
@@ -116,7 +117,10 @@ class ConfigurationValidator:
 
     @staticmethod
     def _registry_model(
-        config: Dict[str, Any], additions: bool = False, strict_registry: bool = False
+        config: Dict[str, Any],
+        additions: bool = False,
+        strict_registry: bool = False,
+        serializer_warnings: bool = True,
     ) -> RecognizerRegistryConfig:
         """Validate a registry configuration with the registry model.
 
@@ -124,18 +128,23 @@ class ConfigurationValidator:
         :param additions: Whether the configuration's recognizers are added to
             a registry (see :meth:`_validate_registry`).
         :param strict_registry: Whether that registry is strict.
+        :param serializer_warnings: Whether pydantic warns when it dumps an entry
+            given as a model, as it does when loading.
         :return: The validated configuration.
         :raises ValidationError: If the configuration isn't valid.
         """
+        context: Dict[str, Any] = {}
         if additions:
-            return RecognizerRegistryConfig.model_validate(
-                config, context={ADDITIONS: True, STRICT_REGISTRY: strict_registry}
-            )
+            context.update({ADDITIONS: True, STRICT_REGISTRY: strict_registry})
+        if not serializer_warnings:
+            context[SERIALIZER_WARNINGS] = False
+        if context:
+            return RecognizerRegistryConfig.model_validate(config, context=context)
         return RecognizerRegistryConfig(**config)
 
     @staticmethod
     def _registry_settings(
-        validated_config: RecognizerRegistryConfig,
+        validated_config: RecognizerRegistryConfig, serializer_warnings: bool = True
     ) -> Dict[str, Any]:
         """Return a validated registry configuration as a dictionary.
 
@@ -143,10 +152,12 @@ class ConfigurationValidator:
         which may raise, whatever its error points at.
 
         :param validated_config: The validated configuration.
+        :param serializer_warnings: Whether pydantic warns about a value that
+            doesn't match its type, as it does when loading.
         :return: The configuration, as a dictionary.
         """
         dumped_config = ConfigurationValidator._dump_recognizer_registry_configuration(
-            validated_config
+            validated_config, serializer_warnings
         )
         for recognizer in dumped_config["recognizers"]:
             if isinstance(recognizer, dict):
@@ -155,22 +166,26 @@ class ConfigurationValidator:
 
     @staticmethod
     def _dump_recognizer_registry_configuration(
-        validated_config: RecognizerRegistryConfig,
+        validated_config: RecognizerRegistryConfig, serializer_warnings: bool = True
     ) -> Dict[str, Any]:
         """Dump registry config while preserving recognizer-specific dump rules."""
         dumped_config = validated_config.model_dump(
-            exclude_unset=False, exclude={"recognizers"}
+            exclude_unset=False, exclude={"recognizers"}, warnings=serializer_warnings
         )
         dumped_config["recognizers"] = [
             recognizer
             if isinstance(recognizer, str)
-            else ConfigurationValidator._dump_recognizer_entry(recognizer)
+            else ConfigurationValidator._dump_recognizer_entry(
+                recognizer, serializer_warnings
+            )
             for recognizer in validated_config.recognizers
         ]
         return dumped_config
 
     @staticmethod
-    def _dump_recognizer_entry(recognizer: BaseRecognizerConfig) -> Dict[str, Any]:
+    def _dump_recognizer_entry(
+        recognizer: BaseRecognizerConfig, serializer_warnings: bool = True
+    ) -> Dict[str, Any]:
         """Dump one recognizer entry with the settings it sets.
 
         A constructor setting is dumped only when the entry sets it, so an
@@ -184,7 +199,7 @@ class ConfigurationValidator:
         unset = set(type(recognizer).recognizer_parameters) - (
             recognizer.model_fields_set
         )
-        entry = recognizer.model_dump(exclude=unset)
+        entry = recognizer.model_dump(exclude=unset, warnings=serializer_warnings)
         if "score_thresholds" in recognizer.model_fields_set:
             entry.setdefault("score_thresholds", None)
         else:

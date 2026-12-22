@@ -1,22 +1,28 @@
 """validate_registry_config checks a configuration as loading it would, unbuilt."""
 
 from pathlib import Path
-from typing import Annotated
+import enum
+import warnings
+from typing import Annotated, Any, List, Literal, Optional, Union
 
 import pytest
 import yaml
 from pydantic import (
     AfterValidator,
     BaseModel,
+    Discriminator,
+    Field,
     PlainSerializer,
+    Tag,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 import presidio_analyzer
-from presidio_analyzer import AnalyzerEngine, PatternRecognizer
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer
 from presidio_analyzer.chunkers import TextChunkerProvider
 from presidio_analyzer.input_validation import (
     BaseRecognizerConfig,
@@ -201,13 +207,72 @@ class NameMakingRecognizer(KeyMakingRecognizer):
 class PlainRequiredRecognizer(PatternRecognizer):
     """Requires a code, and brings no code of its own to its settings."""
 
-    def __init__(self, code: str, name=None, supported_language="en"):
+    def __init__(
+        self,
+        code: str,
+        patterns: Optional[List[Pattern]] = None,
+        context: Optional[List[str]] = None,
+        name=None,
+        supported_language="en",
+    ):
         super().__init__(
             supported_entity="REFERENCE",
+            patterns=patterns,
             deny_list=[code],
+            context=context,
             name=name,
             supported_language=supported_language,
         )
+
+
+class TextAnnotatedRecognizer(PatternRecognizer):
+    """Annotations written as text, one of them naming what isn't imported."""
+
+    def __init__(
+        self,
+        ratio: "float" = 0.5,
+        unresolved: "NotImportedAtRuntime" = None,  # noqa: F821
+        name=None,
+        supported_language="en",
+    ):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class FirstBackend(BaseModel):
+    kind: Literal["first"]
+
+
+class SecondBackend(BaseModel):
+    kind: Literal["second"]
+
+
+class BackendSettings(BaseModel):
+    backend: Annotated[Union[FirstBackend, SecondBackend], Field(discriminator="kind")]
+
+
+class LookupMode(enum.Enum):
+    """Looks a value up when it isn't a mode, repeating it in the error."""
+
+    KNOWN = "known"
+
+    @classmethod
+    def _missing_(cls, value):
+        raise RuntimeError(f"Unknown mode {value}")
+
+
+class EntityThresholds(BaseModel):
+    """Score thresholds of the caller's own, which dump their entity as a key."""
+
+    entity: str
+
+    @model_serializer
+    def as_thresholds(self):
+        return {self.entity: "high"}
 
 
 class RuledRequiredRules(BaseModel):
@@ -750,6 +815,106 @@ def test_message_about_an_entry_is_shown_unless_its_class_brings_code(
     errors = validate_registry_config(registry({"name": class_name}))
 
     assert errors == [ConfigError(path, "missing_setting", message)]
+
+
+@pytest.mark.parametrize(
+    "class_name, annotation, value, errors",
+    [
+        (
+            "OtherModelSettingRecognizer",
+            Annotated[Any, AfterValidator(BackendSettings.model_validate)],
+            {"backend": {"kind": SENTINEL}},
+            [(("recognizers", 0, "setting", "backend"), "union_tag_invalid")],
+        ),
+        (
+            "DiscriminatedSettingRecognizer",
+            Annotated[
+                Union[Annotated[str, Tag("text")], Annotated[int, Tag("number")]],
+                Discriminator({"known": "text"}.__getitem__),
+            ],
+            SENTINEL,
+            [(("recognizers", 0), "value_error")],
+        ),
+        (
+            "EnumSettingRecognizer",
+            LookupMode,
+            SENTINEL,
+            [(("recognizers", 0), "value_error")],
+        ),
+    ],
+    ids=["validator-of-another-model", "discriminator", "enum"],
+)
+def test_entry_whose_setting_runs_code_of_its_class_is_reported_without_messages(
+    class_name, annotation, value, errors
+):
+    def __init__(self, setting=None, name=None, supported_language="en"):
+        PatternRecognizer.__init__(
+            self,
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+    __init__.__annotations__ = {"setting": annotation}
+    recognizer_cls = type(class_name, (PatternRecognizer,), {"__init__": __init__})
+
+    assert validate_registry_config(
+        registry({"name": recognizer_cls.__name__, "setting": value})
+    ) == [ConfigError(path, code, UNSHOWN) for path, code in errors]
+
+
+def test_warning_doesnt_name_an_entry_by_a_name_its_class_made():
+    with pytest.warns(DeprecationWarning) as caught:
+        validate_registry_config(
+            registry(
+                {
+                    "name": "first",
+                    "class_name": "NameMakingRecognizer",
+                    "feature": SENTINEL,
+                    "supported_language": "es",
+                }
+            )
+        )
+
+    assert [str(warning.message) for warning in caught] == [
+        "A NameMakingRecognizer entry sets 'supported_language', which a "
+        "predefined entry doesn't use: it's built for each language of the "
+        "registry configuration. List its languages in 'supported_languages' "
+        "instead. This is deprecated; set strict: true in the registry "
+        "configuration to reject it now."
+    ]
+
+
+def test_strict_model_holding_a_value_of_another_type_warns_without_it():
+    phone = derive_config_model(PhoneRecognizer)(name="PhoneRecognizer")
+    phone.leniency = SENTINEL  # Assigning isn't validated.
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        errors = validate_registry_config(registry(phone, strict=True))
+
+    assert errors == [
+        ConfigError(
+            ("recognizers", 0, "leniency"),
+            "int_parsing",
+            "Input should be a valid integer, unable to parse string as an integer",
+        )
+    ]
+    assert [str(w.message) for w in caught if SENTINEL in str(w.message)] == []
+
+
+def test_value_of_the_callers_own_type_is_reported_without_messages():
+    errors = validate_registry_config(
+        registry(
+            {
+                "name": "EmailRecognizer",
+                "score_thresholds": EntityThresholds(entity=SENTINEL),
+            }
+        )
+    )
+
+    assert errors == [ConfigError(("recognizers", 0), "score_threshold", UNSHOWN)]
 
 
 def test_recognizers_that_a_class_names_with_a_value_are_reported_unnamed():
@@ -1682,6 +1847,9 @@ def test_configuration_that_fails_to_load_fails_validation(
         pytest.param(
             yaml.safe_load(SHIPPED.read_text(encoding="utf-8")),
             id="shipped-configuration",
+        ),
+        pytest.param(
+            registry("TextAnnotatedRecognizer"), id="annotations-written-as-text"
         ),
     ],
 )

@@ -473,14 +473,15 @@ class RecognizerListLoader:
                 safe_message="country_code must be a non-empty string.",
             )
 
-        normalized_yaml = yaml_country.strip().lower()
+        # The str methods themselves: a subclass of str can override them.
+        normalized_yaml = str.lower(str.strip(yaml_country))
         # Read the ClassVar directly. ``country_code()`` is now an instance
         # method (custom recognizers can carry a tag without subclassing),
         # so we can't call it on the class — but the class attribute is
         # still the canonical declaration for predefined recognizers.
         raw_class_code = getattr(recognizer_cls, "COUNTRY_CODE", None)
         cls_country = (
-            raw_class_code.lower() if isinstance(raw_class_code, str) else None
+            str.lower(raw_class_code) if isinstance(raw_class_code, str) else None
         )
 
         if cls_country is None:

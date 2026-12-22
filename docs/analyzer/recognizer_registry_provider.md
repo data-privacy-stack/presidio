@@ -366,11 +366,12 @@ Each error has a `path` to the problem, such as `("recognizers", 0,
 kind of problem, such as `unknown_key`, and a `message` that says how to fix
 it. Messages name keys, and an entry by its name, but no other configured
 values. For an entry of a recognizer class that brings code of its own to its
-settings, such as a `CONFIG_MODEL` or a validator or serializer on one of its
-constructor's parameters, errors have their path and code but no message,
-since that code may repeat a value, or make a key or a name of one: loading the
-configuration shows the messages. Other classes of your own get the same
-messages as Presidio's. Every entry is checked,
+settings, such as a `CONFIG_MODEL`, or a validator, serializer, enum or class of
+its own as the type of one of its constructor's parameters, and for an entry
+given values that aren't plain data, errors have their path and code but no
+message, since that code may repeat a value, or make a key or a name of one:
+loading the configuration shows the messages. Other classes of your own get the
+same messages as Presidio's. Every entry is checked,
 so the problems of different entries are reported together. `strict=True`
 checks the configuration as `strict: true` would. By default the
 configuration's own `strict` applies, and what loading only warns about, such

@@ -51,6 +51,10 @@ ADDITIONS = "additions"
 #: The validation context key that makes additions strict: the registry they're
 #: added to is strict (``RecognizerRegistry.strict``).
 STRICT_REGISTRY = "strict_registry"
+#: The validation context key that turns off pydantic's warnings when an entry
+#: given as a model is dumped, which can repeat a value it holds. Validation
+#: without loading sets it to False.
+SERIALIZER_WARNINGS = "serializer_warnings"
 
 #: The type of the context words of an entry or of one of its languages, kept in
 #: one place.
@@ -653,7 +657,9 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
         if "text_chunker" in result and isinstance(
             self.text_chunker, TextChunkerConfig
         ):
-            result["text_chunker"] = self.text_chunker.model_dump(exclude_none=True)
+            result["text_chunker"] = self.text_chunker.model_dump(
+                exclude_none=True, warnings=kwargs.get("warnings", True)
+            )
         return result
 
 
@@ -740,7 +746,9 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
         if "text_chunker" in result and isinstance(
             self.text_chunker, TextChunkerConfig
         ):
-            result["text_chunker"] = self.text_chunker.model_dump(exclude_none=True)
+            result["text_chunker"] = self.text_chunker.model_dump(
+                exclude_none=True, warnings=kwargs.get("warnings", True)
+            )
         return result
 
 
@@ -1111,7 +1119,9 @@ class RecognizerRegistryConfig(BaseModel):
                 # Validated again from what it sets, nulls included, so that
                 # strict applies to an entry built in Python as well.
                 recognizer = recognizer.model_dump(
-                    exclude_unset=True, exclude_none=False
+                    exclude_unset=True,
+                    exclude_none=False,
+                    warnings=context.get(SERIALIZER_WARNINGS, True),
                 )
             elif isinstance(recognizer, CustomRecognizerConfig) and not additions:
                 # Built in Python, perhaps for additions, which skip these rules.
