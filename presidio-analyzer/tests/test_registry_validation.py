@@ -3,7 +3,7 @@
 from pathlib import Path
 import enum
 import warnings
-from typing import Annotated, Any, ClassVar, List, Literal, Optional, Union
+from typing import Annotated, Any, ClassVar, Dict, List, Literal, Optional, Union
 
 import pytest
 import yaml
@@ -34,6 +34,9 @@ from presidio_analyzer.input_validation import (
     PredefinedRecognizerConfig,
     derive_config_model,
     validate_registry_config,
+)
+from presidio_analyzer.input_validation.recognizer_configuration import (
+    custom_config_model,
 )
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
     TextChunkerConfig,
@@ -983,6 +986,148 @@ def test_model_holding_a_value_of_the_callers_own_is_told_alike_each_time():
     ]
 
     assert results == [[ConfigError(("recognizers", 0), "country_code", UNSHOWN)]] * 16
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["not-strict", "strict"])
+def test_error_that_pydantic_raises_applying_a_constraint_is_reported_unshown(strict):
+    class ConstrainedUnionRecognizer(PatternRecognizer):
+        def __init__(
+            self,
+            level: Annotated[Union[int, str], Field(ge=-1)] = 0,
+            name=None,
+            supported_language="en",
+        ):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    # Renamed for each case: the lookup by name could find the other case's.
+    ConstrainedUnionRecognizer.__name__ += "Strict" if strict else ""
+    errors = validate_registry_config(
+        registry(
+            {"name": ConstrainedUnionRecognizer.__name__, "level": SENTINEL},
+            strict=strict,
+        )
+    )
+
+    assert errors == [ConfigError(("recognizers", 0), "value_error", UNSHOWN)]
+
+
+def test_top_level_value_of_the_callers_own_is_reported_without_messages():
+    class Countries:
+        def __iter__(self):
+            yield "us"
+            raise ValueError(f"cannot resolve {SENTINEL}")
+
+    errors = validate_registry_config(
+        registry("CreditCardRecognizer", supported_countries=Countries())
+    )
+
+    assert errors == [ConfigError(("supported_countries",), "iteration_error", UNSHOWN)]
+
+
+def test_custom_entry_whose_name_isnt_text_isnt_named():
+    entry = custom_config_model().model_construct(
+        name={"reference": SENTINEL},
+        supported_entity="REFERENCE",
+        deny_list=["REF1234"],
+    )
+
+    assert validate_registry_config({"recognizers": [entry]}) == [
+        ConfigError(
+            ("recognizers", 0),
+            "value_error",
+            "Language configuration missing for custom recognizer: Either specify "
+            "'supported_languages' on the recognizer or provide global "
+            "'supported_languages' in the registry configuration.",
+        )
+    ]
+
+
+def test_bare_name_of_a_class_whose_rules_cant_be_derived_validates_as_it_loads():
+    class FieldsRules(BaseModel):
+        reference: str = ""
+
+    class FieldsRulesRecognizer(PatternRecognizer):
+        CONFIG_MODEL = FieldsRules
+
+        def __init__(self, name=None, supported_language="en"):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    config = registry("FieldsRulesRecognizer")
+
+    assert validate_registry_config(config) == []
+    RecognizerRegistryProvider(
+        registry_configuration=config
+    ).create_recognizer_registry()
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["not-strict", "strict"])
+def test_model_with_a_dump_of_its_own_warns_without_its_values(strict):
+    class OwnDumpModel(derive_config_model(HuggingFaceNerRecognizer)):
+        def model_dump(self, *args, **kwargs):
+            return super().model_dump(*args, **kwargs)
+
+    model = OwnDumpModel(name="HuggingFaceNerRecognizer", model_name="example/model")
+    model.model_name = 1234567  # Assigning isn't validated.
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        validate_registry_config(registry(model, strict=strict))
+
+    assert [str(w.message) for w in caught if "1234567" in str(w.message)] == []
+
+
+def test_rule_of_a_class_that_changes_the_entry_changes_neither_it_nor_its_paths():
+    class LabelChangingRules(BaseModel):
+        @model_validator(mode="before")
+        @classmethod
+        def add_label(cls, data):
+            if isinstance(data, dict) and isinstance(data.get("label_mapping"), dict):
+                data["label_mapping"][data.get("reference")] = 0
+            return data
+
+    class LabelChangingRecognizer(PatternRecognizer):
+        CONFIG_MODEL = LabelChangingRules
+
+        def __init__(
+            self,
+            label_mapping: Optional[Dict[str, str]] = None,
+            reference: str = "",
+            name=None,
+            supported_language="en",
+        ):
+            super().__init__(
+                supported_entity="REFERENCE",
+                deny_list=["REF1234"],
+                name=name,
+                supported_language=supported_language,
+            )
+
+    entry = {
+        "name": "LabelChangingRecognizer",
+        "reference": SENTINEL,
+        "label_mapping": {"PERSON": "PERSON"},
+    }
+
+    errors = validate_registry_config(registry(entry))
+
+    assert errors == [
+        ConfigError(
+            ("recognizers", 0, "label_mapping"),
+            "string_type",
+            "Input should be a valid string",
+        )
+    ]
+    assert entry["label_mapping"] == {"PERSON": "PERSON"}
 
 
 def test_warning_doesnt_name_an_entry_by_a_name_its_class_made():

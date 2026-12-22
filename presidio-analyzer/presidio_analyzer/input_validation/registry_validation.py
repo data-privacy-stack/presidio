@@ -8,6 +8,7 @@ configuration would load. It builds no recognizer, so it loads no model, reads
 no file that an entry names and calls no service.
 """
 
+import copy
 import datetime
 import decimal
 import inspect
@@ -309,6 +310,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         and not isinstance(languages, (str, bytes, Mapping))
         and len(languages) == 0
     )
+    # pydantic's message about a value of the caller's own may repeat what its
+    # own code raised.
+    root_shown = _plain(others)
     root_errors: List[ConfigError] = []
     entry_errors: List[Tuple[int, ConfigError]] = []
     validated: Optional[Dict[str, Any]] = None
@@ -347,12 +351,18 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 # such as for a CONFIG_MODEL it can't take, is raised, as loading
                 # raises it, and every error while the entry is checked comes
                 # from its rules.
-                derive_config_model(outside)
+                try:
+                    derive_config_model(outside)
+                except Exception:
+                    if not isinstance(entry, str):
+                        raise
+                    # Loading takes a bare name as it is, without a model.
+                    candidate, outside = entry, None
             by_presidio = (outside is None or not _runs_code(outside)) and _plain(
                 candidate
             )
         result, errors = _parsed(
-            others, candidate, index, isinstance(entry, str), by_presidio
+            others, candidate, index, isinstance(entry, str), by_presidio, root_shown
         )
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
@@ -374,7 +384,7 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     if validated is None:
         # No entry is valid, so the configuration's own keys are checked with an
         # NLP recognizer's name, which the registry takes as it is.
-        validated, errors = _parsed(others, _NLP_RECOGNIZER, 0, True, True)
+        validated, errors = _parsed(others, _NLP_RECOGNIZER, 0, True, True, root_shown)
         root_errors.extend(error for error in errors if error not in root_errors)
 
     loaded = []
@@ -388,6 +398,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             for index, entry, nlp_name, bare, by_presidio in parsed:
                 if nlp_name:
                     continue
+                if isinstance(entry, str):
+                    # A bare name, taken as it is (see above).
+                    entry = {"name": entry, "type": "predefined"}
                 specs, errors = _specs(entry, index, languages, validated, by_presidio)
                 entry_errors.extend(
                     (index, _at_entry(error, index) if bare else error)
@@ -441,6 +454,7 @@ def _parsed(
     index: int,
     bare: bool,
     by_presidio: bool,
+    root_shown: bool = True,
 ) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
     """Validate one entry with the configuration's other keys, as the provider does.
 
@@ -448,7 +462,45 @@ def _parsed(
         reported at the entry rather than at keys it doesn't have.
     :param by_presidio: Whether only Presidio's and pydantic's code checks and
         serializes the entry (see :func:`_runs_code` and :func:`_model_runs_code`).
+    :param root_shown: Whether the configuration's other keys hold plain data,
+        so that the messages about them are shown.
     :return: The validated configuration, or None, and the errors.
+    """
+    configuration = {**others, _RECOGNIZERS: [entry]}
+    # A copy is checked, so that a class's own rules change neither the
+    # caller's entry nor the keys that its errors are located by.
+    checked = (
+        {**others, _RECOGNIZERS: [copy.deepcopy(entry)]}
+        if type(entry) is dict and _plain(entry)
+        else configuration
+    )
+    with warnings.catch_warnings():
+        # pydantic's warning about a value that a dump doesn't expect repeats
+        # it, also from a dump of a class's own, which quiet_dump leaves as it is.
+        warnings.filterwarnings(
+            "ignore", message="Pydantic serializer warnings", category=UserWarning
+        )
+        return _parsed_quietly(
+            others, entry, index, bare, by_presidio, root_shown, configuration, checked
+        )
+
+
+def _parsed_quietly(
+    others: Mapping[str, Any],
+    entry: Any,
+    index: int,
+    bare: bool,
+    by_presidio: bool,
+    root_shown: bool,
+    configuration: Dict[str, Any],
+    checked: Dict[str, Any],
+) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
+    """Validate one entry as :func:`_parsed` does, and return what it returns.
+
+    :param configuration: The configuration with the entry as the caller gave
+        it, which errors are located in.
+    :param checked: The configuration that's validated, with a copy of the
+        entry if it's plain data.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation import ConfigurationValidator
@@ -456,10 +508,9 @@ def _parsed(
         BaseRecognizerConfig,
     )
 
-    configuration = {**others, _RECOGNIZERS: [entry]}
     try:
         model = ConfigurationValidator._registry_model(
-            configuration, serializer_warnings=False
+            checked, serializer_warnings=False
         )
     except ValidationError as error:
         # A model is validated by what it sets, so its errors are found there
@@ -475,18 +526,19 @@ def _parsed(
                 pass
             else:
                 configuration = {**others, _RECOGNIZERS: [dumped]}
-        errors = _parse_errors(configuration, index, error, by_presidio)
+        errors = _parse_errors(configuration, index, error, by_presidio, root_shown)
         if bare:
             errors = [
                 _at_entry(e, index) if e.path[:1] == (_RECOGNIZERS,) else e
                 for e in errors
             ]
         return None, errors
-    except Exception:
-        # For a class outside Presidio, raised by its rules, which pydantic
-        # doesn't turn into an error line; its message may repeat a configured
-        # value. Loading raises it as well.
-        if by_presidio:
+    except Exception as error:
+        # Raised by code other than Presidio's, such as a class's own rules, or
+        # pydantic applying a constraint to a type it doesn't handle itself: an
+        # error that pydantic doesn't make an error line of, whose message may
+        # repeat a configured value. Loading raises it as well.
+        if by_presidio and _raised_in_presidio(error):
             raise
         return None, [
             ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
@@ -504,7 +556,7 @@ def _parsed(
             if not by_presidio:
                 # Presidio's message may describe what the class's code made.
                 message, path = _UNSHOWN_MESSAGE, ()
-        elif by_presidio:
+        elif by_presidio and _raised_in_presidio(error):
             raise
         else:
             code, message, path = "value_error", _UNSHOWN_MESSAGE, ()
@@ -870,6 +922,7 @@ def _parse_errors(
     index: Optional[int],
     validation: Optional[ValidationError],
     by_presidio: bool = True,
+    root_shown: bool = True,
 ) -> List[ConfigError]:
     """Return the errors of validating a configuration with the registry model.
 
@@ -882,6 +935,8 @@ def _parse_errors(
         serializes that entry. If not, its class's own code may have put a
         configured value in an error, or made a key of one, so an error in the
         entry is given without its message or details, and at keys the entry has.
+    :param root_shown: Whether the configuration's other keys hold plain data;
+        if not, their errors are given without their messages.
     """
     if validation is None:
         # Imported here: the registry imports the configuration layer.
@@ -913,7 +968,7 @@ def _parse_errors(
                     ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
                 )
                 continue
-        shown = by_presidio or location[:1] != (_RECOGNIZERS,)
+        shown = by_presidio if location[:1] == (_RECOGNIZERS,) else root_shown
         if not shown:
             location = _present_path(location, configuration)
         code, message, path = _line_reported(line, shown)
@@ -1008,6 +1063,20 @@ def _reported(error: BaseException) -> Tuple[str, str, ConfigPath]:
     if isinstance(error, ConfigValidationError):
         return error.code, error.safe_message, error.path
     return "value_error", str(error), ()
+
+
+def _raised_in_presidio(error: BaseException) -> bool:
+    """Return True if Presidio's own code raised an error, wherever it was called.
+
+    An error that code other than Presidio's raises, such as pydantic applying a
+    constraint, can repeat a configured value.
+    """
+    traceback = error.__traceback__
+    if traceback is None:
+        return False
+    while traceback.tb_next is not None:
+        traceback = traceback.tb_next
+    return _is_presidio_module(traceback.tb_frame.f_globals.get("__name__", ""))
 
 
 def _raised_by_presidio(error: BaseException) -> bool:
@@ -1267,10 +1336,10 @@ def _present_path(path: ConfigPath, data: Any) -> ConfigPath:
     kept: List[Any] = []
     current = data
     for part in path:
-        if isinstance(current, Mapping) and part in current:
+        if type(current) is dict and part in current:
             current = current[part]
         elif (
-            isinstance(current, (list, tuple))
+            type(current) in (list, tuple)
             and isinstance(part, int)
             and -len(current) <= part < len(current)
         ):

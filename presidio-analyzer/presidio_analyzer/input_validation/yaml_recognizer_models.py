@@ -1070,9 +1070,15 @@ class RecognizerRegistryConfig(BaseModel):
             if not recognizer.supported_language and not recognizer.supported_languages:
                 # If no language config on recognizer, we need global languages
                 if not self.supported_languages:
+                    # A model built without validation can hold any name.
+                    named = (
+                        f" '{recognizer.name}'"
+                        if isinstance(recognizer.name, str)
+                        else ""
+                    )
                     raise ValueError(
-                        f"Language configuration missing for custom recognizer "
-                        f"'{recognizer.name}': "
+                        f"Language configuration missing for custom recognizer"
+                        f"{named}: "
                         "Either specify 'supported_languages' "
                         "on the recognizer or provide "
                         "global 'supported_languages' in the "
