@@ -193,6 +193,7 @@ def validate_recognizer_entry(
     strict: bool,
     reject_set_unknown_keys: bool = False,
     additions: bool = False,
+    named: bool = True,
 ) -> BaseRecognizerConfig:
     """Validate a registry entry with the model derived for its recognizer.
 
@@ -214,6 +215,9 @@ def validate_recognizer_entry(
         its constructor did when they reached it.
     :param additions: Whether the entry's recognizer is added to a registry,
         rather than making one up (see ``RecognizerRegistryConfig``).
+    :param named: Whether the warning about unknown keys names them and the
+        entry. Code of the entry's own, such as a mapping of the caller's, may
+        have made them of configured values.
     :return: The validated entry.
     :raises ValueError: If a key isn't text, if a strict registry's entry has
         an unknown key, or if the entry isn't valid for its model.
@@ -237,10 +241,19 @@ def validate_recognizer_entry(
                 path=(set_keys[0],),
             )
     if unknown and not passes_through:
+        opening = (
+            _unknown_keys_message(model, entry, unknown)
+            if named
+            else (
+                f"An entry of {model.recognizer_class.__name__} sets keys that it "
+                "doesn't take. They aren't named, because code of the entry's own "
+                "may make keys of configured values."
+            )
+        )
         message = (
-            f"{_unknown_keys_message(model, entry, unknown)} These keys are "
-            "ignored. Unknown keys will be rejected in the next major release; "
-            "set strict: true in the registry configuration to reject them now."
+            f"{opening} These keys are ignored. Unknown keys will be rejected in "
+            "the next major release; set strict: true in the registry "
+            "configuration to reject them now."
         )
         warnings.warn(message, DeprecationWarning, stacklevel=2)
         logger.warning(message)

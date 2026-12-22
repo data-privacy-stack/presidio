@@ -55,6 +55,11 @@ STRICT_REGISTRY = "strict_registry"
 #: given as a model is dumped, which can repeat a value it holds. Validation
 #: without loading sets it to False.
 SERIALIZER_WARNINGS = "serializer_warnings"
+#: The validation context key that keeps a warning about an entry from naming
+#: its keys or its name, which code of the entry's own may have made of a
+#: configured value. Validation without loading sets it to False for such
+#: entries.
+NAMED_WARNINGS = "named_warnings"
 
 
 def quiet_dump(model: BaseModel, warnings: bool) -> Dict[str, Any]:
@@ -1239,6 +1244,7 @@ class RecognizerRegistryConfig(BaseModel):
                             not_a_dict and recognizer_type == "predefined"
                         ),
                         additions=additions,
+                        named=context.get(NAMED_WARNINGS, True),
                     )
                 )
                 continue

@@ -11,6 +11,7 @@ from presidio_analyzer.score_thresholds import (
 from . import validate_language_codes
 from .yaml_recognizer_models import (
     ADDITIONS,
+    NAMED_WARNINGS,
     SERIALIZER_WARNINGS,
     STRICT_REGISTRY,
     BaseRecognizerConfig,
@@ -122,6 +123,7 @@ class ConfigurationValidator:
         additions: bool = False,
         strict_registry: bool = False,
         serializer_warnings: bool = True,
+        named_warnings: bool = True,
     ) -> RecognizerRegistryConfig:
         """Validate a registry configuration with the registry model.
 
@@ -131,6 +133,8 @@ class ConfigurationValidator:
         :param strict_registry: Whether that registry is strict.
         :param serializer_warnings: Whether pydantic warns when it dumps an entry
             given as a model, as it does when loading.
+        :param named_warnings: Whether a warning about an entry names its keys
+            and its name, as it does when loading.
         :return: The validated configuration.
         :raises ValidationError: If the configuration isn't valid.
         """
@@ -139,6 +143,8 @@ class ConfigurationValidator:
             context.update({ADDITIONS: True, STRICT_REGISTRY: strict_registry})
         if not serializer_warnings:
             context[SERIALIZER_WARNINGS] = False
+        if not named_warnings:
+            context[NAMED_WARNINGS] = False
         if context:
             return RecognizerRegistryConfig.model_validate(config, context=context)
         return RecognizerRegistryConfig(**config)

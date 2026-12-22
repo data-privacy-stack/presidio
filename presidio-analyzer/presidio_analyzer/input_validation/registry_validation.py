@@ -8,14 +8,16 @@ configuration would load. It builds no recognizer, so it loads no model, reads
 no file that an entry names and calls no service.
 """
 
-import copy
+import dataclasses
 import datetime
 import decimal
+import enum
 import inspect
 import logging
 import os
 import pathlib
 import re
+import sys
 import types
 import typing
 import uuid
@@ -109,6 +111,24 @@ _PLAIN_SCALARS = frozenset(
         re.RegexFlag,
     }
 )
+# Values that pydantic compares a value with, in a constraint, with its own code.
+_PASSIVE_VALUES = frozenset(
+    {
+        str,
+        int,
+        float,
+        bool,
+        type(None),
+        bytes,
+        decimal.Decimal,
+        datetime.date,
+        datetime.datetime,
+        datetime.time,
+        datetime.timedelta,
+        re.Pattern,
+    }
+)
+_LITERAL_VALUES = frozenset({str, int, bool, type(None), bytes})
 # Deeper than YAML nests a configuration.
 _PLAIN_DEPTH = 100
 # Said of recognizers that can't be told apart, when a class's own code names
@@ -122,7 +142,6 @@ _KEYWORD_KINDS = (
     inspect.Parameter.POSITIONAL_OR_KEYWORD,
     inspect.Parameter.KEYWORD_ONLY,
 )
-_VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 # pydantic's built-in error types, and those that a rule's own exception makes.
 _PYDANTIC_TYPES = frozenset(typing.get_args(ErrorType))
 _CUSTOM_RULE_TYPES = frozenset({"value_error", "assertion_error"})
@@ -166,7 +185,10 @@ def validate_registry_config(
     error; one that a recognizer gives as it's built isn't. A file that can't
     be read is an error too, where the provider would load its default
     recognizers instead. A dictionary is checked as a complete configuration,
-    without the defaults filling in the keys it leaves out.
+    without the defaults filling in the keys it leaves out. Like loading, it
+    doesn't bound memory or time, for example for YAML aliases that a setting
+    repeats or a regular expression with nested counted repeats: check a
+    configuration from a source you don't trust within limits of your own.
 
     :param path_or_dict: The path of a YAML configuration file, or the
         configuration as a dictionary.
@@ -182,9 +204,18 @@ def validate_registry_config(
     if strict is not None:
         configuration["strict"] = strict
     entries = configuration.get(_RECOGNIZERS)
+    if isinstance(entries, list) and type(entries) is not list:
+        # Read as the registry reads it, by iterating it, which runs its own code.
+        try:
+            configuration[_RECOGNIZERS] = entries = list(entries)
+        except Exception:
+            return [ConfigError((_RECOGNIZERS,), "iteration_error", _UNSHOWN_MESSAGE)]
     if not isinstance(entries, list) or not entries:
         # The registry model reports what's wrong with the list, if anything.
-        return _deduplicated(_parse_errors(configuration, None, None))
+        others = {k: v for k, v in configuration.items() if k != _RECOGNIZERS}
+        return _deduplicated(
+            _parse_errors(configuration, None, None, root_shown=_plain(others))
+        )
     return _deduplicated(_check(configuration, entries))
 
 
@@ -296,30 +327,81 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         for key in configuration
         if key not in keys
     ]
-    # Read once: each entry is checked with them.
-    others = {
-        key: list(value) if isinstance(value, Iterator) else value
-        for key, value in configuration.items()
-        if key != _RECOGNIZERS and key in keys
+    root_errors: List[ConfigError] = []
+    # Checked on a copy of the configuration's plain containers, so that a
+    # class's own rules change neither the caller's configuration nor the keys
+    # that errors are located by. A value that entries share stays shared, as
+    # it is when the configuration loads.
+    try:
+        working = _copy_containers(configuration)
+    except RecursionError:
+        return [ConfigError((), "value_error", "The configuration is nested too deep.")]
+    working_entries = working[_RECOGNIZERS]
+    others = {}
+    for key, value in working.items():
+        if key == _RECOGNIZERS or key not in keys:
+            continue
+        if isinstance(value, Iterator):
+            # Read once: each entry is checked with it.
+            try:
+                value = list(value)
+            except Exception:
+                # Its own error may repeat a value of the caller's.
+                root_errors.append(
+                    ConfigError((key,), "iteration_error", _UNSHOWN_MESSAGE)
+                )
+                continue
+        others[key] = value
+    # Errors are located in the caller's values, which no rule changes.
+    located_others = {
+        key: value if isinstance(configuration[key], Iterator) else configuration[key]
+        for key, value in others.items()
     }
-    # Without a language, a bare class name loads nothing, so the registry
-    # doesn't look it up.
-    languages = others.get("supported_languages")
-    loads_a_language = not (
-        isinstance(languages, Collection)
-        and not isinstance(languages, (str, bytes, Mapping))
-        and len(languages) == 0
-    )
+    trusted = []
+    for entry in entries:
+        # Values of the caller's that aren't plain data can run code of theirs.
+        # An entry given as a model is taken as the registry takes it: as it
+        # is, or by what it sets under strict.
+        if isinstance(entry, BaseRecognizerConfig):
+            by_presidio = not _model_runs_code(entry) and _plain(entry)
+        elif isinstance(entry, str):
+            # Taken as it is, as the registry takes it.
+            by_presidio = True
+        elif isinstance(entry, Mapping):
+            outside = _class_outside_presidio(entry)
+            if outside is not None:
+                # Built first, so that an error Presidio raises about the class,
+                # such as for a CONFIG_MODEL it can't take, is raised, as loading
+                # raises it, and every error while the entry is checked comes
+                # from its rules. pydantic makes an error of a ValueError, as the
+                # entry is checked.
+                try:
+                    derive_config_model(outside)
+                except (ValueError, AssertionError):
+                    pass
+            by_presidio = (outside is None or not _runs_code(outside)) and _plain(entry)
+        else:
+            # Rejected by its type, without running code of its own.
+            by_presidio = True
+        trusted.append(by_presidio)
+    # A class's own code can change what its entry shares with other entries, or
+    # with the configuration's own keys, such as a list that YAML repeats through
+    # an alias, and Presidio's checks of those then describe what it made.
+    changed: Set[int] = set()
+    for index, by_presidio in enumerate(trusted):
+        if not by_presidio:
+            changed |= _containers(working_entries[index])
+    trusted = [
+        by_presidio and not (_containers(working_entries[index]) & changed)
+        for index, by_presidio in enumerate(trusted)
+    ]
     # pydantic's message about a value of the caller's own may repeat what its
     # own code raised.
-    root_shown = _plain(others)
-    root_errors: List[ConfigError] = []
+    root_shown = _plain(others) and not (_containers(others) & changed)
     entry_errors: List[Tuple[int, ConfigError]] = []
     validated: Optional[Dict[str, Any]] = None
     parsed = []
     for index, entry in enumerate(entries):
-        # An entry given as a model is taken as the registry takes it: as it is,
-        # or by what it sets under strict.
         if not isinstance(entry, (str, Mapping, BaseRecognizerConfig)):
             entry_errors.append(
                 (
@@ -333,36 +415,19 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                 )
             )
             continue
+        # A bare class name is taken as it is, as the registry takes it: its
+        # recognizer is checked as it would be built. An NLP recognizer's name
+        # stands for the NLP engine's recognizer, built from the engine.
         nlp_name = isinstance(entry, str) and _names_nlp_recognizer(entry)
-        # A bare class name stands for an entry with that name, as the registry
-        # reads it, so it's checked as one. An NLP recognizer's name stands for
-        # the NLP engine's recognizer, which the registry builds from the engine.
-        if isinstance(entry, str) and not nlp_name and loads_a_language:
-            candidate: Any = {"name": entry, "type": "predefined"}
-        else:
-            candidate = entry
-        # Values of the caller's that aren't plain data can run code of theirs.
-        if isinstance(candidate, BaseRecognizerConfig):
-            by_presidio = not _model_runs_code(candidate) and _plain(candidate)
-        else:
-            outside = _class_outside_presidio(candidate)
-            if outside is not None:
-                # Built first, so that an error Presidio raises about the class,
-                # such as for a CONFIG_MODEL it can't take, is raised, as loading
-                # raises it, and every error while the entry is checked comes
-                # from its rules.
-                try:
-                    derive_config_model(outside)
-                except Exception:
-                    if not isinstance(entry, str):
-                        raise
-                    # Loading takes a bare name as it is, without a model.
-                    candidate, outside = entry, None
-            by_presidio = (outside is None or not _runs_code(outside)) and _plain(
-                candidate
-            )
+        by_presidio = trusted[index]
         result, errors = _parsed(
-            others, candidate, index, isinstance(entry, str), by_presidio, root_shown
+            others,
+            working_entries[index],
+            index,
+            isinstance(entry, str),
+            by_presidio,
+            root_shown,
+            located=(located_others, entry),
         )
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
@@ -384,7 +449,15 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     if validated is None:
         # No entry is valid, so the configuration's own keys are checked with an
         # NLP recognizer's name, which the registry takes as it is.
-        validated, errors = _parsed(others, _NLP_RECOGNIZER, 0, True, True, root_shown)
+        validated, errors = _parsed(
+            others,
+            _NLP_RECOGNIZER,
+            0,
+            True,
+            True,
+            root_shown,
+            located=(located_others, _NLP_RECOGNIZER),
+        )
         root_errors.extend(error for error in errors if error not in root_errors)
 
     loaded = []
@@ -402,14 +475,26 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
                     # A bare name, taken as it is (see above).
                     entry = {"name": entry, "type": "predefined"}
                 specs, errors = _specs(entry, index, languages, validated, by_presidio)
+                for spec in specs:
+                    try:
+                        keeps = _loads(
+                            spec, languages, validated["supported_countries"]
+                        )
+                    except Exception as error:
+                        if by_presidio and not isinstance(error, ConfigValidationError):
+                            raise
+                        code, message, path = _reported(error)
+                        if not by_presidio:
+                            message, path = _UNSHOWN_MESSAGE, ()
+                        errors = [
+                            ConfigError((_RECOGNIZERS, index) + path, code, message)
+                        ]
+                        break
+                    if keeps:
+                        loaded.append((index, spec, by_presidio))
                 entry_errors.extend(
                     (index, _at_entry(error, index) if bare else error)
                     for error in errors
-                )
-                loaded.extend(
-                    (index, spec, by_presidio)
-                    for spec in specs
-                    if _loads(spec, languages, validated["supported_countries"])
                 )
 
     # Checked on what would load, as the registry checks what it loads.
@@ -455,52 +540,20 @@ def _parsed(
     bare: bool,
     by_presidio: bool,
     root_shown: bool = True,
+    located: Optional[Tuple[Mapping[str, Any], Any]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
     """Validate one entry with the configuration's other keys, as the provider does.
 
+    :param entry: The entry to validate, from a copy of the configuration.
     :param bare: Whether the entry is a bare class name, whose errors are
         reported at the entry rather than at keys it doesn't have.
     :param by_presidio: Whether only Presidio's and pydantic's code checks and
         serializes the entry (see :func:`_runs_code` and :func:`_model_runs_code`).
     :param root_shown: Whether the configuration's other keys hold plain data,
         so that the messages about them are shown.
+    :param located: The configuration's other keys and the entry as the caller
+        gave them, which errors are located in; by default those validated.
     :return: The validated configuration, or None, and the errors.
-    """
-    configuration = {**others, _RECOGNIZERS: [entry]}
-    # A copy is checked, so that a class's own rules change neither the
-    # caller's entry nor the keys that its errors are located by.
-    checked = (
-        {**others, _RECOGNIZERS: [copy.deepcopy(entry)]}
-        if type(entry) is dict and _plain(entry)
-        else configuration
-    )
-    with warnings.catch_warnings():
-        # pydantic's warning about a value that a dump doesn't expect repeats
-        # it, also from a dump of a class's own, which quiet_dump leaves as it is.
-        warnings.filterwarnings(
-            "ignore", message="Pydantic serializer warnings", category=UserWarning
-        )
-        return _parsed_quietly(
-            others, entry, index, bare, by_presidio, root_shown, configuration, checked
-        )
-
-
-def _parsed_quietly(
-    others: Mapping[str, Any],
-    entry: Any,
-    index: int,
-    bare: bool,
-    by_presidio: bool,
-    root_shown: bool,
-    configuration: Dict[str, Any],
-    checked: Dict[str, Any],
-) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
-    """Validate one entry as :func:`_parsed` does, and return what it returns.
-
-    :param configuration: The configuration with the entry as the caller gave
-        it, which errors are located in.
-    :param checked: The configuration that's validated, with a copy of the
-        entry if it's plain data.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation import ConfigurationValidator
@@ -508,9 +561,12 @@ def _parsed_quietly(
         BaseRecognizerConfig,
     )
 
+    located_others, located_entry = (others, entry) if located is None else located
+    configuration = {**located_others, _RECOGNIZERS: [located_entry]}
+    checked = {**others, _RECOGNIZERS: [entry]}
     try:
         model = ConfigurationValidator._registry_model(
-            checked, serializer_warnings=False
+            checked, serializer_warnings=False, named_warnings=by_presidio
         )
     except ValidationError as error:
         # A model is validated by what it sets, so its errors are found there
@@ -525,7 +581,7 @@ def _parsed_quietly(
             except Exception:
                 pass
             else:
-                configuration = {**others, _RECOGNIZERS: [dumped]}
+                configuration = {**located_others, _RECOGNIZERS: [dumped]}
         errors = _parse_errors(configuration, index, error, by_presidio, root_shown)
         if bare:
             errors = [
@@ -642,16 +698,35 @@ def _specs(
         if not by_presidio:
             message, path = _UNSHOWN_MESSAGE, ()
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
+    except Exception:
+        # The entry, as its class's own code dumped it, may run code of its own.
+        if by_presidio:
+            raise
+        return [], [ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)]
     if not specs:
         return [], []
-    for position, spec in enumerate(specs):
-        problem = _build_problem(spec, entry, position)
-        if problem:
-            path, code, message = problem
-            if not by_presidio:
-                message = _UNSHOWN_MESSAGE
-            return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
-    rejected, flat = _unexpected_keys(specs[0], entry)
+    try:
+        problem = next(
+            filter(
+                None,
+                (
+                    _build_problem(spec, entry, position)
+                    for position, spec in enumerate(specs)
+                ),
+            ),
+            None,
+        )
+        rejected, flat = _unexpected_keys(specs[0], entry)
+    except Exception:
+        if by_presidio:
+            raise
+        return [], [ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)]
+    if problem:
+        path, code, message = problem
+        if not by_presidio:
+            # A key below the setting may be one that the class's code made.
+            path, message = path[:1], _UNSHOWN_MESSAGE
+        return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     flat = [key for key in flat if key in entry]
     recognizer = specs[0].recognizer_class.__name__
     if rejected:
@@ -696,7 +771,9 @@ def _build_problem(
     that a constructor requires. And a pattern recognizer can't be built
     without patterns or a deny list, or with an empty entity. The entity is
     checked when the nearest constructor names it; one passed on through
-    ``**kwargs`` may be replaced.
+    ``**kwargs`` may be replaced. A custom entry's patterns and deny list are
+    checked as its model checks them, and a text chunker's settings as the
+    registry takes them to build it.
 
     :param position: The spec's position among the entry's specs, which is
         that of its language when the entry lists languages.
@@ -706,24 +783,55 @@ def _build_problem(
     from presidio_analyzer import PatternRecognizer
     from presidio_analyzer.input_validation.recognizer_configuration import (
         _constructor_chain,
+        check_pattern_structure,
+        chunker_settings,
         unbuildable_message,
     )
 
     kwargs = spec.constructor_kwargs
     subject = _subject(spec)
-    if spec.custom:
-        if kwargs.get("patterns") or kwargs.get("deny_list"):
-            return None
-        return (
-            (),
-            "missing_setting",
-            f"{subject} sets neither 'patterns' nor 'deny_list', and a custom "
-            "recognizer needs one of them.",
-        )
     recognizer_cls = spec.recognizer_class
-    message = unbuildable_message(recognizer_cls, subject)
-    if message:
-        return (_class_key(entry),), "value_error", message
+    if spec.custom:
+        # A model of another class than the custom entries' own may set them.
+        if not (kwargs.get("patterns") or kwargs.get("deny_list")):
+            return (
+                (),
+                "missing_setting",
+                f"{subject} sets neither 'patterns' nor 'deny_list', and a custom "
+                "recognizer needs one of them.",
+            )
+        try:
+            check_pattern_structure(kwargs.get("patterns"))
+        except ConfigValidationError as error:
+            return (
+                ("patterns",) + error.path,
+                error.code,
+                f"{subject}: {error.safe_message}",
+            )
+        # The recognizer escapes each word that its deny list holds.
+        deny_list = kwargs.get("deny_list")
+        if deny_list and (
+            (type(deny_list) in _PLAIN_SCALARS and type(deny_list) is not str)
+            or (
+                type(deny_list) in (list, tuple)
+                and any(not isinstance(word, str) for word in deny_list)
+            )
+        ):
+            return (
+                ("deny_list",),
+                "value_error",
+                f"{subject} sets a deny_list that isn't a list of text.",
+            )
+    else:
+        message = unbuildable_message(recognizer_cls, subject)
+        if message:
+            return (_class_key(entry),), "value_error", message
+        for key in sorted(chunker_settings(recognizer_cls)):
+            settings = kwargs.get(key)
+            if isinstance(settings, dict):
+                problem = _chunker_problem(settings)
+                if problem:
+                    return (key,), "value_error", f"{subject} sets {key} {problem}"
     nearest = next(_constructor_chain(recognizer_cls), None)
     if nearest is None:
         return None
@@ -772,12 +880,56 @@ def _build_problem(
         and entity in kwargs
         and not kwargs[entity]
     ):
+        # A custom recognizer has no entity of its own to keep.
+        advice = (
+            "Set the entity."
+            if spec.custom
+            else "Set the entity, or leave it out to keep the recognizer's own."
+        )
         return (
             (entity,) if entry.get(entity) is not None else (entities, 0),
             "missing_setting",
             f"{subject} sets an empty entity, which a pattern recognizer can't be "
-            "built with. Set the entity, or leave it out to keep the recognizer's "
-            "own.",
+            f"built with. {advice}",
+        )
+    return None
+
+
+def _chunker_problem(settings: Mapping[str, Any]) -> Optional[str]:
+    """Return what building a text chunker from its settings would fail on, if anything.
+
+    The registry builds it with ``TextChunkerProvider``, which takes the
+    character chunker when the settings name no ``chunker_type``. The problem is
+    the rest of a sentence that starts with "sets" and the setting's name.
+    """
+    # Imported here, as the registry imports them when it builds a chunker.
+    from presidio_analyzer.chunkers import CharacterBasedTextChunker
+    from presidio_analyzer.chunkers.tokenizer_based_text_chunker import (
+        TokenizerBasedTextChunker,
+    )
+
+    config = {key: value for key, value in settings.items() if value is not None}
+    chunker_type = config.pop("chunker_type", "character")
+    chunkers = {
+        "character": CharacterBasedTextChunker,
+        "tokenizer": TokenizerBasedTextChunker,
+    }
+    if type(chunker_type) is not str or chunker_type not in chunkers:
+        return (
+            "with a chunker_type that isn't one of "
+            f"{sorted(chunkers)}, so the chunker can't be built."
+        )
+    parameters = list(
+        inspect.signature(chunkers[chunker_type].__init__).parameters.values()
+    )[1:]
+    names = {
+        parameter.name for parameter in parameters if parameter.kind in _KEYWORD_KINDS
+    }
+    unknown = sorted(str(key) for key in config if key not in names)
+    if unknown:
+        return (
+            f"with settings that a {chunker_type} chunker doesn't take: {unknown}, "
+            "so the chunker can't be built."
         )
     return None
 
@@ -824,11 +976,12 @@ def _unexpected_keys(
     # Each constructor's first parameter is the recognizer being built, such as
     # self: a key with its name reaches the constructor twice.
     receivers = {next(iter(signature.parameters), None) for _, _, signature in chain}
+    # A positional-only parameter doesn't take a key of the same name.
     declared = {
         name
         for _, _, signature in chain
         for name, parameter in signature.parameters.items()
-        if parameter.kind not in _VARIADIC and name not in receivers
+        if parameter.kind in _KEYWORD_KINDS and name not in receivers
     }
     extra = sorted(
         key
@@ -878,6 +1031,9 @@ def _loads(spec: Any, languages: List[str], countries: Optional[List[str]]) -> b
 
     It keeps those in its languages, and, when it filters by country, those of
     its countries and those of no country (see ``RecognizerFactory.build_all``).
+
+    :raises ConfigValidationError: If its country code isn't one, which building
+        the recognizer rejects.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
@@ -889,12 +1045,19 @@ def _loads(spec: Any, languages: List[str], countries: Optional[List[str]]) -> b
     if countries is None:
         return True
     recognizer_cls = spec.recognizer_class
-    country = RecognizerListLoader._country_of(
-        recognizer_cls,
-        recognizer_cls._resolve_country_code(
+    try:
+        code = recognizer_cls._resolve_country_code(
             spec.constructor_kwargs.get("country_code")
-        ),
-    )
+        )
+    except (TypeError, ValueError):
+        # Its message repeats the value.
+        raise ConfigValidationError(
+            f"{_subject(spec)} sets a country_code that building it would reject: "
+            "set the ISO 3166-1 alpha-2 code of its country as text, the same as "
+            "its class's COUNTRY_CODE if it has one, or leave it out.",
+            path=("country_code",),
+        ) from None
+    country = RecognizerListLoader._country_of(recognizer_cls, code)
     return country is None or country in countries
 
 
@@ -1161,8 +1324,13 @@ def _runs_code(recognizer_cls: type) -> bool:
         # The nearest constructor that declares a setting gives its type.
         for klass, _, signature in _constructor_chain(recognizer_cls):
             outside = not _is_presidio_module(getattr(klass, "__module__", None) or "")
-            for name in signature.parameters:
-                if name in declared or name not in settings:
+            for name, parameter in signature.parameters.items():
+                if (
+                    name == "self"
+                    or parameter.kind not in _KEYWORD_KINDS
+                    or name in declared
+                    or name not in settings
+                ):
                     continue
                 declared.add(name)
                 field = model.model_fields.get(name)
@@ -1187,18 +1355,27 @@ def _passive_field(field: Any) -> bool:
 def _passive_type(annotation: Any) -> bool:
     """Return True if pydantic checks and dumps values of a type with its own code.
 
-    That's a scalar, ``Any``, a ``Literal``, a type of Python's that pydantic
-    handles itself, such as a date or a path, one of Presidio's own types, and
-    lists, mappings, tuples, sets and unions of these, with constraints such as
-    bounds and lengths. A validator, serializer, discriminator, enum or class of
-    other code isn't passive.
+    That's a scalar, ``Any``, a ``Literal`` of scalars or of Presidio's enums, a
+    type of Python's that pydantic handles itself, such as a date or a path, one
+    of Presidio's own types, and lists, mappings, tuples, sets and unions of
+    these, with constraints such as bounds and lengths of plain values. A
+    validator, serializer, discriminator, enum or class of other code isn't
+    passive.
     """
     if annotation is Any or annotation in _PASSIVE_TYPES:
         return True
     origin = typing.get_origin(annotation)
-    if origin is typing.Literal:
-        return True
     arguments = typing.get_args(annotation)
+    if origin is typing.Literal:
+        # Compared with the input; a member of another's enum can run its code.
+        return all(
+            type(argument) in _LITERAL_VALUES
+            or (
+                enum.Enum in type(argument).__mro__
+                and _is_presidio_module(type(argument).__module__)
+            )
+            for argument in arguments
+        )
     if origin is typing.Annotated:
         return _passive_type(arguments[0]) and all(
             _passive_marker(marker) for marker in arguments[1:]
@@ -1213,16 +1390,92 @@ def _passive_type(annotation: Any) -> bool:
 
 
 def _passive_marker(marker: Any) -> bool:
-    """Return True if a type's annotation constrains values without code of its own."""
+    """Return True if a type's annotation constrains values without code of its own.
+
+    pydantic compares a value with a constraint's bound, so a bound of another
+    type than Python's own can run its code.
+    """
     kind = type(marker)
     if kind is Strict:
-        return True
-    if kind.__module__ == "annotated_types":
-        return kind.__name__ in _PASSIVE_CONSTRAINTS
-    # Constraints such as a pattern, which pydantic keeps together.
-    return kind.__name__ == "_PydanticGeneralMetadata" and kind.__module__.startswith(
-        "pydantic."
-    )
+        values = [marker.strict]
+    elif (
+        kind.__name__ in _PASSIVE_CONSTRAINTS
+        and getattr(sys.modules.get("annotated_types"), kind.__name__, None) is kind
+    ):
+        values = [getattr(marker, field.name) for field in dataclasses.fields(marker)]
+    elif (
+        kind.__name__ == "_PydanticGeneralMetadata"
+        and kind.__module__ == "pydantic._internal._fields"
+    ):
+        # Constraints such as a pattern, which pydantic keeps together.
+        values = list(vars(marker).values())
+    else:
+        return False
+    return all(type(value) in _PASSIVE_VALUES for value in values)
+
+
+def _copy_containers(value: Any) -> Any:
+    """Return a value with its plain containers copied, and its other values shared.
+
+    Only dicts, lists, tuples and sets of exactly those types are copied, so
+    copying runs no code of the caller's; a set only if it holds plain values.
+    A container that YAML repeats through an alias, or that holds itself, is
+    copied once, so that it stays shared, as it is when the configuration loads.
+
+    :raises RecursionError: If the value is nested too deep to copy.
+    """
+    copies: Dict[int, Any] = {}
+
+    def copied(item: Any) -> Any:
+        kind = type(item)
+        if kind is set and all(type(member) in _PLAIN_SCALARS for member in item):
+            return copies.setdefault(id(item), set(item))
+        if kind not in (dict, list, tuple):
+            return item
+        if id(item) in copies:
+            return copies[id(item)]
+        if kind is tuple:
+            result: Any = tuple(copied(member) for member in item)
+            copies[id(item)] = result
+            return result
+        if kind is dict:
+            result = {}
+            copies[id(item)] = result
+            for key, member in item.items():
+                result[key] = copied(member)
+            return result
+        result = []
+        copies[id(item)] = result
+        result.extend(copied(member) for member in item)
+        return result
+
+    return copied(value)
+
+
+def _containers(value: Any) -> Set[int]:
+    """Return the ids of the containers in a value, which its own code can change.
+
+    They're its dicts, lists, tuples and sets, and the stored values of its
+    models. Other values aren't read: reading them runs their own code.
+    """
+    found: Set[int] = set()
+    waiting = [value]
+    while waiting:
+        item = waiting.pop()
+        kind = type(item)
+        if id(item) in found:
+            continue
+        if kind is dict:
+            found.add(id(item))
+            waiting.extend(item.values())
+        elif kind in (list, tuple, set, frozenset):
+            found.add(id(item))
+            waiting.extend(item)
+        elif BaseModel in kind.__mro__:
+            found.add(id(item))
+            waiting.append(object.__getattribute__(item, "__dict__"))
+            waiting.append(object.__getattribute__(item, "__pydantic_extra__"))
+    return found
 
 
 def _plain(value: Any) -> bool:
@@ -1241,9 +1494,11 @@ def _plain(value: Any) -> bool:
         kind = type(item)
         if kind in _PLAIN_SCALARS:
             return True
+        if depth > _PLAIN_DEPTH:
+            return False
         if id(item) in plain:
             return True
-        if depth > _PLAIN_DEPTH or id(item) in reading:
+        if id(item) in reading:
             return False
         reading.add(id(item))
         try:
@@ -1254,13 +1509,17 @@ def _plain(value: Any) -> bool:
                 )
             elif kind in (list, tuple, set, frozenset):
                 found = all(read(member, depth + 1) for member in item)
-            elif isinstance(item, BaseModel) and _is_presidio_module(kind.__module__):
+            elif BaseModel in kind.__mro__ and not _model_code(item):
                 # Read as stored: attributes of a model can run code. The stored
                 # mappings themselves are read, so that each read value stays
                 # alive and its id isn't another's.
                 extra = object.__getattribute__(item, "__pydantic_extra__")
-                found = read(object.__getattribute__(item, "__dict__"), depth + 1) and (
-                    extra is None or read(extra, depth + 1)
+                fields_set = object.__getattribute__(item, "__pydantic_fields_set__")
+                found = (
+                    type(fields_set) is set
+                    and all(type(name) is str for name in fields_set)
+                    and read(object.__getattribute__(item, "__dict__"), depth + 1)
+                    and (extra is None or read(extra, depth + 1))
                 )
             else:
                 found = False
@@ -1271,6 +1530,22 @@ def _plain(value: Any) -> bool:
         return found
 
     return read(value, 0)
+
+
+def _model_code(model: Any) -> bool:
+    """Return True if code outside Presidio may check or dump a model."""
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        BaseRecognizerConfig,
+    )
+
+    if any(
+        not _is_presidio_module(getattr(part, "__module__", None) or "")
+        for part in type(model).__mro__
+        if part not in BaseModel.__mro__
+    ):
+        return True
+    return isinstance(model, BaseRecognizerConfig) and _model_runs_code(model)
 
 
 def _class_outside_presidio(entry: Any) -> Optional[type]:
@@ -1378,14 +1653,15 @@ def _walk(loc: Sequence[Any], data: Any) -> Tuple[ConfigPath, Optional[int]]:
     member = None
     current = data
     for position, part in enumerate(loc):
-        if isinstance(current, Mapping) and part in current:
+        # Only plain containers are read: reading another runs its own code.
+        if type(current) is dict and part in current:
             path.append(part)
             current = current[part]
-        elif isinstance(current, (list, tuple)) and isinstance(part, int):
+        elif type(current) in (list, tuple) and isinstance(part, int):
             path.append(part)
             current = current[part] if -len(current) <= part < len(current) else None
         elif isinstance(part, str) and (
-            (current is not None and not isinstance(current, Mapping))
+            (current is not None and type(current) is not dict)
             or _is_union_member(part)
         ):
             if member is None:
