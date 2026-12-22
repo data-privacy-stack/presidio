@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 from pydantic import BaseModel, model_validator
+from pydantic_core import PydanticCustomError, PydanticKnownError
 
 import presidio_analyzer
 from presidio_analyzer import AnalyzerEngine, PatternRecognizer
@@ -135,11 +136,28 @@ def test_threshold_error_names_its_entity_but_not_the_value(value):
     ]
 
 
-def test_rule_of_a_class_outside_presidio_is_reported_without_its_message():
+def reject_with_value_error(value):
+    raise ValueError(f"Rejected {value}")
+
+
+def reject_with_custom_error(value):
+    raise PydanticCustomError("reference_format", "Rejected {value}", {"value": value})
+
+
+def reject_with_known_error(value):
+    raise PydanticKnownError("value_error", {"error": f"Rejected {value}"})
+
+
+@pytest.mark.parametrize(
+    "reject",
+    [reject_with_value_error, reject_with_custom_error, reject_with_known_error],
+    ids=["value-error", "pydantic-custom-error", "pydantic-known-error"],
+)
+def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(reject):
     class RejectingRules(BaseModel):
         @model_validator(mode="after")
-        def reject(self):
-            raise ValueError(f"Rejected {self.reference}")
+        def check(self):
+            reject(self.reference)
 
     class RejectingRulesRecognizer(PatternRecognizer):
         CONFIG_MODEL = RejectingRules
@@ -788,6 +806,8 @@ def test_configuration_regex_flags_that_cant_compile_point_at_the_key():
     [
         registry({"name": "CreditCardRecognizer", "typo": SENTINEL}, strict=True),
         registry({"class_name": f"{SENTINEL}Recognizer"}),
+        # YAML's !!binary gives bytes, which pydantic reads as text.
+        registry({"name": SENTINEL.encode()}),
         registry({"name": "CreditCardRecognizer", "type": SENTINEL}),
         registry({"name": "CreditCardRecognizer", "enabled": SENTINEL}),
         registry({"name": "UsSsnRecognizer", "country_code": SENTINEL}),
@@ -878,4 +898,16 @@ def test_fixing_the_errors_at_their_paths_loads_and_detects(spacy_nlp_engine):
         ("CREDIT_CARD", 5, 21, 1.0),
         ("IP_ADDRESS", 27, 35, 0.6),
         ("REFERENCE", 41, 48, 0.8),
+    ]
+
+
+def test_blank_country_code_is_reported_without_its_value():
+    assert validate_registry_config(
+        registry("CreditCardRecognizer", supported_countries=["us", " "])
+    ) == [
+        ConfigError(
+            ("supported_countries",),
+            "value_error",
+            "Country codes must be non-empty strings.",
+        )
     ]

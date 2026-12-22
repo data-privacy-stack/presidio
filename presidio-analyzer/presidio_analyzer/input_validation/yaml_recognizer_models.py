@@ -545,8 +545,11 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
         try:
             RecognizerListLoader.get_existing_recognizer_cls(recognizer_class_name)
         except PredefinedRecognizerNotFoundError as e:
-            raise ValueError(
-                f"Predefined recognizer '{recognizer_class_name}' not found: {str(e)}"
+            raise ConfigValidationError(
+                f"Predefined recognizer '{recognizer_class_name}' not found: {str(e)}",
+                code="unknown_class",
+                path=("class_name" if self.class_name else "name",),
+                safe_message=_unknown_class_message(e.suggestions),
             ) from e
         return self
 

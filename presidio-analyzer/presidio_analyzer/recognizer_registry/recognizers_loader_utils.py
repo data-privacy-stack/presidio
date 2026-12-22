@@ -397,9 +397,7 @@ class RecognizerListLoader:
                 )
             trimmed = code.strip()
             if not trimmed:
-                raise ValueError(
-                    f"Country codes must be non-empty strings; got {code!r}."
-                )
+                raise ValueError("Country codes must be non-empty strings.")
             normalized.add(trimmed.lower())
         return normalized
 

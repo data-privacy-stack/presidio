@@ -11,6 +11,7 @@ no file that an entry names and calls no service.
 import inspect
 import logging
 import os
+import typing
 import warnings
 from dataclasses import dataclass
 from difflib import get_close_matches
@@ -18,6 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 from pydantic import ValidationError
+from pydantic_core.core_schema import ErrorType
 
 from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
 from presidio_analyzer._model_options import TYPO_CUTOFF
@@ -28,6 +30,9 @@ logger = logging.getLogger("presidio-analyzer")
 _RECOGNIZERS = "recognizers"
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+# pydantic's built-in error types, and those that a rule's own exception makes.
+_PYDANTIC_TYPES = frozenset(typing.get_args(ErrorType))
+_CUSTOM_RULE_TYPES = frozenset({"value_error", "assertion_error"})
 # Shown for an error that code outside Presidio raised, such as a recognizer's
 # own CONFIG_MODEL rule: its message may repeat a configured value.
 _UNSHOWN_MESSAGE = (
@@ -504,13 +509,9 @@ def _parse_errors(
     lines = validation.errors(include_url=False, include_input=False)
     for line in _best_union_members(lines, configuration, index):
         location = _input_path(_entry_location(line["loc"], index), configuration)
-        cause = line.get("ctx", {}).get("error")
-        if isinstance(cause, BaseException):
-            code, message, path = _reported(cause)
-        elif line["type"] == "extra_forbidden" and len(location) == 1:
-            code, message, path = "unknown_key", _unknown_key_message(location[0]), ()
-        else:
-            code, message, path = line["type"], line["msg"], ()
+        code, message, path = _line_reported(line)
+        if code == "extra_forbidden" and len(location) == 1:
+            code, message = "unknown_key", _unknown_key_message(location[0])
         if index is not None and location[:1] == (_RECOGNIZERS,):
             location = (_RECOGNIZERS, index) + location[2:]
         elif index is not None and not location:
@@ -519,6 +520,23 @@ def _parse_errors(
             location = (_RECOGNIZERS, index)
         errors.append(ConfigError(location + path, code, message))
     return errors
+
+
+def _line_reported(line: Mapping[str, Any]) -> Tuple[str, str, ConfigPath]:
+    """Return the code, message and path to report for a pydantic error line.
+
+    A rule that raises a ValueError or an assertion carries it in the line;
+    its message is shown only if Presidio raised it (see :func:`_reported`).
+    pydantic's own message is shown for its built-in error types, which name
+    no input value. A rule can also raise one of pydantic's errors with a
+    message of its own, holding anything: such a message isn't shown.
+    """
+    cause = line.get("ctx", {}).get("error")
+    if isinstance(cause, BaseException):
+        return _reported(cause)
+    if line["type"] in _CUSTOM_RULE_TYPES or line["type"] not in _PYDANTIC_TYPES:
+        return "value_error", _UNSHOWN_MESSAGE, ()
+    return line["type"], line["msg"], ()
 
 
 def _reported(error: BaseException) -> Tuple[str, str, ConfigPath]:
