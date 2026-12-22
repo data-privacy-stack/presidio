@@ -1,9 +1,9 @@
 import io
 import json
 import logging
-from typing import Tuple, Union
+from typing import BinaryIO, Tuple, Union
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from presidio_image_redactor.entities import InvalidParamError
 
@@ -48,6 +48,24 @@ def color_fill_string_to_value(json_params: dict) -> Union[int, Tuple[int, int, 
     except Exception as e:
         logger.error(f"failed to color fill '{filling_str}' with error {e}")
         raise InvalidParamError(f"Invalid color fill '{filling_str}'")
+
+
+def open_image(file: BinaryIO) -> Image.Image:
+    """
+    Open an image and turn it upright, as its EXIF orientation tag asks.
+
+    :param file: the image file.
+    :return: the image in the orientation a viewer would show.
+    """
+    image = Image.open(file)
+    # Load first, so that only EXIF errors are ignored below.
+    image.load()
+    try:
+        ImageOps.exif_transpose(image, in_place=True)
+    except Exception:
+        # Pillow raises many error types for damaged EXIF data. Redact it anyway.
+        logger.warning("Failed to read the EXIF data of the image")
+    return image
 
 
 def image_to_byte_array(redacted_image: Image, image_format: str):
