@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 from pydantic import ValidationError
-from pydantic_core import PydanticKnownError
+from pydantic_core import PydanticKnownError, PydanticSerializationError
 from pydantic_core.core_schema import ErrorType
 
 from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
@@ -32,6 +32,8 @@ logger = logging.getLogger("presidio-analyzer")
 _RECOGNIZERS = "recognizers"
 _NLP_RECOGNIZER = "SpacyRecognizer"
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
+# What tells an entry's type and class.
+_CLASS_KEYS = ("type", "class_name", "name", "patterns", "deny_list")
 _KEYWORD_KINDS = (
     inspect.Parameter.POSITIONAL_OR_KEYWORD,
     inspect.Parameter.KEYWORD_ONLY,
@@ -352,10 +354,15 @@ def _parsed(
             configuration
         )
     except ValueError as error:
-        # A model is validated by what it sets, so its errors are found there.
+        # A model is validated by what it sets, so its errors are found there,
+        # unless the class's own code fails to serialize it.
         if isinstance(entry, BaseRecognizerConfig):
-            dumped = entry.model_dump(exclude_unset=True, exclude_none=False)
-            configuration = {**others, _RECOGNIZERS: [dumped]}
+            try:
+                dumped = entry.model_dump(exclude_unset=True, exclude_none=False)
+            except PydanticSerializationError:
+                pass
+            else:
+                configuration = {**others, _RECOGNIZERS: [dumped]}
         errors = _parse_errors(configuration, index, error, by_presidio)
         if bare:
             errors = [
@@ -852,7 +859,15 @@ def _class_outside_presidio(entry: Any) -> Optional[type]:
     )
 
     if isinstance(entry, BaseRecognizerConfig):
-        entry = entry.model_dump(exclude_unset=True, exclude_none=False)
+        if type(entry).recognizer_class is not None:
+            # A model derived for a class.
+            return _outside(type(entry).recognizer_class)
+        # Read rather than serialized, which runs the class's own code.
+        entry = {
+            key: getattr(entry, key)
+            for key in _CLASS_KEYS
+            if getattr(entry, key, None) is not None
+        }
     if not isinstance(entry, Mapping):
         return None
     recognizer_type = entry.get("type")
@@ -871,6 +886,11 @@ def _class_outside_presidio(entry: Any) -> Optional[type]:
         recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
     except PredefinedRecognizerNotFoundError:
         return None
+    return _outside(recognizer_cls)
+
+
+def _outside(recognizer_cls: type) -> Optional[type]:
+    """Return a class if it, or its ``CONFIG_MODEL``, is defined outside Presidio."""
     by_presidio = all(
         _is_presidio_module(getattr(part, "__module__", None) or "")
         for part in (recognizer_cls, recognizer_cls.CONFIG_MODEL)

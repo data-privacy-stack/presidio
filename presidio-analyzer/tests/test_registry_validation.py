@@ -5,7 +5,13 @@ from typing import Annotated
 
 import pytest
 import yaml
-from pydantic import AfterValidator, BaseModel, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    PlainSerializer,
+    ValidationError,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 import presidio_analyzer
@@ -84,6 +90,25 @@ class PositionalCodeRecognizer(PatternRecognizer):
         super().__init__(
             supported_entity="CODE",
             deny_list=[code],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class SerializedReferenceRecognizer(PatternRecognizer):
+    """Serializes its reference with a lookup, which fails for another one."""
+
+    def __init__(
+        self,
+        reference: Annotated[
+            str, PlainSerializer({"known": "known"}.__getitem__, return_type=str)
+        ] = "known",
+        name=None,
+        supported_language="en",
+    ):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
             name=name,
             supported_language=supported_language,
         )
@@ -365,6 +390,26 @@ def test_function_validating_a_setting_of_a_class_outside_presidio_is_unshown(
     )
 
     assert errors == [ConfigError(path, "value_error", UNSHOWN)]
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["not-strict", "strict"])
+def test_model_whose_class_cant_serialize_it_is_reported_without_its_value(strict):
+    model = derive_config_model(SerializedReferenceRecognizer)(
+        name="SerializedReferenceRecognizer", reference=SENTINEL
+    )
+
+    errors = validate_registry_config(
+        registry(model, {"name": "NoSuchRecognizer"}, strict=strict)
+    )
+
+    assert errors == [
+        ConfigError(("recognizers", 0), "value_error", UNSHOWN),
+        ConfigError(("recognizers", 1, "name"), "unknown_class", UNKNOWN_CLASS),
+    ]
+    with pytest.raises(ValueError):
+        RecognizerRegistryProvider(
+            registry_configuration=registry(model, strict=strict)
+        ).create_recognizer_registry()
 
 
 def test_strict_model_error_points_at_its_setting():
