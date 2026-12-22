@@ -60,9 +60,10 @@ def _entry_can_build(recognizer_cls: Type[EntityRecognizer]) -> bool:
     # Imported here: the package imports this module.
     from presidio_analyzer import PatternRecognizer
 
-    return not inspect.isabstract(recognizer_cls) and recognizer_cls is not (
-        PatternRecognizer
-    )
+    # Compared by where it's defined: reloading a module makes a new class.
+    defined_as = (recognizer_cls.__module__, recognizer_cls.__qualname__)
+    pattern_recognizer = (PatternRecognizer.__module__, PatternRecognizer.__qualname__)
+    return not inspect.isabstract(recognizer_cls) and defined_as != pattern_recognizer
 
 
 def _similar_class_names(name: str, class_names: Iterable[str]) -> List[str]:
