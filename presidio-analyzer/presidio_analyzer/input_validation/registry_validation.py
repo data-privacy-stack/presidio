@@ -95,7 +95,19 @@ _PASSIVE_ORIGINS = frozenset(
 _PASSIVE_CONSTRAINTS = frozenset(
     {"Gt", "Ge", "Lt", "Le", "MultipleOf", "MinLen", "MaxLen"}
 )
-_PLAIN_SCALARS = frozenset({str, int, float, bool, type(None), re.RegexFlag})
+_PLAIN_SCALARS = frozenset(
+    {
+        str,
+        int,
+        float,
+        bool,
+        type(None),
+        bytes,
+        datetime.date,
+        datetime.datetime,
+        re.RegexFlag,
+    }
+)
 # Deeper than YAML nests a configuration.
 _PLAIN_DEPTH = 100
 # Said of recognizers that can't be told apart, when a class's own code names
@@ -1022,7 +1034,8 @@ def _model_runs_code(entry: Any) -> bool:
     That's code of its model's own classes, or of the recognizer class it was
     derived for (see :func:`_runs_code`). Under strict, the registry checks the
     model again by what it sets, with the rules of the class that this names,
-    which may not be the model's own.
+    which may not be the model's own: a class outside Presidio that it names
+    is taken to bring code.
     """
     model_cls = type(entry)
     if any(
@@ -1041,8 +1054,8 @@ def _model_runs_code(entry: Any) -> bool:
         value = getattr(entry, key, _ABSENT)
         if key in entry.model_fields_set and value is not _ABSENT:
             named[key] = value
-    named_cls = _class_outside_presidio(named)
-    return named_cls is not None and _runs_code(named_cls)
+    # Not derived to tell: without strict, loading doesn't derive it either.
+    return _class_outside_presidio(named) is not None
 
 
 def _runs_code(recognizer_cls: type) -> bool:
@@ -1094,6 +1107,7 @@ def _passive_field(field: Any) -> bool:
     return (
         field.default_factory is None
         and field.discriminator is None
+        and getattr(field, "exclude_if", None) is None
         and all(_passive_marker(marker) for marker in field.metadata)
         and _passive_type(field.annotation)
     )
@@ -1140,31 +1154,49 @@ def _passive_marker(marker: Any) -> bool:
     )
 
 
-def _plain(value: Any, depth: int = 0) -> bool:
+def _plain(value: Any) -> bool:
     """Return True if a value is plain data, which runs no code when it's read.
 
-    That's what YAML gives: text, numbers, booleans, None, lists and mappings
-    with text keys, and also tuples, regex flags and Presidio's own models of
-    plain data. A value of another type may run code of its caller's, for
-    example when it's dumped.
+    That's what YAML gives: text, numbers, booleans, None, dates, bytes, and
+    lists, sets and mappings of these, and also tuples, regex flags and
+    Presidio's own models of plain data. A value of another type may run code
+    of its caller's, for example when it's dumped. A value that YAML repeats
+    through an alias is read once, and one that holds itself isn't plain.
     """
-    if depth > _PLAIN_DEPTH:
-        return False
-    kind = type(value)
-    if kind in _PLAIN_SCALARS:
-        return True
-    if kind is dict:
-        return all(
-            type(key) is str and _plain(item, depth + 1) for key, item in value.items()
-        )
-    if kind in (list, tuple):
-        return all(_plain(item, depth + 1) for item in value)
-    if isinstance(value, BaseModel) and _is_presidio_module(kind.__module__):
-        # Read as stored: attributes of a model can run code.
-        stored = object.__getattribute__(value, "__dict__")
-        extra = object.__getattribute__(value, "__pydantic_extra__") or {}
-        return _plain(dict(stored), depth + 1) and _plain(dict(extra), depth + 1)
-    return False
+    plain: Set[int] = set()
+    reading: Set[int] = set()
+
+    def read(item: Any, depth: int) -> bool:
+        kind = type(item)
+        if kind in _PLAIN_SCALARS:
+            return True
+        if id(item) in plain:
+            return True
+        if depth > _PLAIN_DEPTH or id(item) in reading:
+            return False
+        reading.add(id(item))
+        try:
+            if kind is dict:
+                found = all(
+                    type(key) in _PLAIN_SCALARS and read(member, depth + 1)
+                    for key, member in item.items()
+                )
+            elif kind in (list, tuple, set, frozenset):
+                found = all(read(member, depth + 1) for member in item)
+            elif isinstance(item, BaseModel) and _is_presidio_module(kind.__module__):
+                # Read as stored: attributes of a model can run code.
+                stored = object.__getattribute__(item, "__dict__")
+                extra = object.__getattribute__(item, "__pydantic_extra__") or {}
+                found = read(dict(stored), depth + 1) and read(dict(extra), depth + 1)
+            else:
+                found = False
+        finally:
+            reading.discard(id(item))
+        if found:
+            plain.add(id(item))
+        return found
+
+    return read(value, 0)
 
 
 def _class_outside_presidio(entry: Any) -> Optional[type]:

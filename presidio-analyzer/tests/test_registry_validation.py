@@ -243,6 +243,25 @@ class TextAnnotatedRecognizer(PatternRecognizer):
         )
 
 
+class QuietDumpRules(BaseModel):
+    """Dumps its entries without pydantic's warnings, by its own call."""
+
+    def model_dump(self, *args, **kwargs):
+        return super().model_dump(*args, warnings=False, **kwargs)
+
+
+class QuietDumpRecognizer(PatternRecognizer):
+    CONFIG_MODEL = QuietDumpRules
+
+    def __init__(self, reference: str = "known", name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
 class FirstBackend(BaseModel):
     kind: Literal["first"]
 
@@ -862,6 +881,43 @@ def test_entry_whose_setting_runs_code_of_its_class_is_reported_without_messages
     assert validate_registry_config(
         registry({"name": recognizer_cls.__name__, "setting": value})
     ) == [ConfigError(path, code, UNSHOWN) for path, code in errors]
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        (
+            "bogus: 2024-01-02",
+            ConfigError(
+                ("recognizers", 0, "bogus"),
+                "unknown_key",
+                "CreditCardRecognizer entry 'CreditCardRecognizer' doesn't take "
+                "['bogus']. Accepted keys: ['class_name', 'context', "
+                "'country_code', 'enabled', 'name', 'replacement_pairs', "
+                "'score_thresholds', 'supported_entities', 'supported_entity', "
+                "'supported_language', 'supported_languages', 'type'].",
+            ),
+        ),
+        (
+            "on: true",
+            ConfigError(
+                ("recognizers", 0),
+                "value_error",
+                "Recognizer 'CreditCardRecognizer' has keys that aren't text: "
+                "[True]. Quote them: YAML reads unquoted on, off, yes and no as "
+                "booleans.",
+            ),
+        ),
+    ],
+    ids=["date", "key-read-as-a-boolean"],
+)
+def test_values_of_yamls_own_types_keep_their_messages(text, error):
+    configuration = yaml.safe_load(
+        "supported_languages: [en]\nstrict: true\nrecognizers:\n"
+        f"  - name: CreditCardRecognizer\n    {text}\n"
+    )
+
+    assert validate_registry_config(configuration) == [error]
 
 
 def test_warning_doesnt_name_an_entry_by_a_name_its_class_made():
@@ -1850,6 +1906,10 @@ def test_configuration_that_fails_to_load_fails_validation(
         ),
         pytest.param(
             registry("TextAnnotatedRecognizer"), id="annotations-written-as-text"
+        ),
+        pytest.param(
+            registry({"name": "QuietDumpRecognizer"}, strict=True),
+            id="dump-of-its-own-that-sets-warnings",
         ),
     ],
 )

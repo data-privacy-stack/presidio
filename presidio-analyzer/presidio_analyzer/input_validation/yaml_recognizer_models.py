@@ -56,6 +56,30 @@ STRICT_REGISTRY = "strict_registry"
 #: without loading sets it to False.
 SERIALIZER_WARNINGS = "serializer_warnings"
 
+
+def quiet_dump(model: BaseModel, warnings: bool) -> Dict[str, Any]:
+    """Return the keyword that turns off pydantic's warnings when a model is dumped.
+
+    It's given only to turn them off, so a dump while loading is called as
+    before, and only to a dump of Presidio's or pydantic's: a model of other
+    code may override ``model_dump`` with arguments of its own.
+
+    :param model: The model to dump.
+    :param warnings: Whether pydantic warns, as it does by default.
+    :return: The keyword arguments to add to ``model_dump``.
+    """
+    if warnings:
+        return {}
+    dump = next(
+        (klass for klass in type(model).__mro__ if "model_dump" in vars(klass)),
+        BaseModel,
+    )
+    module = getattr(dump, "__module__", None) or ""
+    if module.split(".")[0] in ("presidio_analyzer", "pydantic"):
+        return {"warnings": False}
+    return {}
+
+
 #: The type of the context words of an entry or of one of its languages, kept in
 #: one place.
 ContextWords = Optional[List[str]]
@@ -658,7 +682,8 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
             self.text_chunker, TextChunkerConfig
         ):
             result["text_chunker"] = self.text_chunker.model_dump(
-                exclude_none=True, warnings=kwargs.get("warnings", True)
+                exclude_none=True,
+                **{key: kwargs[key] for key in ("warnings",) if key in kwargs},
             )
         return result
 
@@ -747,7 +772,8 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
             self.text_chunker, TextChunkerConfig
         ):
             result["text_chunker"] = self.text_chunker.model_dump(
-                exclude_none=True, warnings=kwargs.get("warnings", True)
+                exclude_none=True,
+                **{key: kwargs[key] for key in ("warnings",) if key in kwargs},
             )
         return result
 
@@ -1121,7 +1147,7 @@ class RecognizerRegistryConfig(BaseModel):
                 recognizer = recognizer.model_dump(
                     exclude_unset=True,
                     exclude_none=False,
-                    warnings=context.get(SERIALIZER_WARNINGS, True),
+                    **quiet_dump(recognizer, context.get(SERIALIZER_WARNINGS, True)),
                 )
             elif isinstance(recognizer, CustomRecognizerConfig) and not additions:
                 # Built in Python, perhaps for additions, which skip these rules.

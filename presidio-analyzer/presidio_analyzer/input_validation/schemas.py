@@ -17,6 +17,7 @@ from .yaml_recognizer_models import (
     ContextAwareEnhancerConfig,
     RecognizerRegistryConfig,
     TextNormalizerConfig,
+    quiet_dump,
 )
 
 
@@ -170,7 +171,9 @@ class ConfigurationValidator:
     ) -> Dict[str, Any]:
         """Dump registry config while preserving recognizer-specific dump rules."""
         dumped_config = validated_config.model_dump(
-            exclude_unset=False, exclude={"recognizers"}, warnings=serializer_warnings
+            exclude_unset=False,
+            exclude={"recognizers"},
+            **quiet_dump(validated_config, serializer_warnings),
         )
         dumped_config["recognizers"] = [
             recognizer
@@ -199,7 +202,9 @@ class ConfigurationValidator:
         unset = set(type(recognizer).recognizer_parameters) - (
             recognizer.model_fields_set
         )
-        entry = recognizer.model_dump(exclude=unset, warnings=serializer_warnings)
+        entry = recognizer.model_dump(
+            exclude=unset, **quiet_dump(recognizer, serializer_warnings)
+        )
         if "score_thresholds" in recognizer.model_fields_set:
             entry.setdefault("score_thresholds", None)
         else:
