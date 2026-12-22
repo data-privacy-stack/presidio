@@ -474,9 +474,27 @@ def test_recognizer_registry_exception_erroneous_yaml():
     this_path = Path(__file__).parent.absolute()
     test_yaml = Path(this_path, "conf/recognizers_error.yaml")
 
-    with pytest.raises(TypeError):
+    with pytest.raises(TypeError) as error:
         registry = RecognizerRegistry()
         registry.add_recognizers_from_yaml(test_yaml)
+
+    assert str(error.value) == (
+        f"The recognizer configuration in {test_yaml} should be a mapping "
+        "with a 'recognizers' list, got int."
+    )
+
+
+def test_add_recognizers_from_yaml_needs_a_list_of_recognizers(tmp_path):
+    test_yaml = tmp_path / "recognizers.yaml"
+    test_yaml.write_text("recognizers:\n", encoding="utf-8")
+
+    with pytest.raises(TypeError) as error:
+        RecognizerRegistry().add_recognizers_from_yaml(test_yaml)
+
+    assert str(error.value) == (
+        "The configuration's 'recognizers' should be a list of recognizer "
+        "entries, got NoneType."
+    )
 
 
 def test_predefined_pattern_recognizers_have_the_right_regex_flags():
