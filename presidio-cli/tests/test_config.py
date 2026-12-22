@@ -1,4 +1,5 @@
 import os
+
 import pytest
 
 from presidio_cli import config
@@ -88,3 +89,27 @@ def test_invalid_threshold_raises_config_error(value, message):
 @pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("0.7", 0.7), ("1", 1.0)])
 def test_threshold_is_read_from_config(value, expected):
     assert config.PresidioCLIConfig(f"threshold: {value}\n").threshold == expected
+
+
+def test_extend_inherits_threshold_from_base_config(tmp_path, monkeypatch):
+    (tmp_path / "base.yml").write_text("threshold: 0.6\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    new = config.PresidioCLIConfig("extends: base.yml\n")
+
+    assert new.threshold == 0.6
+
+
+def test_extend_inherits_threshold_from_shipped_preset():
+    new = config.PresidioCLIConfig("extends: limited\nentities:\n  - URL\n")
+
+    assert new.threshold == 0.8
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("0.3", 0.3)])
+def test_child_threshold_overrides_extended_config(value, expected):
+    new = config.PresidioCLIConfig(
+        f"extends: limited\nentities:\n  - URL\nthreshold: {value}\n"
+    )
+
+    assert new.threshold == expected

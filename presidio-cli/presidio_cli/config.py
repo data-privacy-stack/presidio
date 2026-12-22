@@ -64,7 +64,7 @@ class PresidioCLIConfig(object):
 
     def extend(self, base_config: "PresidioCLIConfig") -> None:
         """
-        In case the configuration file is based on another file, append detected entities from base config to current config and overwrite language and ignored files with contents of base config.
+        In case the configuration file is based on another file, append detected entities from base config to current config and overwrite language, threshold and ignored files with contents of base config.
 
         :param base_config: PresidioCLIConfig object
         """  # noqa: E501
@@ -79,6 +79,8 @@ class PresidioCLIConfig(object):
 
         if base_config.language is not None:
             self.language = base_config.language
+
+        self.threshold = base_config.threshold
 
     def parse(self, raw_content: str) -> None:
         """
@@ -99,6 +101,19 @@ class PresidioCLIConfig(object):
         if self.entities == {}:
             self.entities = self.analyzer.get_supported_entities()
 
+        if "allow" in conf:
+            self.allow_list = conf["allow"]
+        if "language" in conf:
+            self.language = conf["language"]
+        if "extends" in conf:
+            path = get_extended_config_file(conf["extends"])
+            base = PresidioCLIConfig(file=path)
+            try:
+                self.extend(base)
+            except Exception as e:
+                raise PresidioCLIConfigError("invalid config: %s" % e)
+
+        # A threshold set in this file takes precedence over an inherited one.
         if "threshold" in conf:
             try:
                 # YAML loads true/yes/on as booleans, which float() would accept
@@ -116,17 +131,6 @@ class PresidioCLIConfig(object):
                     f"Threshold must be between 0 and 1"
                 )
             self.threshold = threshold
-        if "allow" in conf:
-            self.allow_list = conf["allow"]
-        if "language" in conf:
-            self.language = conf["language"]
-        if "extends" in conf:
-            path = get_extended_config_file(conf["extends"])
-            base = PresidioCLIConfig(file=path)
-            try:
-                self.extend(base)
-            except Exception as e:
-                raise PresidioCLIConfigError("invalid config: %s" % e)
 
         if "ignore" in conf:
             if not isinstance(conf["ignore"], str):
