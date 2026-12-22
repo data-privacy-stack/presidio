@@ -3,7 +3,7 @@
 from pathlib import Path
 import enum
 import warnings
-from typing import Annotated, Any, List, Literal, Optional, Union
+from typing import Annotated, Any, ClassVar, List, Literal, Optional, Union
 
 import pytest
 import yaml
@@ -29,10 +29,14 @@ from presidio_analyzer.input_validation import (
     ConfigError,
     ConfigurationValidator,
     CustomRecognizerConfig,
+    GLiNERRecognizerConfig,
     HuggingFaceRecognizerConfig,
     PredefinedRecognizerConfig,
     derive_config_model,
     validate_registry_config,
+)
+from presidio_analyzer.input_validation.yaml_recognizer_models import (
+    TextChunkerConfig,
 )
 from presidio_analyzer.predefined_recognizers import (
     EmailRecognizer,
@@ -260,6 +264,33 @@ class QuietDumpRecognizer(PatternRecognizer):
             name=name,
             supported_language=supported_language,
         )
+
+
+class QuietChunkerConfig(TextChunkerConfig):
+    """A text chunker of the caller's own, dumped without warnings by its call."""
+
+    def model_dump(self, *args, **kwargs):
+        return super().model_dump(*args, warnings=False, **kwargs)
+
+
+class PassiveCountryRecognizer(PatternRecognizer):
+    """Of a country, with plain settings only."""
+
+    COUNTRY_CODE: ClassVar[str] = "us"
+
+    def __init__(self, level: int = 1, name=None, supported_language="en"):
+        super().__init__(
+            supported_entity="REFERENCE",
+            deny_list=["REF1234"],
+            name=name,
+            supported_language=supported_language,
+        )
+
+
+class CallerMetadata(BaseModel):
+    """A value of the caller's own type."""
+
+    note: str
 
 
 class FirstBackend(BaseModel):
@@ -918,6 +949,40 @@ def test_values_of_yamls_own_types_keep_their_messages(text, error):
     )
 
     assert validate_registry_config(configuration) == [error]
+
+
+@pytest.mark.parametrize("as_model", [False, True], ids=["mapping", "model"])
+def test_entry_of_a_class_with_plain_settings_keeps_its_messages(as_model):
+    entry = {"name": "PassiveCountryRecognizer", "country_code": "zz"}
+    if as_model:
+        entry = derive_config_model(PassiveCountryRecognizer)(**entry)
+
+    assert validate_registry_config(registry(entry)) == [
+        ConfigError(
+            ("recognizers", 0, "country_code"),
+            "country_code",
+            "country_code must match PassiveCountryRecognizer's COUNTRY_CODE (us).",
+        )
+    ]
+
+
+def test_model_holding_a_value_of_the_callers_own_is_told_alike_each_time():
+    results = [
+        validate_registry_config(
+            registry(
+                derive_config_model(GLiNERRecognizer)(
+                    name="GLiNERRecognizer",
+                    supported_languages=[{"language": "en", "context": ["name"]}],
+                    supported_entity="PERSON",
+                    metadata=CallerMetadata(note=SENTINEL),
+                    country_code="zz",
+                )
+            )
+        )
+        for _ in range(16)
+    ]
+
+    assert results == [[ConfigError(("recognizers", 0), "country_code", UNSHOWN)]] * 16
 
 
 def test_warning_doesnt_name_an_entry_by_a_name_its_class_made():
@@ -1910,6 +1975,27 @@ def test_configuration_that_fails_to_load_fails_validation(
         pytest.param(
             registry({"name": "QuietDumpRecognizer"}, strict=True),
             id="dump-of-its-own-that-sets-warnings",
+        ),
+        pytest.param(
+            registry(
+                HuggingFaceRecognizerConfig(
+                    name="HuggingFaceNerRecognizer",
+                    model_name="example/model",
+                    text_chunker=QuietChunkerConfig(chunker_type="character"),
+                ),
+                strict=True,
+            ),
+            id="hugging-face-chunker-dump-that-sets-warnings",
+        ),
+        pytest.param(
+            registry(
+                GLiNERRecognizerConfig(
+                    name="GLiNERRecognizer",
+                    model_name="example/gliner",
+                    text_chunker=QuietChunkerConfig(chunker_type="character"),
+                )
+            ),
+            id="gliner-chunker-dump-that-sets-warnings",
         ),
     ],
 )

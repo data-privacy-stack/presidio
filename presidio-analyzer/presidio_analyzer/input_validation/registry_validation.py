@@ -1054,8 +1054,10 @@ def _model_runs_code(entry: Any) -> bool:
         value = getattr(entry, key, _ABSENT)
         if key in entry.model_fields_set and value is not _ABSENT:
             named[key] = value
-    # Not derived to tell: without strict, loading doesn't derive it either.
-    return _class_outside_presidio(named) is not None
+    named_cls = _class_outside_presidio(named)
+    # Another class isn't derived to tell, as loading doesn't derive it without
+    # strict; the model's own class is told already.
+    return named_cls is not None and named_cls is not recognizer_cls
 
 
 def _runs_code(recognizer_cls: type) -> bool:
@@ -1184,10 +1186,13 @@ def _plain(value: Any) -> bool:
             elif kind in (list, tuple, set, frozenset):
                 found = all(read(member, depth + 1) for member in item)
             elif isinstance(item, BaseModel) and _is_presidio_module(kind.__module__):
-                # Read as stored: attributes of a model can run code.
-                stored = object.__getattribute__(item, "__dict__")
-                extra = object.__getattribute__(item, "__pydantic_extra__") or {}
-                found = read(dict(stored), depth + 1) and read(dict(extra), depth + 1)
+                # Read as stored: attributes of a model can run code. The stored
+                # mappings themselves are read, so that each read value stays
+                # alive and its id isn't another's.
+                extra = object.__getattribute__(item, "__pydantic_extra__")
+                found = read(object.__getattribute__(item, "__dict__"), depth + 1) and (
+                    extra is None or read(extra, depth + 1)
+                )
             else:
                 found = False
         finally:

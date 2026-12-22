@@ -683,7 +683,9 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
         ):
             result["text_chunker"] = self.text_chunker.model_dump(
                 exclude_none=True,
-                **{key: kwargs[key] for key in ("warnings",) if key in kwargs},
+                **quiet_dump(
+                    self.text_chunker, kwargs.get("warnings", True) is not False
+                ),
             )
         return result
 
@@ -773,7 +775,9 @@ class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
         ):
             result["text_chunker"] = self.text_chunker.model_dump(
                 exclude_none=True,
-                **{key: kwargs[key] for key in ("warnings",) if key in kwargs},
+                **quiet_dump(
+                    self.text_chunker, kwargs.get("warnings", True) is not False
+                ),
             )
         return result
 
