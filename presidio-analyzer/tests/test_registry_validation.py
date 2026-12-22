@@ -89,6 +89,18 @@ class PositionalCodeRecognizer(PatternRecognizer):
         )
 
 
+class PositionalLanguageRecognizer(PatternRecognizer):
+    """Takes its language by position, or by name through its keywords."""
+
+    def __init__(self, supported_language="en", /, **kwargs):
+        super().__init__(
+            supported_entity="CODE",
+            deny_list=["CODE1234"],
+            supported_language=kwargs.pop("supported_language", supported_language),
+            **kwargs,
+        )
+
+
 class ContextRequiredRecognizer(PatternRecognizer):
     """Requires context words."""
 
@@ -312,13 +324,22 @@ def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(
     assert errors == [ConfigError(("recognizers", 0), code, message)]
 
 
-def test_presidio_function_validating_a_setting_of_a_class_outside_presidio_is_unshown():
+@pytest.mark.parametrize(
+    "validator,path",
+    [
+        (ConfigurationValidator.validate_file_path, ("recognizers", 0, "reference")),
+        # Raises KeyError, which pydantic doesn't make an error line of.
+        ({"known": "known"}.__getitem__, ("recognizers", 0)),
+    ],
+    ids=["presidio-function", "lookup"],
+)
+def test_function_validating_a_setting_of_a_class_outside_presidio_is_unshown(
+    validator, path
+):
     class FileReferenceRecognizer(PatternRecognizer):
         def __init__(
             self,
-            reference: Annotated[
-                str, AfterValidator(ConfigurationValidator.validate_file_path)
-            ] = "",
+            reference: Annotated[str, AfterValidator(validator)] = "known",
             name=None,
             supported_language="en",
             context=None,
@@ -331,6 +352,8 @@ def test_presidio_function_validating_a_setting_of_a_class_outside_presidio_is_u
                 context=context,
             )
 
+    # Named after its validator: the lookup by name could find another case's.
+    FileReferenceRecognizer.__name__ += validator.__name__.strip("_").title()
     errors = validate_registry_config(
         registry(
             {
@@ -341,9 +364,7 @@ def test_presidio_function_validating_a_setting_of_a_class_outside_presidio_is_u
         )
     )
 
-    assert errors == [
-        ConfigError(("recognizers", 0, "reference"), "value_error", UNSHOWN)
-    ]
+    assert errors == [ConfigError(path, "value_error", UNSHOWN)]
 
 
 def test_strict_model_error_points_at_its_setting():
@@ -1141,6 +1162,24 @@ NOT_LOADABLE = [
     ),
     pytest.param(
         registry(
+            {
+                "name": "ContextRequiredRecognizer",
+                "supported_languages": [
+                    {"language": "en", "context": ["code"]},
+                    {"language": "en"},
+                ],
+            }
+        ),
+        ConfigError(
+            ("recognizers", 0, "supported_languages", 1, "context"),
+            "missing_setting",
+            "ContextRequiredRecognizer entry 'ContextRequiredRecognizer' doesn't "
+            "set ['context'], which ContextRequiredRecognizer requires.",
+        ),
+        id="context-a-repeated-language-leaves-out",
+    ),
+    pytest.param(
+        registry(
             HuggingFaceRecognizerConfig(name="MedicalNERRecognizer", chunk_size=100)
         ),
         ConfigError(
@@ -1195,6 +1234,13 @@ def test_configuration_that_fails_to_load_fails_validation(
         pytest.param(
             registry({"name": "OwnEntityRecognizer", "supported_entity": ""}),
             id="subclass-that-sets-its-own-entity",
+        ),
+        pytest.param(
+            registry(
+                {"name": "PositionalLanguageRecognizer"},
+                supported_languages=["en", "es"],
+            ),
+            id="language-by-position-or-by-name",
         ),
         pytest.param(
             registry(

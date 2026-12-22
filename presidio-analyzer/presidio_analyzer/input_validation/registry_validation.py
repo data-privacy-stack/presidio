@@ -11,7 +11,6 @@ no file that an entry names and calls no service.
 import inspect
 import logging
 import os
-import sys
 import typing
 import warnings
 from collections.abc import Collection, Iterator
@@ -38,8 +37,6 @@ _KEYWORD_KINDS = (
     inspect.Parameter.KEYWORD_ONLY,
 )
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-# Packages whose code validating a configuration runs, besides Python's own.
-_VALIDATION_PACKAGES = frozenset({"presidio_analyzer", "pydantic", "pydantic_core"})
 # pydantic's built-in error types, and those that a rule's own exception makes.
 _PYDANTIC_TYPES = frozenset(typing.get_args(ErrorType))
 _CUSTOM_RULE_TYPES = frozenset({"value_error", "assertion_error"})
@@ -194,6 +191,9 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
     checked without it.
     """
     # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.input_validation.recognizer_configuration import (
+        derive_config_model,
+    )
     from presidio_analyzer.input_validation.recognizer_identity import (
         identity_message,
         report_identity_problems,
@@ -252,9 +252,14 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             candidate: Any = {"name": entry, "type": "predefined"}
         else:
             candidate = entry
-        by_presidio = _rules_by_presidio(candidate)
+        outside = _class_outside_presidio(candidate)
+        if outside is not None:
+            # Built first, so that an error Presidio raises about the class, such
+            # as for a CONFIG_MODEL it can't take, is raised, as loading raises
+            # it, and every error while the entry is checked comes from its rules.
+            derive_config_model(outside)
         result, errors = _parsed(
-            others, candidate, index, isinstance(entry, str), by_presidio
+            others, candidate, index, isinstance(entry, str), outside is None
         )
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
@@ -332,7 +337,7 @@ def _parsed(
     :param bare: Whether the entry is a bare class name, whose errors are
         reported at the entry rather than at keys it doesn't have.
     :param by_presidio: Whether only Presidio's code defines the rules the
-        entry is checked with (see :func:`_rules_by_presidio`).
+        entry is checked with (see :func:`_class_outside_presidio`).
     :return: The validated configuration, or None, and the errors.
     """
     # Imported here: the registry imports the configuration layer.
@@ -358,11 +363,11 @@ def _parsed(
                 for e in errors
             ]
         return None, errors
-    except Exception as error:
-        # Raised by a rule of a class outside Presidio, which pydantic doesn't
-        # turn into an error line; its message may repeat a configured value.
-        # Loading raises it as well. Presidio's own errors are raised.
-        if by_presidio or not _ran_code_outside_presidio(error):
+    except Exception:
+        # For a class outside Presidio, raised by its rules, which pydantic
+        # doesn't turn into an error line; its message may repeat a configured
+        # value. Loading raises it as well.
+        if by_presidio:
             raise
         return None, [
             ConfigError((_RECOGNIZERS, index), "value_error", _UNSHOWN_MESSAGE)
@@ -437,8 +442,8 @@ def _specs(
         return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
     if not specs:
         return [], []
-    for spec in specs:
-        problem = _build_problem(spec, entry)
+    for position, spec in enumerate(specs):
+        problem = _build_problem(spec, entry, position)
         if problem:
             path, code, message = problem
             return [], [ConfigError((_RECOGNIZERS, index) + path, code, message)]
@@ -470,7 +475,7 @@ def _specs(
 
 
 def _build_problem(
-    spec: Any, entry: Mapping[str, Any]
+    spec: Any, entry: Mapping[str, Any], position: int
 ) -> Optional[Tuple[ConfigPath, str, str]]:
     """Return what building a spec's recognizer would fail on, if that's known.
 
@@ -482,6 +487,8 @@ def _build_problem(
     checked when the nearest constructor names it; one passed on through
     ``**kwargs`` may be replaced.
 
+    :param position: The spec's position among the entry's specs, which is
+        that of its language when the entry lists languages.
     :return: The path in the entry, code and message of the problem, or None.
     """
     # Imported here: the registry imports the configuration layer.
@@ -511,12 +518,19 @@ def _build_problem(
         return None
     # Without the recognizer being built, such as self.
     parameters = list(nearest[2].parameters.values())[1:]
-    # The registry passes every setting by name.
+    # The registry passes every setting by name; a constructor with **kwargs
+    # gets one named like a positional-only parameter there.
+    takes_keywords = any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters
+    )
     by_position = [
         parameter.name
         for parameter in parameters
         if parameter.kind is inspect.Parameter.POSITIONAL_ONLY
-        and (parameter.default is inspect.Parameter.empty or parameter.name in kwargs)
+        and (
+            parameter.default is inspect.Parameter.empty
+            or (parameter.name in kwargs and not takes_keywords)
+        )
     ]
     if by_position:
         return (
@@ -534,7 +548,7 @@ def _build_problem(
     ]
     if missing:
         return (
-            _setting_path(entry, spec.supported_language, missing[0]),
+            _setting_path(entry, position, missing[0]),
             "missing_setting",
             f"{subject} doesn't set {missing}, which {recognizer_cls.__name__} "
             "requires.",
@@ -557,20 +571,19 @@ def _build_problem(
     return None
 
 
-def _setting_path(entry: Mapping[str, Any], language: Any, key: str) -> ConfigPath:
-    """Return where an entry sets a setting for a language.
+def _setting_path(entry: Mapping[str, Any], position: int, key: str) -> ConfigPath:
+    """Return where an entry sets a setting for the language at a position.
 
     Context words can come with each language that the entry lists.
     """
     languages = entry.get("supported_languages")
     if key != "context" or not isinstance(languages, list):
         return (key,)
-    for index, item in enumerate(languages):
-        if isinstance(item, Mapping) and item.get("language") == language:
-            return ("supported_languages", index, key)
-        if item == language:
-            return ("supported_languages", index)
-    return (key,)
+    if not 0 <= position < len(languages):
+        return (key,)
+    if isinstance(languages[position], Mapping):
+        return ("supported_languages", position, key)
+    return ("supported_languages", position)
 
 
 def _class_key(entry: Mapping[str, Any]) -> str:
@@ -818,31 +831,16 @@ def _raised_by_presidio(error: BaseException) -> bool:
     return True
 
 
-def _ran_code_outside_presidio(error: BaseException) -> bool:
-    """Return True if code besides Presidio's, pydantic's or Python's raised an error.
-
-    That's code that a recognizer class outside Presidio brings, such as a rule
-    of its ``CONFIG_MODEL``, anywhere on the way to the error.
-    """
-    traceback = error.__traceback__
-    while traceback is not None:
-        package = traceback.tb_frame.f_globals.get("__name__", "").split(".")[0]
-        if (
-            package not in _VALIDATION_PACKAGES
-            and package not in sys.stdlib_module_names
-        ):
-            return True
-        traceback = traceback.tb_next
-    return False
-
-
-def _rules_by_presidio(entry: Any) -> bool:
-    """Return True if only Presidio's code defines the rules an entry is checked with.
+def _class_outside_presidio(entry: Any) -> Optional[type]:
+    """Return an entry's class if it brings rules of its own to check the entry.
 
     A predefined entry is checked with the settings of its class and the
     class's ``CONFIG_MODEL``, which a class outside Presidio defines itself. A
     custom entry, and one whose class isn't found, are checked with Presidio's
     models only. The class is found as the registry configuration finds it.
+
+    :return: The class, if it or its ``CONFIG_MODEL`` is defined outside
+        Presidio; otherwise None.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation.yaml_recognizer_models import (
@@ -856,28 +854,29 @@ def _rules_by_presidio(entry: Any) -> bool:
     if isinstance(entry, BaseRecognizerConfig):
         entry = entry.model_dump(exclude_unset=True, exclude_none=False)
     if not isinstance(entry, Mapping):
-        return True
+        return None
     recognizer_type = entry.get("type")
     if recognizer_type == "custom" or (
         not recognizer_type and ("patterns" in entry or "deny_list" in entry)
     ):
-        return True
+        return None
     class_name = entry.get("class_name") or entry.get("name")
     if isinstance(class_name, (bytes, bytearray)):
         # Read as text, as pydantic reads it.
         try:
             class_name = bytes(class_name).decode()
         except UnicodeDecodeError:
-            return True
+            return None
     try:
         recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
     except PredefinedRecognizerNotFoundError:
-        return True
-    return all(
+        return None
+    by_presidio = all(
         _is_presidio_module(getattr(part, "__module__", None) or "")
         for part in (recognizer_cls, recognizer_cls.CONFIG_MODEL)
         if part is not None
     )
+    return None if by_presidio else recognizer_cls
 
 
 def _is_presidio_module(module: str) -> bool:
