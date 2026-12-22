@@ -322,7 +322,11 @@ class BaseRecognizerConfig(BaseModel):
         )
 
         if user_provided_both:
-            name = self.name if self.name is not None else self.class_name
+            name = self.name
+            # A predefined entry's class_name names a class that was found; a
+            # custom entry's isn't looked up, so it may hold any value.
+            if name is None and isinstance(self, PredefinedRecognizerConfig):
+                name = self.class_name
             subject = f"Recognizer {name}" if name is not None else "A recognizer entry"
             raise ValueError(
                 f"{subject} has both "
@@ -394,9 +398,10 @@ class TextChunkerConfig(BaseModel):
                 if getattr(self, name) is not None
             ]
             if invalid:
-                raise ValueError(
+                raise ConfigValidationError(
                     f"chunker_type='character' does not accept {invalid}; "
-                    "only 'chunk_size' and 'chunk_overlap' are allowed."
+                    "only 'chunk_size' and 'chunk_overlap' are allowed.",
+                    path=(invalid[0],),
                 )
         else:  # tokenizer
             invalid = [
@@ -405,9 +410,10 @@ class TextChunkerConfig(BaseModel):
                 if getattr(self, name) is not None
             ]
             if invalid:
-                raise ValueError(
+                raise ConfigValidationError(
                     f"chunker_type='tokenizer' does not accept {invalid}; "
-                    "only 'tokenizer', 'max_tokens' and 'overlap_tokens' are allowed."
+                    "only 'tokenizer', 'max_tokens' and 'overlap_tokens' are allowed.",
+                    path=(invalid[0],),
                 )
         return self
 

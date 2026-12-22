@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import yaml
 from pydantic import ValidationError
+from pydantic_core import PydanticKnownError
 from pydantic_core.core_schema import ErrorType
 
 from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
@@ -28,6 +29,7 @@ from presidio_analyzer.file_utils import ConfigFileEncodingError, read_utf8_file
 logger = logging.getLogger("presidio-analyzer")
 
 _RECOGNIZERS = "recognizers"
+_NLP_RECOGNIZER = "SpacyRecognizer"
 _ENTITY_KEYS = ("supported_entity", "supported_entities")
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 # pydantic's built-in error types, and those that a rule's own exception makes.
@@ -69,10 +71,11 @@ def validate_registry_config(
     The configuration is checked as ``RecognizerRegistryProvider`` would load
     it, without building its recognizers: their constructors don't run. Every
     entry is checked, so the errors of independent entries are reported
-    together. A warning that loading gives, such as for an unknown key without
-    ``strict``, is given as well, and isn't an error. A file that can't be read
-    or parsed is an error too, where the provider would load its default
-    recognizers instead; a dictionary is checked as a complete configuration,
+    together. A warning that loading gives as it reads the configuration, such
+    as for an unknown key without ``strict``, is given as well, and isn't an
+    error; one that a recognizer gives as it's built isn't. A file that can't
+    be read is an error too, where the provider would load its default
+    recognizers instead. A dictionary is checked as a complete configuration,
     without the defaults filling in the keys it leaves out.
 
     :param path_or_dict: The path of a YAML configuration file, or the
@@ -110,7 +113,9 @@ def _read(
                     "The configuration file isn't valid UTF-8: save it as UTF-8.",
                 )
             ]
-        except OSError:
+        except (OSError, ValueError):
+            # ValueError: a path that the system can't take, such as one with a
+            # null character.
             return None, [
                 ConfigError(
                     (),
@@ -135,6 +140,18 @@ def _read(
                     (),
                     "yaml_syntax",
                     f"The configuration file isn't valid YAML{where}.",
+                )
+            ]
+        except (ValueError, KeyError, RecursionError):
+            # A value YAML reads but can't convert, such as the date 2026-02-30
+            # or "!!bool maybe", or nesting too deep to read. The error can
+            # repeat the value.
+            return None, [
+                ConfigError(
+                    (),
+                    "yaml_syntax",
+                    "The configuration file isn't valid YAML: it holds a value "
+                    "that can't be read, or nesting that's too deep.",
                 )
             ]
     else:
@@ -165,6 +182,8 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
 
     Each entry is validated with the configuration's other keys, as part of a
     configuration of its own, so that one entry's error doesn't hide another's.
+    A key the configuration doesn't take is reported, and the entries are
+    checked without it.
     """
     # Imported here: the registry imports the configuration layer.
     from presidio_analyzer.input_validation.recognizer_identity import (
@@ -172,13 +191,34 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         report_identity_problems,
         spec_identity_problems,
     )
+    from presidio_analyzer.input_validation.yaml_recognizer_models import (
+        BaseRecognizerConfig,
+        RecognizerRegistryConfig,
+    )
 
-    others = {key: value for key, value in configuration.items() if key != _RECOGNIZERS}
+    keys = RecognizerRegistryConfig.model_fields
+    unknown_keys = [
+        ConfigError((key,), "unknown_key", _unknown_key_message(key))
+        for key in configuration
+        if key not in keys
+    ]
+    others = {
+        key: value
+        for key, value in configuration.items()
+        if key != _RECOGNIZERS and key in keys
+    }
+    # Without a language, a bare class name loads nothing, so the registry
+    # doesn't look it up.
+    loads_a_language = others.get("supported_languages") != []
     root_errors: List[ConfigError] = []
     entry_errors: List[Tuple[int, ConfigError]] = []
     validated: Optional[Dict[str, Any]] = None
     parsed = []
+    checked_keys = False
     for index, entry in enumerate(entries):
+        if isinstance(entry, BaseRecognizerConfig):
+            # Checked by what it sets, as the registry checks it under strict.
+            entry = entry.model_dump(exclude_unset=True, exclude_none=False)
         if not isinstance(entry, (str, Mapping)):
             entry_errors.append(
                 (
@@ -196,11 +236,18 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
         # A bare class name stands for an entry with that name, as the registry
         # reads it, so it's checked as one. An NLP recognizer's name stands for
         # the NLP engine's recognizer, which the registry builds from the engine.
-        if isinstance(entry, str) and not nlp_name:
+        if isinstance(entry, str) and not nlp_name and loads_a_language:
             candidate: Any = {"name": entry, "type": "predefined"}
         else:
             candidate = entry
-        result, errors = _parsed(others, candidate, index, isinstance(entry, str))
+        result, errors = _parsed(
+            others,
+            candidate,
+            index,
+            isinstance(entry, str),
+            _rules_by_presidio(candidate),
+        )
+        checked_keys = True
         for error in errors:
             if error.path[:1] == (_RECOGNIZERS,):
                 entry_errors.append((index, error))
@@ -211,6 +258,13 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             parsed.append(
                 (index, result[_RECOGNIZERS][0], nlp_name, isinstance(entry, str))
             )
+
+    if not checked_keys:
+        # No entry could be checked, so the configuration's own keys are checked
+        # with an NLP recognizer's name, which the registry takes as it is.
+        root_errors.extend(
+            _parse_errors({**others, _RECOGNIZERS: [_NLP_RECOGNIZER]}, None, None)
+        )
 
     loaded = []
     if validated is not None and not root_errors:
@@ -256,16 +310,22 @@ def _check(configuration: Dict[str, Any], entries: List[Any]) -> List[ConfigErro
             strict=False,
         )
     entry_errors.sort(key=lambda item: item[0])
-    return root_errors + [error for _, error in entry_errors]
+    return unknown_keys + root_errors + [error for _, error in entry_errors]
 
 
 def _parsed(
-    others: Mapping[str, Any], entry: Any, index: int, bare: bool
+    others: Mapping[str, Any],
+    entry: Any,
+    index: int,
+    bare: bool,
+    by_presidio: bool,
 ) -> Tuple[Optional[Dict[str, Any]], List[ConfigError]]:
     """Validate one entry with the configuration's other keys, as the provider does.
 
     :param bare: Whether the entry is a bare class name, whose errors are
         reported at the entry rather than at keys it doesn't have.
+    :param by_presidio: Whether only Presidio's code defines the rules the
+        entry is checked with (see :func:`_rules_by_presidio`).
     :return: The validated configuration, or None, and the errors.
     """
     # Imported here: the registry imports the configuration layer.
@@ -277,7 +337,7 @@ def _parsed(
             configuration
         )
     except ValueError as error:
-        errors = _parse_errors(configuration, index, error)
+        errors = _parse_errors(configuration, index, error, by_presidio)
         if bare:
             errors = [
                 _at_entry(e, index) if e.path[:1] == (_RECOGNIZERS,) else e
@@ -383,11 +443,14 @@ def _unexpected_keys(
     chain = list(_constructor_chain(spec.recognizer_class))
     if not chain:
         return [], []
+    # Each constructor's first parameter is the recognizer being built, such as
+    # self: a key with its name reaches the constructor twice.
+    receivers = {next(iter(signature.parameters), None) for _, _, signature in chain}
     declared = {
         name
         for _, _, signature in chain
         for name, parameter in signature.parameters.items()
-        if parameter.kind not in _VARIADIC
+        if parameter.kind not in _VARIADIC and name not in receivers
     }
     extra = sorted(
         key
@@ -399,7 +462,9 @@ def _unexpected_keys(
         parameter.kind == inspect.Parameter.VAR_KEYWORD
         for parameter in receiver.parameters.values()
     ):
-        return [], extra
+        return [key for key in extra if key in receivers], [
+            key for key in extra if key not in receivers
+        ]
     return extra, []
 
 
@@ -478,6 +543,7 @@ def _parse_errors(
     configuration: Mapping[str, Any],
     index: Optional[int],
     error: Optional[ValueError],
+    by_presidio: bool = True,
 ) -> List[ConfigError]:
     """Return the errors of validating a configuration with the registry model.
 
@@ -485,6 +551,10 @@ def _parse_errors(
         the entry at ``index`` when it's not None.
     :param index: The index of that entry in the configuration as given.
     :param error: The error validating it raised, or None to validate it here.
+    :param by_presidio: Whether only Presidio's code defines the rules that
+        entry is checked with. If not, a rule of its class may have put a
+        configured value in an error's details or location, so an error in the
+        entry is given without its details, and at keys the entry has.
     """
     if error is None:
         # Imported here: the registry imports the configuration layer.
@@ -509,7 +579,10 @@ def _parse_errors(
     lines = validation.errors(include_url=False, include_input=False)
     for line in _best_union_members(lines, configuration, index):
         location = _input_path(_entry_location(line["loc"], index), configuration)
-        code, message, path = _line_reported(line)
+        shown = by_presidio or location[:1] != (_RECOGNIZERS,)
+        if not shown:
+            location = _present_path(location, configuration)
+        code, message, path = _line_reported(line, shown)
         if code == "extra_forbidden" and len(location) == 1:
             code, message = "unknown_key", _unknown_key_message(location[0])
         if index is not None and location[:1] == (_RECOGNIZERS,):
@@ -522,7 +595,7 @@ def _parse_errors(
     return errors
 
 
-def _line_reported(line: Mapping[str, Any]) -> Tuple[str, str, ConfigPath]:
+def _line_reported(line: Mapping[str, Any], shown: bool) -> Tuple[str, str, ConfigPath]:
     """Return the code, message and path to report for a pydantic error line.
 
     A rule that raises a ValueError or an assertion carries it in the line;
@@ -530,13 +603,29 @@ def _line_reported(line: Mapping[str, Any]) -> Tuple[str, str, ConfigPath]:
     pydantic's own message is shown for its built-in error types, which name
     no input value. A rule can also raise one of pydantic's errors with a
     message of its own, holding anything: such a message isn't shown.
+
+    :param shown: Whether the line comes from Presidio's own rules. If not, a
+        rule may have raised a built-in error with a message of its own, or
+        with details that repeat a value, such as the bounds of a number. Then
+        pydantic's message for the error's type is given instead, if it has no
+        details.
     """
-    cause = line.get("ctx", {}).get("error")
+    details = line.get("ctx") or {}
+    cause = details.get("error")
     if isinstance(cause, BaseException):
         return _reported(cause)
-    if line["type"] in _CUSTOM_RULE_TYPES or line["type"] not in _PYDANTIC_TYPES:
+    error_type = line["type"]
+    if error_type in _CUSTOM_RULE_TYPES or error_type not in _PYDANTIC_TYPES:
         return "value_error", _UNSHOWN_MESSAGE, ()
-    return line["type"], line["msg"], ()
+    if shown:
+        return error_type, line["msg"], ()
+    if details:
+        return error_type, _UNSHOWN_MESSAGE, ()
+    try:
+        return error_type, PydanticKnownError(error_type).message(), ()
+    except TypeError:
+        # The type's message needs details.
+        return error_type, _UNSHOWN_MESSAGE, ()
 
 
 def _reported(error: BaseException) -> Tuple[str, str, ConfigPath]:
@@ -564,13 +653,75 @@ def _raised_by_presidio(error: BaseException) -> bool:
         return False
     while traceback.tb_next is not None:
         traceback = traceback.tb_next
-    module = traceback.tb_frame.f_globals.get("__name__", "")
+    return _is_presidio_module(traceback.tb_frame.f_globals.get("__name__", ""))
+
+
+def _rules_by_presidio(entry: Any) -> bool:
+    """Return True if only Presidio's code defines the rules an entry is checked with.
+
+    A predefined entry is checked with the settings of its class and the
+    class's ``CONFIG_MODEL``, which a class outside Presidio defines itself. A
+    custom entry, and one whose class isn't found, are checked with Presidio's
+    models only. The class is found as the registry configuration finds it.
+    """
+    # Imported here: the registry imports the configuration layer.
+    from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
+        PredefinedRecognizerNotFoundError,
+        RecognizerListLoader,
+    )
+
+    if not isinstance(entry, Mapping):
+        return True
+    recognizer_type = entry.get("type")
+    if recognizer_type == "custom" or (
+        not recognizer_type and ("patterns" in entry or "deny_list" in entry)
+    ):
+        return True
+    class_name = entry.get("class_name") or entry.get("name")
+    if isinstance(class_name, (bytes, bytearray)):
+        # Read as text, as pydantic reads it.
+        try:
+            class_name = bytes(class_name).decode()
+        except UnicodeDecodeError:
+            return True
+    try:
+        recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
+    except PredefinedRecognizerNotFoundError:
+        return True
+    return all(
+        _is_presidio_module(getattr(part, "__module__", None) or "")
+        for part in (recognizer_cls, recognizer_cls.CONFIG_MODEL)
+        if part is not None
+    )
+
+
+def _is_presidio_module(module: str) -> bool:
+    """Return True if a module is one of Presidio's analyzer modules."""
     return module == "presidio_analyzer" or module.startswith("presidio_analyzer.")
 
 
 def _located(path: ConfigPath, index: Optional[int]) -> ConfigPath:
     """Return a path relative to an entry as one in the configuration."""
     return path if index is None else (_RECOGNIZERS, index) + path
+
+
+def _present_path(path: ConfigPath, data: Any) -> ConfigPath:
+    """Return the part of a path that leads through keys and indices of the input."""
+    kept: List[Any] = []
+    current = data
+    for part in path:
+        if isinstance(current, Mapping) and part in current:
+            current = current[part]
+        elif (
+            isinstance(current, (list, tuple))
+            and isinstance(part, int)
+            and -len(current) <= part < len(current)
+        ):
+            current = current[part]
+        else:
+            break
+        kept.append(part)
+    return tuple(kept)
 
 
 def _entry_location(loc: Sequence[Any], index: Optional[int]) -> Tuple[Any, ...]:
@@ -636,7 +787,10 @@ def _best_union_members(
     pydantic reports how each member of a union rejects the value. The member
     that matches the value's shape gets furthest into it, and its errors say
     what to fix: for a list of language mappings, the mapping's error rather
-    than "should be a valid string".
+    than "should be a valid string". How far an error gets includes the path
+    that Presidio's own error gives inside its location. Of the members that
+    get as far, the one with the fewest errors is kept: for ``["en", 42]``,
+    the list of strings, which fails only at 42.
     """
     groups: Dict[Tuple[Any, ...], Dict[Any, List[int]]] = {}
     depths: Dict[int, int] = {}
@@ -645,17 +799,17 @@ def _best_union_members(
         path, member = _walk(loc, data)
         if member is None:
             continue
-        depths[number] = len(path)
+        depths[number] = len(path) + len(_line_reported(line, True)[2])
         groups.setdefault(loc[:member], {}).setdefault(loc[member], []).append(number)
     dropped = set()
     for members in groups.values():
-        deepest = {
-            name: max(depths[number] for number in numbers)
+        rank = {
+            name: (max(depths[number] for number in numbers), -len(numbers))
             for name, numbers in members.items()
         }
-        best = max(deepest.values())
+        best = max(rank.values())
         for name, numbers in members.items():
-            if deepest[name] < best:
+            if rank[name] < best:
                 dropped.update(numbers)
     return [line for number, line in enumerate(lines) if number not in dropped]
 

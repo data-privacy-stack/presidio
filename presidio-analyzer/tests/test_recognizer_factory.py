@@ -37,6 +37,13 @@ class SpecProbeRecognizer(PatternRecognizer):
         self.score_thresholds = {"SPEC_PROBE": 0.7}
 
 
+class FailingConstructorRecognizer(PatternRecognizer):
+    """A recognizer whose constructor fails."""
+
+    def __init__(self, name=None, supported_language="en"):
+        raise ValueError("FailingConstructorRecognizer can't be built.")
+
+
 class TupleSettingRecognizer(PatternRecognizer):
     """Adds to the first list of a tuple setting, as a constructor may."""
 
@@ -499,16 +506,10 @@ def test_recognizer_in_a_language_the_registry_doesnt_load_is_still_built():
     # Its constructor's error surfaces, as when it was built and then dropped.
     with pytest.raises(ValueError) as error:
         provider_registry(
-            [
-                {
-                    "name": "UsSsnRecognizer",
-                    "supported_entity": "",
-                    "supported_languages": ["de"],
-                }
-            ]
+            [{"name": "FailingConstructorRecognizer", "supported_languages": ["de"]}]
         )
 
-    assert str(error.value) == "Pattern recognizer should be initialized with entity"
+    assert str(error.value) == "FailingConstructorRecognizer can't be built."
 
 
 def test_each_recognizer_gets_its_own_copy_of_a_tuple_setting():

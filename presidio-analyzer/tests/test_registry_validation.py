@@ -4,13 +4,18 @@ from pathlib import Path
 
 import pytest
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ValidationError, model_validator
 from pydantic_core import PydanticCustomError, PydanticKnownError
 
 import presidio_analyzer
 from presidio_analyzer import AnalyzerEngine, PatternRecognizer
 from presidio_analyzer.chunkers import TextChunkerProvider
-from presidio_analyzer.input_validation import ConfigError, validate_registry_config
+from presidio_analyzer.input_validation import (
+    ConfigError,
+    CustomRecognizerConfig,
+    PredefinedRecognizerConfig,
+    validate_registry_config,
+)
 from presidio_analyzer.predefined_recognizers import (
     GLiNERRecognizer,
     HuggingFaceNerRecognizer,
@@ -36,6 +41,32 @@ HF_WITHOUT_MODEL = (
     "'model_name', which HuggingFaceNerRecognizer needs to be built. Set it, or "
     "set 'enabled: false' to turn the entry off."
 )
+EMPTY_ENTITY = (
+    "CreditCardRecognizer entry 'CreditCardRecognizer' sets an empty entity, which "
+    "a pattern recognizer can't be built with. Set the entity, or leave it out to "
+    "keep the recognizer's own."
+)
+UNREADABLE_YAML = (
+    "The configuration file isn't valid YAML: it holds a value that can't be "
+    "read, or nesting that's too deep."
+)
+
+
+class OwnModelHuggingFaceRecognizer(HuggingFaceNerRecognizer):
+    """Sets its own model, so an entry can't set one."""
+
+    def __init__(self, name=None, supported_language="en"):
+        super().__init__(
+            model_name="example/hf", name=name, supported_language=supported_language
+        )
+
+
+class DefaultModelHuggingFaceRecognizer(HuggingFaceNerRecognizer):
+    """Sets its own model unless it's given one."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("model_name", "example/hf")
+        super().__init__(**kwargs)
 
 
 def registry(*entries, **settings):
@@ -148,12 +179,46 @@ def reject_with_known_error(value):
     raise PydanticKnownError("value_error", {"error": f"Rejected {value}"})
 
 
+def reject_with_custom_error_of_a_built_in_type(value):
+    raise PydanticCustomError("string_type", f"Rejected {value}")
+
+
+def reject_with_detailed_known_error(value):
+    raise PydanticKnownError("url_parsing", {"error": f"{value} is unreachable"})
+
+
+def reject_at_a_location_named_by_the_value(value):
+    raise ValidationError.from_exception_data(
+        "rule", [{"type": "missing", "loc": (f"key-{value}",), "input": value}]
+    )
+
+
 @pytest.mark.parametrize(
-    "reject",
-    [reject_with_value_error, reject_with_custom_error, reject_with_known_error],
-    ids=["value-error", "pydantic-custom-error", "pydantic-known-error"],
+    "reject, code, message",
+    [
+        (reject_with_value_error, "value_error", UNSHOWN),
+        (reject_with_custom_error, "value_error", UNSHOWN),
+        (reject_with_known_error, "value_error", UNSHOWN),
+        (
+            reject_with_custom_error_of_a_built_in_type,
+            "string_type",
+            "Input should be a valid string",
+        ),
+        (reject_with_detailed_known_error, "url_parsing", UNSHOWN),
+        (reject_at_a_location_named_by_the_value, "missing", "Field required"),
+    ],
+    ids=[
+        "value-error",
+        "pydantic-custom-error",
+        "pydantic-known-error",
+        "pydantic-custom-error-of-a-built-in-type",
+        "pydantic-known-error-with-details",
+        "location",
+    ],
 )
-def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(reject):
+def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(
+    reject, code, message
+):
     class RejectingRules(BaseModel):
         @model_validator(mode="after")
         def check(self):
@@ -173,6 +238,10 @@ def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(reject
                 context=context,
             )
 
+    # Named after its rule: the lookup by name could find another case's class.
+    RejectingRulesRecognizer.__name__ = (
+        reject.__name__.title().replace("_", "") + "Recognizer"
+    )
     errors = validate_registry_config(
         registry(
             {
@@ -183,25 +252,41 @@ def test_rule_of_a_class_outside_presidio_is_reported_without_its_message(reject
         )
     )
 
-    assert errors == [ConfigError(("recognizers", 0), "value_error", UNSHOWN)]
+    assert errors == [ConfigError(("recognizers", 0), code, message)]
 
 
-def test_option_block_error_names_the_block_and_key_but_not_the_value():
-    errors = validate_registry_config(
-        registry(
-            {"name": "GLiNERRecognizer", "model_kwargs": {"threshold": SENTINEL}}
-        )
-    )
-
-    assert errors == [
-        ConfigError(
-            ("recognizers", 0, "model_kwargs"),
-            "option_block",
-            "GLiNERRecognizer.model_kwargs sets ['threshold'], which "
-            "GLiNERRecognizer takes as its own parameters. Set them on the "
-            "recognizer, not inside model_kwargs.",
-        )
-    ]
+@pytest.mark.parametrize(
+    "entry,expected",
+    [
+        (
+            {"name": "GLiNERRecognizer", "model_kwargs": {"threshold": SENTINEL}},
+            ConfigError(
+                ("recognizers", 0, "model_kwargs", "threshold"),
+                "option_block",
+                "GLiNERRecognizer.model_kwargs sets ['threshold'], which "
+                "GLiNERRecognizer takes as its own parameters. Set them on the "
+                "recognizer, not inside model_kwargs.",
+            ),
+        ),
+        (
+            {
+                "name": "GLiNERRecognizer",
+                "model_name": "example/gliner",
+                "token": f"{SENTINEL}\n",
+            },
+            ConfigError(
+                ("recognizers", 0, "token"),
+                "option_block",
+                "GLiNERRecognizer flat options sets ['token'] with surrounding "
+                "whitespace or control characters. Remove them: the library would "
+                "repeat such a token in its error messages.",
+            ),
+        ),
+    ],
+    ids=["in-a-block", "flat-option"],
+)
+def test_option_block_error_points_at_the_key_without_its_value(entry, expected):
+    assert validate_registry_config(registry(entry)) == [expected]
 
 
 @pytest.mark.parametrize(
@@ -237,14 +322,17 @@ def test_option_block_error_names_the_block_and_key_but_not_the_value():
     ],
     ids=["not-a-mapping", "keys-not-text", "no-recognizers"],
 )
-def test_invalid_root_is_an_error_rather_than_the_default_recognizers(
-    config, expected
-):
+def test_invalid_root_is_an_error_rather_than_the_default_recognizers(config, expected):
     assert validate_registry_config(config) == [expected]
 
 
-def test_missing_file_is_an_error_rather_than_the_default_recognizers(tmp_path):
-    assert validate_registry_config(tmp_path / "missing.yaml") == [
+@pytest.mark.parametrize(
+    "name", ["missing.yaml", "null\0character.yaml"], ids=["missing", "null-character"]
+)
+def test_file_that_cant_be_read_is_an_error_rather_than_the_default_recognizers(
+    tmp_path, name
+):
+    assert validate_registry_config(str(tmp_path / name)) == [
         ConfigError(
             (),
             "file_read",
@@ -259,9 +347,28 @@ def test_yaml_syntax_error_gives_its_position_without_quoting_the_file(tmp_path)
 
     assert validate_registry_config(path) == [
         ConfigError(
-            (), "yaml_syntax", "The configuration file isn't valid YAML at line 1, "
-            "column 31."
+            (),
+            "yaml_syntax",
+            "The configuration file isn't valid YAML at line 1, column 31.",
         )
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "recognizers: [CreditCardRecognizer]\nstrict: !!bool maybe\n",
+        "recognizers: [CreditCardRecognizer]\nreviewed: 2026-02-30\n",
+        "recognizers: " + "[" * 5000 + "]" * 5000 + "\n",
+    ],
+    ids=["unknown-boolean", "invalid-date", "deep-nesting"],
+)
+def test_yaml_value_that_cant_be_read_is_an_error(tmp_path, text):
+    path = tmp_path / "registry.yaml"
+    path.write_text(text, encoding="utf-8")
+
+    assert validate_registry_config(path) == [
+        ConfigError((), "yaml_syntax", UNREADABLE_YAML)
     ]
 
 
@@ -301,16 +408,29 @@ UNKNOWN_CLASS = (
     [
         ("CreditCardRecognizr", " Did you mean 'CreditCardRecognizer'?"),
         ("creditcardrecognizer", " Did you mean 'CreditCardRecognizer'?"),
+        ("CreditCardRecognzier", " Did you mean 'CreditCardRecognizer'?"),
         ("NoSuchRecognizer", ""),
+        # Classes that a predefined entry can't build.
+        ("LMRecognizr", ""),
+        ("PaternRecognizer", ""),
     ],
-    ids=["typo", "case", "no-similar-class"],
+    ids=[
+        "typo",
+        "case",
+        "typo-in-the-ending",
+        "no-similar-class",
+        "abstract-class",
+        "pattern-recognizer",
+    ],
 )
 def test_unknown_class_suggests_only_a_similar_class_without_repeating_the_name(
     class_name, suggestion
 ):
     assert validate_registry_config(registry({"class_name": class_name})) == [
         ConfigError(
-            ("recognizers", 0, "class_name"), "unknown_class", UNKNOWN_CLASS + suggestion
+            ("recognizers", 0, "class_name"),
+            "unknown_class",
+            UNKNOWN_CLASS + suggestion,
         )
     ]
 
@@ -328,6 +448,28 @@ def test_entry_that_isnt_a_mapping_or_a_name_is_an_error():
             "entry_type",
             "A recognizer entry must be a mapping or the name of a recognizer class.",
         )
+    ]
+
+
+def test_unknown_top_level_key_doesnt_hide_the_errors_of_entries():
+    errors = validate_registry_config(
+        registry({"name": "HuggingFaceNerRecognizer"}, suported_countries=["us"])
+    )
+
+    assert [(error.path, error.code) for error in errors] == [
+        (("suported_countries",), "unknown_key"),
+        (("recognizers", 0, "model_name"), "missing_setting"),
+    ]
+
+
+def test_configuration_keys_are_checked_when_no_entry_can_be():
+    errors = validate_registry_config(
+        {"supported_languages": ["english"], "recognizers": [5]}
+    )
+
+    assert [(error.path, error.code) for error in errors] == [
+        (("supported_languages",), "value_error"),
+        (("recognizers", 0), "entry_type"),
     ]
 
 
@@ -414,8 +556,16 @@ def test_country_mismatch_points_at_country_code():
                 "Field required",
             ),
         ),
+        (
+            ["en", 42],
+            ConfigError(
+                ("recognizers", 0, "supported_languages", 1),
+                "string_type",
+                "Input should be a valid string",
+            ),
+        ),
     ],
-    ids=["not-a-list", "invalid-language", "language-left-out"],
+    ids=["not-a-list", "invalid-language", "language-left-out", "code-and-number"],
 )
 def test_error_of_a_union_points_at_the_input_with_the_matching_member(
     languages, expected
@@ -471,6 +621,22 @@ def test_repeated_model_points_at_the_entry_without_a_name(named_first):
     config["recognizers"][unnamed]["name"] = "named-model"
     del config["recognizers"][0]["typo"]
     assert validate_registry_config(config) == []
+
+
+def test_recognizers_that_share_a_name_and_a_model_are_each_reported():
+    entry = {"name": "GLiNERRecognizer", "model_name": "example/gliner"}
+    named = [
+        {"class_name": "GLiNERRecognizer", "name": name, "model_name": "example/gliner"}
+        for name in ("first", "second")
+    ]
+
+    errors = validate_registry_config(registry(entry, entry, strict=True))
+
+    assert [(error.path, error.code) for error in errors] == [
+        (("recognizers", 0), "duplicate_identity"),
+        (("recognizers", 1), "duplicate_identity"),
+    ]
+    assert validate_registry_config(registry(*named, strict=True)) == []
 
 
 def test_language_listed_twice_is_reported_at_its_entry():
@@ -599,6 +765,20 @@ NOT_LOADABLE = [
     ),
     pytest.param(
         registry(
+            PredefinedRecognizerConfig(
+                name="LMRecognizer", supported_entity="REFERENCE"
+            )
+        ),
+        ConfigError(
+            ("recognizers", 0, "name"),
+            "value_error",
+            "LMRecognizer entry 'LMRecognizer' can't be built: LMRecognizer is "
+            "abstract. Name one of its concrete subclasses instead.",
+        ),
+        id="abstract-class-given-as-a-model",
+    ),
+    pytest.param(
+        registry(
             {
                 "class_name": "RemoteRecognizer",
                 "name": "remote",
@@ -681,6 +861,34 @@ NOT_LOADABLE = [
         ),
         id="key-a-constructor-doesnt-take",
     ),
+    pytest.param(
+        registry({"name": "AzureOpenAILangExtractRecognizer", "self": 1}),
+        ConfigError(
+            ("recognizers", 0, "self"),
+            "unknown_key",
+            "AzureOpenAILangExtractRecognizer entry "
+            "'AzureOpenAILangExtractRecognizer': the constructor of "
+            "AzureOpenAILangExtractRecognizer doesn't take ['self'], so building "
+            "the recognizer would fail.",
+        ),
+        id="key-naming-the-recognizer-being-built",
+    ),
+    pytest.param(
+        registry({"name": "CreditCardRecognizer", "supported_entity": ""}),
+        ConfigError(
+            ("recognizers", 0, "supported_entity"), "missing_setting", EMPTY_ENTITY
+        ),
+        id="empty-entity",
+    ),
+    pytest.param(
+        registry({"name": "CreditCardRecognizer", "supported_entities": [""]}),
+        ConfigError(
+            ("recognizers", 0, "supported_entities", 0),
+            "missing_setting",
+            EMPTY_ENTITY,
+        ),
+        id="empty-entity-in-a-list",
+    ),
 ]
 
 
@@ -714,6 +922,32 @@ def test_configuration_that_fails_to_load_fails_validation(
         ),
         pytest.param(registry("SpacyRecognizer"), id="nlp-recognizer-by-name"),
         pytest.param(
+            registry("OwnModelHuggingFaceRecognizer"),
+            id="subclass-that-sets-its-own-model",
+        ),
+        pytest.param(
+            registry("DefaultModelHuggingFaceRecognizer"),
+            id="subclass-that-defaults-its-own-model",
+        ),
+        pytest.param(
+            registry(
+                PredefinedRecognizerConfig(name="CreditCardRecognizer"),
+                CustomRecognizerConfig(
+                    name="reference_ids",
+                    supported_entity="REFERENCE",
+                    deny_list=["REF1234"],
+                ),
+            ),
+            id="entries-given-as-models",
+        ),
+        pytest.param(
+            {
+                "supported_languages": [],
+                "recognizers": ["PatternRecognizer", "NoSuchRecognizer"],
+            },
+            id="no-language",
+        ),
+        pytest.param(
             yaml.safe_load(SHIPPED.read_text(encoding="utf-8")),
             id="shipped-configuration",
         ),
@@ -721,7 +955,9 @@ def test_configuration_that_fails_to_load_fails_validation(
 )
 def test_configuration_that_loads_validates(config, models_load_as_fakes):
     assert validate_registry_config(config) == []
-    RecognizerRegistryProvider(registry_configuration=config).create_recognizer_registry()
+    RecognizerRegistryProvider(
+        registry_configuration=config
+    ).create_recognizer_registry()
 
 
 def test_shipped_entries_validate_when_enabled_except_a_model_without_a_name():
@@ -774,7 +1010,10 @@ def test_flat_option_warns_without_strict_and_fails_with_it_as_loading_does():
             },
             "revision",
         ),
-        ({"name": "BasicLangExtractRecognizer", "unsupported_option": 1}, "unsupported_option"),
+        (
+            {"name": "BasicLangExtractRecognizer", "unsupported_option": 1},
+            "unsupported_option",
+        ),
     ],
     ids=["revision", "unsupported-option"],
 )
@@ -785,6 +1024,25 @@ def test_unknown_key_that_isnt_a_typo_gets_no_suggestion(entry, key):
         (("recognizers", 0, key), "unknown_key")
     ]
     assert "Did you mean" not in errors[0].message
+
+
+def test_text_chunker_setting_of_another_chunker_type_points_at_the_setting():
+    assert validate_registry_config(
+        registry(
+            {
+                "name": "GLiNERRecognizer",
+                "model_name": "example/gliner",
+                "text_chunker": {"chunker_type": "character", "max_tokens": 5},
+            }
+        )
+    ) == [
+        ConfigError(
+            ("recognizers", 0, "text_chunker", "max_tokens"),
+            "value_error",
+            "chunker_type='character' does not accept ['max_tokens']; only "
+            "'chunk_size' and 'chunk_overlap' are allowed.",
+        )
+    ]
 
 
 def test_configuration_regex_flags_that_cant_compile_point_at_the_key():
@@ -833,6 +1091,15 @@ def test_configuration_regex_flags_that_cant_compile_point_at_the_key():
             }
         ),
         registry({"name": "AzureOpenAILangExtractRecognizer", "option": SENTINEL}),
+        registry(
+            {
+                "type": "custom",
+                "class_name": SENTINEL,
+                "supported_entity": "REFERENCE",
+                "supported_entities": ["REFERENCE"],
+                "deny_list": ["REF1234"],
+            }
+        ),
     ],
 )
 def test_no_error_repeats_a_configured_value(config):

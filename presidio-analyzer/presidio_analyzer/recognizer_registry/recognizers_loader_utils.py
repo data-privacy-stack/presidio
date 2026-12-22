@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import inspect
 import logging
-import re
 from collections.abc import Mapping
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 from typing import (
     Any,
@@ -48,8 +47,22 @@ class PredefinedRecognizerNotFoundError(Exception):
 # constant so country detection stays in lockstep with the directory tree.
 _COUNTRY_SPECIFIC_MODULE_SEGMENT = "country_specific"
 
-# The end of most recognizer class names, also misspelled, as in "Recognizr".
-_RECOGNIZER_SUFFIX = re.compile(r"recogni[sz](?:e?r)?$")
+# The end of most recognizer class names.
+_RECOGNIZER_SUFFIX = "recognizer"
+
+
+def _entry_can_build(recognizer_cls: Type[EntityRecognizer]) -> bool:
+    """Return True if a predefined entry can build a class.
+
+    It can't build an abstract class, or ``PatternRecognizer`` itself, whose
+    patterns come only with a custom entry.
+    """
+    # Imported here: the package imports this module.
+    from presidio_analyzer import PatternRecognizer
+
+    return not inspect.isabstract(recognizer_cls) and recognizer_cls is not (
+        PatternRecognizer
+    )
 
 
 def _similar_class_names(name: str, class_names: Iterable[str]) -> List[str]:
@@ -61,16 +74,27 @@ def _similar_class_names(name: str, class_names: Iterable[str]) -> List[str]:
     :param name: The name that isn't a class name.
     :param class_names: The names of the recognizer classes.
     """
-
-    def stem(text: str) -> str:
-        text = text.lower()
-        return _RECOGNIZER_SUFFIX.sub("", text) or text
-
     by_stem: Dict[str, str] = {}
     for class_name in sorted(class_names):
-        by_stem.setdefault(stem(class_name), class_name)
-    matches = get_close_matches(stem(name), list(by_stem), n=1, cutoff=TYPO_CUTOFF)
+        by_stem.setdefault(_stem(class_name), class_name)
+    matches = get_close_matches(_stem(name), list(by_stem), n=1, cutoff=TYPO_CUTOFF)
     return [by_stem[match] for match in matches]
+
+
+def _stem(name: str) -> str:
+    """Return a class name in lowercase, without a "Recognizer" ending.
+
+    An ending that looks like a typo of it, such as "Recognzier", is left out
+    as well.
+    """
+    text = name.lower()
+    start = text.rfind(_RECOGNIZER_SUFFIX[:3])
+    ending = text[start:]
+    if start > 0 and (
+        SequenceMatcher(None, ending, _RECOGNIZER_SUFFIX).ratio() >= TYPO_CUTOFF
+    ):
+        return text[:start]
+    return text
 
 
 class RecognizerListLoader:
@@ -223,7 +247,11 @@ class RecognizerListLoader:
             suggestions=(
                 _similar_class_names(
                     recognizer_name,
-                    (cls.__name__ for cls in all_existing_recognizers),
+                    (
+                        cls.__name__
+                        for cls in all_existing_recognizers
+                        if _entry_can_build(cls)
+                    ),
                 )
                 if isinstance(recognizer_name, str)
                 else ()

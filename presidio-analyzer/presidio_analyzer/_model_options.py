@@ -14,7 +14,7 @@ import warnings
 from difflib import get_close_matches
 from typing import Any, Iterator, Mapping, Optional, Set, Tuple
 
-from presidio_analyzer._configuration_errors import ConfigValidationError
+from presidio_analyzer._configuration_errors import ConfigPath, ConfigValidationError
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -111,7 +111,7 @@ def validate_model_options(
             _check_block(name, block, options, parameters, reserved)
         except ValueError as error:
             raise ConfigValidationError(
-                str(error), code="option_block", path=(block,)
+                str(error), code="option_block", path=(block,) + _path_of(error)
             ) from None
 
     legacy = dict(legacy_kwargs or {})
@@ -127,7 +127,9 @@ def validate_model_options(
         )
         _reject_malformed_tokens(f"{name} flat options", legacy)
     except ValueError as error:
-        raise ConfigValidationError(str(error), code="option_block") from None
+        raise ConfigValidationError(
+            str(error), code="option_block", path=_path_of(error)
+        ) from None
     repeated = sorted(set(legacy) & set(blocks.get("model_kwargs") or ()))
     if repeated:
         raise ConfigValidationError(
@@ -154,8 +156,13 @@ def _check_block(
     parameters: Set[str],
     reserved: Mapping[str, Any],
 ) -> None:
-    """Raise if a block, or a block nested in it, sets a key it can't set."""
-    _require_mapping(f"{name}.{path}", options)
+    """Raise if a block, or a block nested in it, sets a key it can't set.
+
+    :param path: The block, and the blocks it's nested in, as "a.b".
+    """
+    # Where the block is, inside the outermost one (see ConfigValidationError).
+    where = tuple(path.split("."))[1:]
+    _require_mapping(f"{name}.{path}", options, where)
     # A block the library itself takes inside this one, declared in the
     # reserved keys as "<path>.<key>", may share a recognizer parameter's name:
     # transformers.pipeline has a model_kwargs argument of its own.
@@ -167,11 +174,12 @@ def _check_block(
     }
     named = sorted(set(options) & (parameters - nested))
     if named:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{name}.{path} sets {named}, which {name} takes as its own "
-            f"parameters. Set them on the recognizer, not inside {path}."
+            f"parameters. Set them on the recognizer, not inside {path}.",
+            path=where + (named[0],),
         )
-    _reject_reserved(name, path, options, reserved)
+    _reject_reserved(name, path, options, reserved, where)
     for key in sorted(nested):
         if options.get(key) is not None:
             _check_block(name, f"{path}.{key}", options[key], parameters, reserved)
@@ -205,23 +213,36 @@ def raise_for_rejected_options(
         ) from error
 
 
-def _require_mapping(location: str, options: Any) -> None:
-    """Raise unless the options map option names to values."""
+def _require_mapping(location: str, options: Any, where: ConfigPath = ()) -> None:
+    """Raise unless the options map option names to values.
+
+    :param where: Where the options are (see ConfigValidationError).
+    """
     if not isinstance(options, Mapping) or not all(
         isinstance(key, str) for key in options
     ):
-        raise ValueError(f"{location} must be a mapping from option names to values.")
+        raise ConfigValidationError(
+            f"{location} must be a mapping from option names to values.", path=where
+        )
 
 
 def _reject_reserved(
-    name: str, path: str, options: Mapping[str, Any], reserved: Mapping[str, Any]
+    name: str,
+    path: str,
+    options: Mapping[str, Any],
+    reserved: Mapping[str, Any],
+    where: ConfigPath,
 ) -> None:
-    """Raise if the options set a key reserved at this path of the block."""
+    """Raise if the options set a key reserved at this path of the block.
+
+    :param where: Where the options are (see ConfigValidationError).
+    """
     passed = sorted(set(options) & set(reserved.get(path, ())))
     if passed:
-        raise ValueError(
+        raise ConfigValidationError(
             f"{name}.{path} sets {passed}, which conflict with the arguments "
-            f"{name} passes to the library. Remove them from {path}."
+            f"{name} passes to the library. Remove them from {path}.",
+            path=where + (passed[0],),
         )
 
 
@@ -279,21 +300,21 @@ def _reject_repository_code(
     name = recognizer_cls.__name__
     has_setting = REMOTE_CODE_OPTION in parameters
     nested = list(_nested_options(options))
-    if any(key == REMOTE_CODE_OPTION for key, _ in nested):
+    trusting = [path for path, _ in nested if path[-1] == REMOTE_CODE_OPTION]
+    if trusting:
         remedy = (
             f"Set the {REMOTE_CODE_OPTION} parameter of {name} instead."
             if has_setting
             else f"{name} has no such setting."
         )
-        raise ValueError(
+        raise ConfigValidationError(
             f"{location} cannot set {REMOTE_CODE_OPTION}, which lets a model "
-            f"repository run its own code on this machine. {remedy}"
+            f"repository run its own code on this machine. {remedy}",
+            path=trusting[0],
         )
     if trust_remote_code:
         return
-    running = sorted(
-        {key for key, value in nested if _runs_repository_code(key, value)}
-    )
+    running = [path for path, value in nested if _runs_repository_code(path[-1], value)]
     if running:
         remedy = (
             f"They're accepted only when the {REMOTE_CODE_OPTION} parameter of "
@@ -301,9 +322,10 @@ def _reject_repository_code(
             if has_setting
             else f"{name} doesn't accept them."
         )
-        raise ValueError(
-            f"{location} sets {running}, which let a model repository run code "
-            f"on this machine. {remedy}"
+        raise ConfigValidationError(
+            f"{location} sets {sorted({path[-1] for path in running})}, which let "
+            f"a model repository run code on this machine. {remedy}",
+            path=running[0],
         )
 
 
@@ -326,18 +348,17 @@ def _reject_malformed_tokens(location: str, options: Mapping[str, Any]) -> None:
 
     See is_malformed_secret.
     """
-    malformed = sorted(
-        {
-            key
-            for key, value in _nested_options(options)
-            if key in TOKEN_OPTIONS and is_malformed_secret(value)
-        }
-    )
+    malformed = [
+        path
+        for path, value in _nested_options(options)
+        if path[-1] in TOKEN_OPTIONS and is_malformed_secret(value)
+    ]
     if malformed:
-        raise ValueError(
-            f"{location} sets {malformed} with surrounding whitespace or control "
-            "characters. Remove them: the library would repeat such a token in "
-            "its error messages."
+        raise ConfigValidationError(
+            f"{location} sets {sorted({path[-1] for path in malformed})} with "
+            "surrounding whitespace or control characters. Remove them: the "
+            "library would repeat such a token in its error messages.",
+            path=malformed[0],
         )
 
 
@@ -352,23 +373,33 @@ def _runs_repository_code(key: str, value: Any) -> bool:
     return key == "allow_all_kernels" and bool(value)
 
 
-def _nested_options(options: Mapping[str, Any]) -> Iterator[Tuple[str, Any]]:
-    """Yield the key and value of every option, also inside nested containers.
+def _nested_options(options: Mapping[str, Any]) -> Iterator[Tuple[ConfigPath, Any]]:
+    """Yield the path and value of every option, also inside nested containers.
 
-    Nested mappings and the mappings inside lists are searched as well.
+    Nested mappings and the mappings inside lists are searched as well. A path
+    holds the keys and list indices that lead to the option, so its last item
+    is the option's name.
     """
-    pending, seen = [options], set()
+    pending: list = [((), options)]
+    seen = set()
     while pending:
-        container = pending.pop()
+        path, container = pending.pop()
         # YAML aliases can make a container contain itself.
         if id(container) in seen:
             continue
         seen.add(id(container))
         if isinstance(container, Mapping):
-            yield from container.items()
-            values = container.values()
+            children = [((*path, key), value) for key, value in container.items()]
+            yield from children
         else:
-            values = container
+            children = [
+                ((*path, index), value) for index, value in enumerate(container)
+            ]
         pending.extend(
-            value for value in values if isinstance(value, (Mapping, list, tuple))
+            child for child in children if isinstance(child[1], (Mapping, list, tuple))
         )
+
+
+def _path_of(error: ValueError) -> ConfigPath:
+    """Return where a block's error is, inside the block (see ConfigValidationError)."""
+    return error.path if isinstance(error, ConfigValidationError) else ()

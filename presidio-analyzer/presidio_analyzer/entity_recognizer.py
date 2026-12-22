@@ -87,8 +87,9 @@ class EntityRecognizer:
     #: the constructor has a default for them: the recognizer can't be built
     #: without one, as ``HuggingFaceNerRecognizer`` can't load a model without
     #: ``model_name``. ``RecognizerFactory`` rejects an enabled entry that
-    #: leaves one out, or sets it to null or an empty string, before any
-    #: recognizer is built.
+    #: leaves one out, or sets it to null or to empty or blank text, before any
+    #: recognizer is built. A subclass whose own constructor doesn't name one
+    #: is left to set it itself, so its entries aren't checked for it.
     REQUIRED_SETTINGS: ClassVar[Tuple[str, ...]] = ()
 
     #: How the recognizer got its name: "given" when a name of its own was set,

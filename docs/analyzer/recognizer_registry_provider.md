@@ -225,7 +225,8 @@ value fails then, with a message that names the setting. So does an enabled
 entry that leaves out a parameter the recognizer requires, or that names a class
 an entry can't build: an abstract class, or `PatternRecognizer` in a predefined
 entry rather than a custom one. An enabled `HuggingFaceNerRecognizer` entry
-also needs a `model_name`. A recognizer can add
+also needs a `model_name`, and a pattern recognizer's entry can't set an empty
+entity. A recognizer can add
 rules for its settings: for example, `PhoneRecognizer` takes `supported_regions`
 as ISO 3166-1 alpha-2 codes and a `leniency` from `0` (most lenient) to `3`
 (strictest). National numbers written without a country prefix are found only
@@ -364,19 +365,26 @@ Each error has a `path` to the problem, such as `("recognizers", 0,
 "model_kwargs")` for the `model_kwargs` of the first entry, a `code` for the
 kind of problem, such as `unknown_key`, and a `message` that says how to fix
 it. Messages name keys, and an entry by its name, but no other configured
-values. Every entry is checked, so the problems of different entries are
-reported together. `strict=True` checks the configuration as `strict: true`
-would. By default the configuration's own `strict` applies, and what loading
-only warns about, such as an unknown key, gives the same warning rather than
-an error. A file that can't be read or parsed is an error, where the provider
-would load its default recognizers instead, and a dictionary is checked as a
-complete configuration.
+values. For a recognizer class of your own, a message that its own rules give
+isn't shown, since it may repeat a value: the error still has its path and
+code, and loading the configuration shows the message. Every entry is checked,
+so the problems of different entries are reported together. `strict=True`
+checks the configuration as `strict: true` would. By default the
+configuration's own `strict` applies, and what loading only warns about, such
+as an unknown key, gives the same warning rather than an error. Warnings that
+recognizers give as they're built, such as for `trust_remote_code`, aren't
+given. A file that can't be read is an error, where the provider would load
+its default recognizers instead, and a dictionary is checked as a complete
+configuration.
 
 Some problems show only when a recognizer is built, so only loading the
 configuration finds them:
 
 - checks that a recognizer's constructor makes itself, beyond the types of its
-  settings and the rules of the configuration layer;
+  settings and the rules of the configuration layer, such as the sizes of a
+  text chunker or whether a device is available;
+- the names of recognizers whose constructor changes the name it's given,
+  which tell recognizers apart;
 - whether a model is available, and whether its library accepts the options in
   `model_kwargs` and `predict_kwargs`;
 - credentials, endpoints and the other services or files that a recognizer

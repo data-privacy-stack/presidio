@@ -324,11 +324,24 @@ def _identity_problems(
                 )
             )
         else:
+            # One of them can keep the name, unless it runs the same model as
+            # another: then each needs a name of its own (see below).
+            first = checked[0]
+            shares_model = (
+                isinstance(first.model, str)
+                and bool(first.model.strip())
+                and any(
+                    i.recognizer_class is first.recognizer_class
+                    and i.model == first.model
+                    for i in checked[1:]
+                )
+            )
+            keeps_name = first.source == GIVEN_NAME or not shares_model
             problems.append(
                 IdentityProblem(
                     "duplicate_identity",
                     f"{len(checked)} recognizers are named '{name}' in one language.",
-                    tuple(i.item for i in checked[1:]),
+                    tuple(i.item for i in (checked[1:] if keeps_name else checked)),
                 )
             )
     for (recognizer_cls, _, _), group in by_model.items():

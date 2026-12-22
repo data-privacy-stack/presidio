@@ -293,7 +293,29 @@ def _predefined_specs(
                 attributes=attributes,
             )
         )
+    if issubclass(recognizer_cls, PatternRecognizer):
+        _check_entity(entry, specs[0], _subject(entry, class_name))
     return specs
+
+
+def _check_entity(entry: Mapping[str, Any], spec: RecognizerSpec, subject: str) -> None:
+    """Reject a pattern recognizer's entry that sets an empty entity.
+
+    ``PatternRecognizer`` can't be built without an entity. The entity is the
+    one the constructor gets: ``supported_entity``, or the first of
+    ``supported_entities``.
+
+    :raises ValueError: If it's empty.
+    """
+    kwargs = spec.constructor_kwargs
+    if _ENTITY in kwargs and not kwargs[_ENTITY]:
+        raise ConfigValidationError(
+            f"{subject} sets an empty entity, which a pattern recognizer can't be "
+            "built with. Set the entity, or leave it out to keep the recognizer's "
+            "own.",
+            code="missing_setting",
+            path=(_ENTITY,) if entry.get(_ENTITY) is not None else (_ENTITIES, 0),
+        )
 
 
 def _custom_specs(
@@ -404,22 +426,26 @@ def _check_settings_to_build(
 ) -> None:
     """Reject an entry without a setting that its class needs to be built.
 
-    Those are the class's ``REQUIRED_SETTINGS``. A setting the entry leaves out
-    has its constructor default.
+    Those are the class's ``REQUIRED_SETTINGS`` that its nearest constructor
+    names. One that it doesn't name is left to it, as a subclass that sets
+    ``model_name`` itself does, and as a parent's required parameter is. A
+    setting the entry leaves out has that constructor's default.
 
     :raises ValueError: If one has no value: None, or text that's empty or
         blank.
     """
     # Imported here: the configuration layer builds on the registry.
     from presidio_analyzer.input_validation.recognizer_configuration import (
-        constructor_parameters,
+        _constructor_chain,
     )
 
-    parameters = constructor_parameters(recognizer_cls)
+    nearest = next(_constructor_chain(recognizer_cls), None)
+    parameters = {} if nearest is None else nearest[2].parameters
     for key in recognizer_cls.REQUIRED_SETTINGS:
         parameter = parameters.get(key)
-        default = None if parameter is None else parameter.default
-        value = settings.get(key, default)
+        if parameter is None:
+            continue
+        value = settings.get(key, parameter.default)
         if (
             value is None
             or value is inspect.Parameter.empty
