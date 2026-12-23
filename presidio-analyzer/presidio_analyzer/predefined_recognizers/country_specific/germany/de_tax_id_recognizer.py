@@ -18,13 +18,12 @@ class DeTaxIdRecognizer(PatternRecognizer):
     Format:
         - 11 digits
         - First digit: 1–9 (never 0)
-        - Digits 1–10: each digit may appear at most three times (BZSt rule
-          in force since the 2016 format revision; previously exactly one
-          digit repeated twice or three times and all others appeared
-          exactly once).
+        - Digits 1–10: exactly one digit appears twice or three times and every
+          other digit at most once. A digit appearing three times (allowed since
+          2016) may not take three adjacent positions.
         - Digit 11: check digit (ISO 7064 Mod 11, 10 variant)
 
-    Examples (fictitious): 86095742719, 12345678903
+    Examples (fictitious): 86095742719, 47829301649
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -91,10 +90,12 @@ class DeTaxIdRecognizer(PatternRecognizer):
 
         digits = [int(d) for d in pattern_text]
 
-        # Post-2016 BZSt rule: no digit may appear more than three times in
-        # positions 1-10. Also rejects the all-identical case that the
-        # pre-2016 rule forbade.
-        if max(Counter(digits[:10]).values()) > 3:
+        # Positions 1-10: exactly one digit repeats, two or three times, and a
+        # digit repeated three times may not fill three adjacent positions.
+        repeated = [n for n in Counter(digits[:10]).values() if n > 1]
+        if len(repeated) != 1 or repeated[0] > 3:
+            return False
+        if any(digits[i] == digits[i + 1] == digits[i + 2] for i in range(8)):
             return False
 
         # ISO 7064 Mod 11, 10 checksum
