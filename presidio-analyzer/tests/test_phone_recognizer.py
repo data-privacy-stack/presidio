@@ -1,3 +1,4 @@
+import phonenumbers
 import pytest
 
 from presidio_analyzer.predefined_recognizers.generic.phone_recognizer import PhoneRecognizer
@@ -28,8 +29,9 @@ def recognizer():
         ("BR: +55 11 98456 5666", 1, ["PHONE_NUMBER"], ((4, 21), ), 0.4),
         ("My Japanese number is 090-1234-5678", 1, ["PHONE_NUMBER"],((22, 35), ), 0.4),
         ("My CN number is 13812345678", 1, ["PHONE_NUMBER"],((16, 27), ), 0.4),
-        # GB national-format number: only matched when region is the valid ISO code
-        # "GB" (not "UK"). Regression test for the DEFAULT_SUPPORTED_REGIONS fix.
+        # GB national-format number. The IN, JP and CN matchers find it too, so
+        # this case alone does not prove the GB region is used; see
+        # test_default_regions_explain_gb_national_number below.
         ("My UK number is 020 7946 0958", 1, ["PHONE_NUMBER"], ((16, 29), ), 0.4),
         # fmt: on
     ],
@@ -157,3 +159,35 @@ def test_get_supported_entities():
     configured_phone_recognizer = PhoneRecognizer(supported_entity=entity_name)
     configured_supported_entities = configured_phone_recognizer.get_supported_entities()
     assert configured_supported_entities == [entity_name]
+
+
+def test_default_supported_regions_are_valid_phonenumbers_regions():
+    """Every default region must be a region code phonenumbers knows.
+
+    An unknown code such as "UK" (instead of "GB") raises no error: its matcher
+    finds nothing, so that region's numbers are silently missed or explained
+    with another region.
+    """
+    unsupported = set(PhoneRecognizer.DEFAULT_SUPPORTED_REGIONS) - set(
+        phonenumbers.SUPPORTED_REGIONS
+    )
+    assert not unsupported
+
+
+def test_default_regions_explain_gb_national_number():
+    """A GB national-format number is explained with the GB region by default.
+
+    With "UK" in the defaults this number is still found by the IN matcher, so
+    only the explanation shows whether GB metadata was used.
+    """
+    text = "My UK number is 020 7946 0958"
+    results = PhoneRecognizer().analyze(text, ["PHONE_NUMBER"])
+    assert len(results) == 1
+    assert_result_with_textual_explanation(
+        results[0],
+        "PHONE_NUMBER",
+        16,
+        29,
+        PhoneRecognizer.SCORE,
+        "Recognized as GB region phone number, using PhoneRecognizer",
+    )
