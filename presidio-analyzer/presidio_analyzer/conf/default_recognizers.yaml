@@ -35,6 +35,7 @@ recognizers:
       context: [tarjeta, credito, visa, mastercard, cc, amex, discover, jcb, diners, maestro, instapayment]
     - language: it
     - language: pl
+    - language: pt
     type: predefined
     # score_thresholds:
     #   default: 0.4
