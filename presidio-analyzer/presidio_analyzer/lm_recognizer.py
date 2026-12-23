@@ -114,7 +114,7 @@ class LMRecognizer(RemoteRecognizer, ABC):
         results = self._call_llm(text, requested_entities)
 
         filtered_results = self._filter_and_process_results(
-            results, requested_entities
+            results, requested_entities, text_length=len(text)
         )
 
         if filtered_results:
@@ -128,7 +128,8 @@ class LMRecognizer(RemoteRecognizer, ABC):
     def _filter_and_process_results(
         self,
         results: List[RecognizerResult],
-        requested_entities: Optional[List[str]] = None
+        requested_entities: Optional[List[str]] = None,
+        text_length: Optional[int] = None
     ) -> List[RecognizerResult]:
         """Filter and process results."""
         filtered_results = filter_results_by_labels(results, self.labels_to_ignore)
@@ -151,7 +152,7 @@ class LMRecognizer(RemoteRecognizer, ABC):
                 requested_entities
             )
 
-        filtered_results = validate_result_positions(filtered_results)
+        filtered_results = validate_result_positions(filtered_results, text_length)
         filtered_results = filter_results_by_score(filtered_results, self.min_score)
 
         return filtered_results
