@@ -192,3 +192,22 @@ def test_generate_analysis_tabular_list_cells_raise(pattern_analyzer):
 
     with pytest.raises(ValueError, match="primitive types"):
         PandasAnalysisBuilder(analyzer=pattern_analyzer).generate_analysis(df)
+
+
+@pytest.mark.parametrize(
+    ("builder_class", "data"),
+    [
+        (PandasAnalysisBuilder, pd.DataFrame({"contact": ["212-555-5555"]})),
+        (JsonAnalysisBuilder, {"contact": "212-555-5555"}),
+    ],
+    ids=["pandas", "json"],
+)
+def test_analyzer_score_threshold_applies_to_given_analyzer(
+    pattern_analyzer, builder_class, data
+):
+    default = builder_class(analyzer=pattern_analyzer)
+    strict = builder_class(analyzer=pattern_analyzer, analyzer_score_threshold=0.9)
+
+    found = default.generate_analysis(data).entity_mapping
+    assert found == {"contact": "PHONE_NUMBER"}
+    assert strict.generate_analysis(data).entity_mapping == {}
