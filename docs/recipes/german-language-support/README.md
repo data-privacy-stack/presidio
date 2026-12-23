@@ -46,6 +46,21 @@ Reisepassnummer: C01234565
 ```python
 from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.nlp_engine import NlpEngineProvider
+from presidio_analyzer.predefined_recognizers import (
+    DeBsnrRecognizer,
+    DeFuehrerscheinRecognizer,
+    DeHandelsregisterRecognizer,
+    DeHealthInsuranceRecognizer,
+    DeIdCardRecognizer,
+    DeKfzRecognizer,
+    DeLanrRecognizer,
+    DePassportRecognizer,
+    DePlzRecognizer,
+    DeSocialSecurityRecognizer,
+    DeTaxIdRecognizer,
+    DeTaxNumberRecognizer,
+    DeVatIdRecognizer,
+)
 from presidio_anonymizer import AnonymizerEngine
 
 # Load the bilingual EN + DE spaCy configuration
@@ -56,6 +71,25 @@ analyzer = AnalyzerEngine(
     nlp_engine=nlp_engine,
     supported_languages=["en", "de"],
 )
+
+# The German recognizers are disabled by default, so add them to the registry
+for recognizer in (
+    DeBsnrRecognizer,
+    DeFuehrerscheinRecognizer,
+    DeHandelsregisterRecognizer,
+    DeHealthInsuranceRecognizer,
+    DeIdCardRecognizer,
+    DeKfzRecognizer,
+    DeLanrRecognizer,
+    DePassportRecognizer,
+    DePlzRecognizer,
+    DeSocialSecurityRecognizer,
+    DeTaxIdRecognizer,
+    DeTaxNumberRecognizer,
+    DeVatIdRecognizer,
+):
+    analyzer.registry.add_recognizer(recognizer())
+
 anonymizer = AnonymizerEngine()
 
 # Analyze German text
@@ -68,6 +102,7 @@ print(anonymized.text)
 ## Approach
 
 Presidio ships pattern-based recognizers for 13 German entity types (see table below).
+They are disabled by default, so the example above adds them to the registry.
 Each recognizer targets a single entity, uses `\b`-anchored regex patterns with
 base confidence between 0.2 and 0.5, and relies on:
 
