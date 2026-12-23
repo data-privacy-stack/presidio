@@ -1,11 +1,17 @@
 """Tests adapted from the spacy_stanza repo"""
 
+from types import SimpleNamespace
+
 from spacy.lang.en import EnglishDefaults
+from spacy.vocab import Vocab
 
 
 import pytest
 
-from presidio_analyzer.nlp_engine.stanza_nlp_engine import load_pipeline
+from presidio_analyzer.nlp_engine.stanza_nlp_engine import (
+    StanzaTokenizer,
+    load_pipeline,
+)
 
 
 def tags_equal(act, exp):
@@ -101,3 +107,67 @@ def test_spacy_stanza_english(stanza_pipeline):
     # Test serialization
     reloaded_nlp = load_pipeline(lang).from_bytes(nlp.to_bytes())
     assert reloaded_nlp.config.to_str() == nlp.config.to_str()
+
+
+class StanzaPipelineStub:
+    """Stands in for a stanza.Pipeline that returns an already-processed document."""
+
+    processors = {}
+
+    def __init__(self, document):
+        self.document = document
+
+    def __call__(self, text):
+        return self.document
+
+
+def stanza_token(*word_texts):
+    """Build a Stanza token; several words make it a multi-word token."""
+    return SimpleNamespace(
+        words=[
+            SimpleNamespace(
+                text=text,
+                head=0,
+                upos="X",
+                xpos=None,
+                feats=None,
+                deprel="root",
+                lemma=text,
+            )
+            for text in word_texts
+        ]
+    )
+
+
+def test_when_stanza_words_do_not_align_then_entity_warning_has_no_input_text():
+    # Stanza expands the German multi-word token "zum" into "zu dem", so the
+    # words no longer match the input text and entities can't be set.
+    text = "Anna geht zum Markt"
+    stanza_document = SimpleNamespace(
+        text=text,
+        sentences=[
+            SimpleNamespace(
+                tokens=[
+                    stanza_token("Anna"),
+                    stanza_token("geht"),
+                    stanza_token("zu", "dem"),
+                    stanza_token("Markt"),
+                ]
+            )
+        ],
+        entities=[SimpleNamespace(text="Anna", type="PER", start_char=0, end_char=4)],
+    )
+    tokenizer = StanzaTokenizer(StanzaPipelineStub(stanza_document), Vocab())
+
+    with pytest.warns(UserWarning) as records:
+        tokenizer(text)
+
+    entity_warnings = [
+        str(record.message)
+        for record in records
+        if "Can't set named entities" in str(record.message)
+    ]
+    assert len(entity_warnings) == 1
+    assert "('PER', 0, 4)" in entity_warnings[0]
+    assert "Anna" not in entity_warnings[0]
+    assert "Markt" not in entity_warnings[0]

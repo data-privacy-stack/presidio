@@ -391,12 +391,16 @@ class StanzaTokenizer(object):
             ent_span = doc.char_span(ent.start_char, ent.end_char, ent.type)
             ents.append(ent_span)
         if not is_aligned or not all(ents):
+            # Report entity types and offsets only: the words and entity texts
+            # are the input text, which may contain PII.
+            entity_positions = [
+                (ent.type, ent.start_char, ent.end_char) for ent in snlp_doc.entities
+            ]
             warnings.warn(
                 f"Can't set named entities because of multi-word token "
                 f"expansion or because the character offsets don't map to "
                 f"valid tokens produced by the Stanza tokenizer:\n"
-                f"Words: {words}\n"
-                f"Entities: {[(e.text, e.type, e.start_char, e.end_char) for e in snlp_doc.entities]}",  # noqa
+                f"Entities (type, start_char, end_char): {entity_positions}",
                 stacklevel=4,
             )
         else:
