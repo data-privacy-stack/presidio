@@ -29,5 +29,6 @@ This section collects different resources developed with Presidio.
 | [Presidio GitHub Action](https://github.com/marketplace/actions/presidio-action) | GitHub Action that analyzes text for PII entities with the Presidio framework. |
 | [canpii](https://github.com/ArthurJZL/canpii) | Canadian PII recognizers for Presidio: provincial health card numbers (including Québec RAMQ), passport, CRA Business Number, bank account and driver's licence numbers, with English and French context words and check-digit validation. |
 | [HoverBot](https://www.hoverbot.ai/blog/presidio-mask-pii-chatbot-test) | Use Presidio to mask personal data in visitor messages before they reach HoverBot's reply model. |
+| [Tamarillo PII & Secrets Guard for Presidio](https://github.com/duoi-bt/tamarillo-guardrails/tree/main/integrations/presidio) | Apache-2.0 long-context (8K-token) transformer models (`Tamarillo/pii-secrets-guard`) for 21 PII, PHI, and developer-secret entity types, with a ready `TransformersNlpEngine` YAML/Python configuration and custom `EntityRecognizer`. |
 
 * Please create a PR if you're interested in adding your tool to this list.
