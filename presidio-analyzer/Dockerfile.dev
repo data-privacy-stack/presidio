@@ -1,3 +1,5 @@
+#checkov:skip=CKV_DOCKER_2:Dev container doesn't need healthcheck
+#checkov:skip=CKV_DOCKER_3:It's fine for dev containers to run under root.
 FROM python:3.12-slim@sha256:804ddf3251a60bbf9c92e73b7566c40428d54d0e79d3428194edf40da6521286
 
 ARG DEV_MODE=dev
