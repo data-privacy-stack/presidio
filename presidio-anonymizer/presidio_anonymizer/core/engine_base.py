@@ -13,6 +13,10 @@ from presidio_anonymizer.entities import (
 )
 from presidio_anonymizer.operators import OperatorsFactory, OperatorType
 
+# UAX #9: U+2068 first strong isolate, U+2069 pop directional isolate.
+_FIRST_STRONG_ISOLATE = "\u2068"
+_POP_DIRECTIONAL_ISOLATE = "\u2069"
+
 
 class EngineBase(ABC):
     """Handle the logic of operations over the text using the operators."""
@@ -27,6 +31,7 @@ class EngineBase(ABC):
         pii_entities: List[PIIEntity],
         operators_metadata: Dict[str, OperatorConfig],
         operator_type: OperatorType,
+        bidi_isolate: bool = False,
         **operator_kwargs: Dict,
     ) -> EngineResult:
         """
@@ -37,6 +42,8 @@ class EngineBase(ABC):
         :param operators_metadata: dictionary where the key is the entity_type and what
         :type operator_type: either anonymize or deanonymize
         we want to perform over this entity_type.
+        :param bidi_isolate: When True, and this is an anonymize operation, wrap
+        each replacement in U+2068 and U+2069. Deanonymize never wraps.
         :param operator_kwargs: Additional keyword arguments to pass to operators
         :return:
         """
@@ -60,6 +67,18 @@ class EngineBase(ABC):
                 operator_type,
                 operator_kwargs,
             )
+            # keep returns the original text, and redact returns nothing, so
+            # neither is wrapped. Wrap before the index is taken so
+            # text[start:end] still equals item.text.
+            if (
+                bidi_isolate
+                and changed_text
+                and operator_type == OperatorType.Anonymize
+                and operator_metadata.operator_name != "keep"
+            ):
+                changed_text = (
+                    f"{_FIRST_STRONG_ISOLATE}{changed_text}{_POP_DIRECTIONAL_ISOLATE}"
+                )
             index_from_end = text_replace_builder.replace_text_get_insertion_index(
                 changed_text, entity.start, entity.end
             )
