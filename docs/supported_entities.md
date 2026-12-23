@@ -96,6 +96,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |AU_ACN| An Australian Company Number is a unique nine-digit number issued by the Australian Securities and Investments Commission to every company registered under the Commonwealth Corporations Act 2001 as an identifier. | Pattern match, context, and checksum |
 |AU_TFN| The tax file number (TFN) is a unique identifier issued by the Australian Taxation Office to each taxpaying entity | Pattern match, context, and checksum |
 |AU_MEDICARE| Medicare number is a unique identifier issued by Australian Government that enables the cardholder to receive a rebates of medical expenses under Australia's Medicare system| Pattern match, context, and checksum |
+|AU_PASSPORT| Australian passport numbers are one or two letters followed by seven digits. Current series carry a two-letter prefix such as P or R; older and future series use one or two letters. No validation is performed, as the printed number carries no check digit. Ships disabled and country-filtered (`country_code: au`). | Pattern match and context |
 
 ### India
 | FieldType  | Description                                                                                                                                                         |Detection Method|
