@@ -19,6 +19,10 @@ class BatchAnalyzerEngine:
     for handling the values in those collections.
     """
 
+    # Iterating these yields integers, not str, so they must not be treated
+    # as sequences of values to analyze.
+    BINARY_TYPES = (bytes, bytearray, memoryview)
+
     def __init__(self, analyzer_engine: Optional[AnalyzerEngine] = None):
         self.analyzer_engine = analyzer_engine
         if not analyzer_engine:
@@ -134,6 +138,13 @@ class BatchAnalyzerEngine:
                     keys_to_skip=new_keys_to_skip,
                     **kwargs,
                 )
+            elif isinstance(value, self.BINARY_TYPES):
+                # Binary values are iterable, but iterating them yields the
+                # integer value of each byte, which analyze_iterator accepts as
+                # a primitive. That ran the NLP pipeline once per byte and
+                # returned one result list per byte. There is no text to
+                # analyze here, so return the value as the docstring promises.
+                results = []
             elif isinstance(value, Iterable):
                 # Recursively iterate nested dicts
 
