@@ -79,6 +79,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
+|PL_BANK_ACCOUNT|Polish bank account number (NRB), 26 digits: an IBAN without the leading `PL`|Pattern match and checksum|
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
 
 ### Singapore
