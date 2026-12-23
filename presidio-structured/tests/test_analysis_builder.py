@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
 
 from presidio_structured import JsonAnalysisBuilder, PandasAnalysisBuilder
 
@@ -153,3 +154,41 @@ def test_analysis_json_when_default_threshold_is_high_then_only_email_passes(
     structured_analysis = json_analysis_builder.generate_analysis(sample_json)
 
     assert len(structured_analysis.entity_mapping) == 1
+
+
+@pytest.fixture(scope="module")
+def pattern_analyzer():
+    """Analyzer with pattern recognizers only, so no spaCy model is needed."""
+    nlp_engine = NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "blank"}])
+    return AnalyzerEngine(nlp_engine=nlp_engine, supported_languages=["en"])
+
+
+@pytest.mark.parametrize(
+    ("column", "expected"),
+    [
+        (
+            pd.to_datetime(pd.Series(["2024-01-15", None])),
+            {"email": "EMAIL_ADDRESS", "other": "DATE_TIME"},
+        ),
+        (pd.Series(["hello", None], dtype="string"), {"email": "EMAIL_ADDRESS"}),
+        (pd.Series([1, None], dtype="Int64"), {"email": "EMAIL_ADDRESS"}),
+    ],
+    ids=["datetime64", "string-with-na", "int64-with-na"],
+)
+def test_generate_analysis_tabular_non_primitive_cells(
+    pattern_analyzer, column, expected
+):
+    df = pd.DataFrame(
+        {"email": ["john@example.com", "jane@example.com"], "other": column}
+    )
+
+    builder = PandasAnalysisBuilder(analyzer=pattern_analyzer)
+
+    assert builder.generate_analysis(df).entity_mapping == expected
+
+
+def test_generate_analysis_tabular_list_cells_raise(pattern_analyzer):
+    df = pd.DataFrame({"emails": [["john@example.com", "jane@example.com"]]})
+
+    with pytest.raises(ValueError, match="primitive types"):
+        PandasAnalysisBuilder(analyzer=pattern_analyzer).generate_analysis(df)

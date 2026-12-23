@@ -4,7 +4,8 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Dict, Iterator, List, Optional, Union
 
-from pandas import DataFrame
+from pandas import DataFrame, isna
+from pandas.api.types import is_scalar
 from presidio_analyzer import (
     AnalyzerEngine,
     BatchAnalyzerEngine,
@@ -253,7 +254,7 @@ class PandasAnalysisBuilder(TabularAnalysisBuilder):
         for column in df.columns:
             logger.debug(f"Finding most common PII entity for column {column}")
             analyzer_results = self.batch_analyzer.analyze_iterator(
-                [val for val in df[column]],
+                [self._to_analyzable(val) for val in df[column]],
                 language=language,
                 n_process=self.n_process,
                 batch_size=self.batch_size
@@ -261,6 +262,21 @@ class PandasAnalysisBuilder(TabularAnalysisBuilder):
             column_analyzer_results_map[column] = analyzer_results
 
         return column_analyzer_results_map
+
+    @staticmethod
+    def _to_analyzable(value):
+        """
+        Convert a scalar cell to a type that the batch analyzer accepts.
+
+        :param value: A dataframe cell.
+        :return: None for a missing value, a string for any other non-primitive
+        scalar, and the value itself otherwise.
+        """
+        if value is None or type(value) in (int, float, bool, str):
+            return value
+        if not is_scalar(value):
+            return value
+        return None if isna(value) else str(value)
 
     def _find_entity_based_on_strategy(
         self,
