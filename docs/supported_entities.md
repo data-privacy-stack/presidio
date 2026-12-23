@@ -13,7 +13,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |Entity Type | Description | Detection Method |
 | --- | --- | --- |
 |CREDIT_CARD |A credit card number is between 12 to 19 digits. <https://en.wikipedia.org/wiki/Payment_card_number>|Pattern match and checksum|
-|CRYPTO|A Crypto wallet number. Currently only Bitcoin address is supported|Pattern match, context and checksum|
+|CRYPTO|A Crypto wallet number. Bitcoin and Nano (XNO) addresses are supported|Pattern match, context and checksum|
 |DATE_TIME|Absolute or relative dates or periods or times smaller than a day.|Pattern match and context|
 |EMAIL_ADDRESS|An email address identifies an email box to which email messages are delivered|Pattern match, context and RFC-822 validation|
 |GEO_COORDINATES|Geographic coordinates (latitude/longitude) in decimal degrees, degrees-minutes-seconds, or geo: URI form. Bare decimal pairs score 0.2, so set a `score_threshold` when enabling it.|Pattern match, range validation and context|
