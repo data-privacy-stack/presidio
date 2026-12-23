@@ -4,8 +4,13 @@ Format: "FR" + 2-digit key + 9-digit SIREN, key = (12 + 3 * (SIREN % 97)) % 97.
 Valid examples (SIREN -> key): 404833048 -> 83, 123456789 -> 32,
 552032534 -> 27, 100000009 -> 88.
 """
+from pathlib import Path
+
+import presidio_analyzer
 import pytest
+import yaml
 from presidio_analyzer.predefined_recognizers import FrVatRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -64,3 +69,28 @@ def test_when_valid_vat_then_max_score(recognizer, entities):
 def test_when_invalid_key_then_validate_result_false(recognizer):
     assert recognizer.validate_result("FR00404833048") is False
     assert recognizer.validate_result("FR83404833048") is True
+
+
+def test_loads_from_default_recognizers_yaml():
+    """Recognizer is in the default YAML (disabled) and loads once enabled."""
+    conf = (
+        Path(presidio_analyzer.__file__).parent / "conf" / "default_recognizers.yaml"
+    )
+    recognizers = yaml.safe_load(conf.read_text(encoding="utf-8"))["recognizers"]
+    entries = [r for r in recognizers if r.get("name") == "FrVatRecognizer"]
+    assert len(entries) == 1, "FrVatRecognizer missing from YAML"
+    entry = entries[0]
+    assert entry["enabled"] is False
+    assert entry["country_code"] == "fr"
+    assert "fr" in entry["supported_languages"]
+
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["fr"],
+            "recognizers": [dict(entry, enabled=True)],
+        }
+    ).create_recognizer_registry()
+
+    assert [type(r).__name__ for r in registry.recognizers] == ["FrVatRecognizer"]
+    entities = {e for rec in registry.recognizers for e in rec.supported_entities}
+    assert "FR_VAT" in entities
