@@ -97,6 +97,8 @@ paths:
                         { "entity_type": "EMAIL_ADDRESS", "start": 15, "end": 35, "score": 0.95, "analysis_explanation": null }
                       ]
                     ]
+        400:
+          $ref: "#/components/responses/400BadRequest"
 
   /recognizers:
     get:
@@ -131,6 +133,8 @@ paths:
                     "SpacyRecognizer","SgFinRecognizer", "UsSsnRecognizer","UsBankRecognizer",
                     "DomainRecognizer", "UsLicenseRecognizer", "UsItinRecognizer"
                 ]
+        400:
+          $ref: "#/components/responses/400BadRequest"
 
   /supportedentities:
     get:
@@ -161,6 +165,8 @@ paths:
                 [ "PHONE_NUMBER", "US_DRIVER_LICENSE", "US_PASSPORT", "LOCATION", "CREDIT_CARD", "CRYPTO",
                   "UK_NHS", "US_SSN", "US_BANK_NUMBER", "EMAIL_ADDRESS", "DATE_TIME", "IP_ADDRESS", "PERSON", "IBAN_CODE",
                   "NRP", "US_ITIN", "MEDICAL_LICENSE", "URL" ]
+        400:
+          $ref: "#/components/responses/400BadRequest"
 
   /anonymize:
     post:
