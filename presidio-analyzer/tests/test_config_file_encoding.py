@@ -22,6 +22,15 @@ recognizers:
       - Señor
 """
 
+REGISTRY_YAML = """
+recognizers:
+  - name: TitleRecognizer
+    supported_language: es
+    supported_entity: TITLE
+    deny_list:
+      - Señor
+"""
+
 ANALYZER_YAML = """
 supported_languages:
   - es
@@ -62,6 +71,18 @@ LOADERS = {
         from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
         provider = RecognizerRegistryProvider(conf_file=path)
         registry = provider.create_recognizer_registry()
+        title = next(r for r in registry.recognizers if r.name == "TitleRecognizer")
+        result = title.analyze(TEXT, entities=["TITLE"])
+        print(json.dumps([[r.start, r.end] for r in result]))
+        """,
+        [[5, 10]],
+    ),
+    "recognizer_registry_add_from_yaml": (
+        REGISTRY_YAML,
+        """
+        from presidio_analyzer.recognizer_registry import RecognizerRegistry
+        registry = RecognizerRegistry()
+        registry.add_recognizers_from_yaml(path)
         title = next(r for r in registry.recognizers if r.name == "TitleRecognizer")
         result = title.analyze(TEXT, entities=["TITLE"])
         print(json.dumps([[r.start, r.end] for r in result]))
@@ -151,6 +172,12 @@ def _load_with_recognizer_registry_provider(path):
     RecognizerRegistryProvider(conf_file=str(path)).create_recognizer_registry()
 
 
+def _load_with_add_recognizers_from_yaml(path):
+    from presidio_analyzer.recognizer_registry import RecognizerRegistry
+
+    RecognizerRegistry().add_recognizers_from_yaml(path)
+
+
 def _load_with_analyzer_engine_provider(path):
     from presidio_analyzer import AnalyzerEngineProvider
 
@@ -177,6 +204,7 @@ def _load_with_load_prompt_file(path):
 
 NON_UTF8_LOADERS = {
     "recognizer_registry_provider": _load_with_recognizer_registry_provider,
+    "recognizer_registry_add_from_yaml": _load_with_add_recognizers_from_yaml,
     "analyzer_engine_provider": _load_with_analyzer_engine_provider,
     "nlp_engine_provider": _load_with_nlp_engine_provider,
     "llm_load_yaml_file": _load_with_load_yaml_file,
