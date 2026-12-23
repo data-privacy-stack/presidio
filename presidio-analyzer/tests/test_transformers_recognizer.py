@@ -93,3 +93,4 @@ def test_when_person_in_text_then_person_full_name_complex_found(
         covered_text += text[sl]
 
     assert len(text) - len(covered_text) < 5
+
