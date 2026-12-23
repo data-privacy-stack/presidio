@@ -617,6 +617,13 @@ recognizers:
     enabled: false
     country_code: de
 
+  - name: FrVatRecognizer
+    supported_languages:
+    - fr
+    type: predefined
+    enabled: false
+    country_code: fr
+
   - name: DeVatIdRecognizer
     supported_languages:
     - de
