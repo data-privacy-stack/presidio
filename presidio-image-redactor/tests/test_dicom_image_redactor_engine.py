@@ -7,7 +7,9 @@ import json
 import numpy as np
 from PIL import Image
 import pydicom
+from presidio_image_redactor import ImageAnalyzerEngine
 from presidio_image_redactor.dicom_image_redactor_engine import DicomImageRedactorEngine
+from presidio_image_redactor.entities import ImageRecognizerResult
 from presidio_analyzer import PatternRecognizer
 from typing import Union, List, Tuple, Dict, TypeVar, Optional
 import pytest
@@ -1360,6 +1362,29 @@ def test_DicomImageRedactorEngine_redact_and_return_bbox(
     mock_get_analyze_bbox.assert_called_once()
     mock_remove_bbox_padding.assert_called_once()
     mock_add_redact_box.assert_called_once()
+
+
+def test_when_rgb_is_stored_by_plane_then_only_the_box_changes(mocker):
+    """Test that color-by-plane images (PlanarConfiguration 1) stay readable."""
+    # Arrange
+    test_image = pydicom.dcmread(Path(TEST_DICOM_PARENT_DIR, "RGB_ORIGINAL.dcm"))
+    expected_pixels = test_image.pixel_array.copy()
+    test_image.PixelData = expected_pixels.transpose(2, 0, 1).tobytes()
+    test_image.PlanarConfiguration = 1
+    np.testing.assert_array_equal(test_image.pixel_array, expected_pixels)
+
+    image_analyzer_engine = mocker.Mock(spec=ImageAnalyzerEngine)
+    image_analyzer_engine.analyze.return_value = [
+        ImageRecognizerResult("PERSON", 0, 4, 1.0, left=65, top=55, width=60, height=12)
+    ]
+    engine = DicomImageRedactorEngine(image_analyzer_engine)
+
+    # Act
+    redacted_image = engine.redact(test_image, padding_width=25)
+
+    # Assert
+    expected_pixels[30:42, 40:100] = 255
+    np.testing.assert_array_equal(redacted_image.pixel_array, expected_pixels)
 
 
 @pytest.mark.parametrize(
