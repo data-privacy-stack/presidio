@@ -80,6 +80,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
+|PL_NIP|Polish NIP tax identification number (10 digits, individual and company formats, optional PL VAT prefix)|Pattern match, context and checksum|
 
 ### Singapore
 
