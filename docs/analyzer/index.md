@@ -144,6 +144,8 @@ An entity recognizer is an object in Presidio that is responsible for detecting 
 
 A `PatternRecognizer` is a type of entity recognizer that uses regular expressions to detect entities in text. One can create new `PatternRecognizer` objects by providing a list of regular expressions, context words, validation and invalidation logic and additional parameters that facilitate the detection of entities.
 
+Each regular expression runs with a timeout of 60 seconds, configurable with the `REGEX_TIMEOUT_SECONDS` environment variable. A pattern that times out is stopped with a logged warning, so the results can miss entities. Set the `RAISE_ON_REGEX_TIMEOUT` environment variable (read at startup) to `1` to get an error instead of partial results. The analyzer server then answers `/analyze` with status 500, even if only one text in a list timed out. For the server to report it, the regex timeout must be below the server's worker timeout (gunicorn default: 30 seconds).
+
 ### `AnalyzerEngine`
 
 The `AnalyzerEngine` is the main object in Presidio Analyzer that is responsible for detecting entities in text. The `AnalyzerEngine` can be configured in various ways to fit the specific needs of the user.

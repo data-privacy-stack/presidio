@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("presidio-analyzer")
 
 REGEX_TIMEOUT_SECONDS = int(os.environ.get("REGEX_TIMEOUT_SECONDS", 60))
+RAISE_ON_REGEX_TIMEOUT = bool(int(os.environ.get("RAISE_ON_REGEX_TIMEOUT", 0)))
 
 
 class PatternRecognizer(LocalRecognizer):
@@ -109,6 +110,8 @@ class PatternRecognizer(LocalRecognizer):
         :param nlp_artifacts: Output values from the NLP engine
         :param regex_flags: regex flags to be used in regex matching
         :return:
+        :raises TimeoutError: If a pattern times out and the
+        RAISE_ON_REGEX_TIMEOUT environment variable is set to 1.
         """
         results = []
 
@@ -269,13 +272,17 @@ class PatternRecognizer(LocalRecognizer):
 
                     # Update analysis explanation score after validation or invalidation
                     description.score = pattern_result.score
-            except TimeoutError:
+            except TimeoutError as e:
                 logger.warning(
-                    "Regex pattern '%s' timed out after %s seconds, skipping.",
+                    "Regex pattern '%s' timed out after %s seconds.",
                     pattern.name,
                     REGEX_TIMEOUT_SECONDS,
                     exc_info=True,
                 )
+                if RAISE_ON_REGEX_TIMEOUT:
+                    raise TimeoutError(
+                        f"Timed out while processing pattern '{pattern.name}'."
+                    ) from e
 
         results = EntityRecognizer.remove_duplicates(results)
         return results
