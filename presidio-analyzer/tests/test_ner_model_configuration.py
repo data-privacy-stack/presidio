@@ -56,18 +56,23 @@ def test_from_dict_wrong_types(ner_model_configuration_dict, key, value):
 
 
 @pytest.mark.parametrize(
-    "key, value",
+    "key",
     [
-        ("stride", None),
-        ("alignment_mode", None),
+        "labels_to_ignore",
+        "stride",
+        "alignment_mode",
+        "default_score",
+        "low_score_entity_names",
+        "low_confidence_score_multiplier",
     ],
 )
-def test_from_dict_none_resolves_to_default(ner_model_configuration_dict, key, value):
+def test_from_dict_none_resolves_to_default(ner_model_configuration_dict, key):
     new_config = ner_model_configuration_dict.copy()
-    new_config[key] = value
+    new_config[key] = None
     ner_model_configuration = NerModelConfiguration.from_dict(new_config)
-    assert ner_model_configuration.stride is not None
-    assert ner_model_configuration.alignment_mode is not None
+    default = getattr(NerModelConfiguration(), key)
+    assert default is not None
+    assert getattr(ner_model_configuration, key) == default
 
 
 def test_ner_model_configuration_validation_success():

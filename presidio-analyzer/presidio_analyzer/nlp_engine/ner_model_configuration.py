@@ -1,7 +1,13 @@
 import logging
-from typing import Collection, Dict, Optional
+from typing import Any, Collection, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+)
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -77,6 +83,21 @@ class NerModelConfiguration(BaseModel):
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
+    @field_validator(
+        "labels_to_ignore",
+        "stride",
+        "default_score",
+        "low_score_entity_names",
+        "low_confidence_score_multiplier",
+    )
+    @classmethod
+    def use_default_when_none(cls, value: Any, info: ValidationInfo) -> Any:
+        """Use the default when a key is left blank in the configuration."""
+        if value is None:
+            field = cls.model_fields[info.field_name]
+            return field.get_default(call_default_factory=True)
+        return value
+
     @field_validator("aggregation_strategy")
     @classmethod
     def validate_aggregation_strategy(cls, agg_strategy: str) -> str:
@@ -88,15 +109,6 @@ class NerModelConfiguration(BaseModel):
                 f"Valid options: {valid_strategies}"
             )
         return agg_strategy
-
-    @field_validator("stride")
-    @classmethod
-    def validate_stride(cls, stride: Optional[int]) -> int:
-        """Validate stride and handle None values."""
-        if stride is None:
-            # Get the default value from the field definition
-            return cls.model_fields["stride"].default
-        return stride
 
     @field_validator("alignment_mode")
     @classmethod
