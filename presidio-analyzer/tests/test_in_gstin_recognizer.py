@@ -1,7 +1,9 @@
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.predefined_recognizers.country_specific.india.in_gstin_recognizer import InGstinRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -22,6 +24,9 @@ def entities():
         ("07PQRST6789K1Z2", 1, (0, 15), 1.0),
         ("01ABCDE1234F1Z5", 1, (0, 15), 1.0),
         ("37ABCDE1234F1Z5", 1, (0, 15), 1.0),
+        ("38ABCDE1234F1ZX", 1, (0, 15), 1.0),  # Ladakh
+        ("97ABCDE1234F1ZT", 1, (0, 15), 1.0),  # Other Territory
+        ("GSTIN 38ABCDE1234F1ZX on the invoice", 1, (6, 21), 1.0),
         
         # Valid GSTINs with medium confidence (different PAN format)
         ("27ABCDE1234F1Z5", 1, (0, 15), 1.0),
@@ -42,7 +47,9 @@ def entities():
         ("27ABCDE1234F1Z", 0, (), ()),  # Too short
         ("27ABCDE1234F1Z55", 0, (), ()),  # Too long
         ("00ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
-        ("38ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
+        ("39ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
+        ("96ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
+        ("98ABCDE1234F1Z5", 0, (), ()),  # Invalid state code
         ("27ABCDE1234F1Y5", 0, (), ()),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", 0, (), ()),  # Missing checksum
     ],
@@ -78,7 +85,7 @@ def test_when_gstin_in_text_then_all_gstins_found(
         ("27ABCDE1234F1Z", 0),   # Too short
         ("27ABCDE1234F1Z55", 0), # Too long
         ("00ABCDE1234F1Z5", 0),  # Invalid state code (00)
-        ("38ABCDE1234F1Z5", 0),  # Invalid state code (38)
+        ("39ABCDE1234F1Z5", 0),  # Invalid state code (39)
         ("27ABCDE1234F1Y5", 0),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", 0),   # Missing checksum
         ("27ABCDE1234F1Z5", 1),  # Valid GSTIN
@@ -98,12 +105,14 @@ def test_gstin_validation(text, expected_len, recognizer, entities):
         ("07PQRST6789K1Z2", True),
         ("01ABCDE1234F1Z5", True),
         ("37ABCDE1234F1Z5", True),
+        ("38ABCDE1234F1ZX", True),  # Ladakh
+        ("97ABCDE1234F1ZT", True),  # Other Territory
         
         # Invalid GSTINs
         ("27ABCDE1234F1Z", False),   # Too short
         ("27ABCDE1234F1Z55", False), # Too long
         ("00ABCDE1234F1Z5", False),  # Invalid state code
-        ("38ABCDE1234F1Z5", False),  # Invalid state code
+        ("39ABCDE1234F1Z5", False),  # Invalid state code
         ("27ABCDE1234F1Y5", False),  # Missing 'Z' at position 14
         ("27ABCDE1234F1Z", False),   # Missing checksum
         ("27ABCDE1234F1Z5", True),   # Valid
@@ -190,3 +199,34 @@ def test_gstin_recognizer_replacement_pairs():
     # Test sanitization with custom replacement pairs
     result = recognizer._sanitize_value("27-ABCDE-1234-F1-Z5")
     assert result == "27ABCDE1234F1Z5"
+
+
+@pytest.mark.parametrize("gstin", ["38ABCDE1234F1ZX", "97ABCDE1234F1ZT"])
+def test_when_enabled_in_yaml_then_new_state_codes_are_detected(
+    gstin, tmp_path, spacy_nlp_engine
+):
+    """Test state codes 38 and 97 through the YAML configuration users edit."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: InGstinRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+    country_code: in
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
+    )
+
+    results = analyzer.analyze(f"GSTIN {gstin}", language="en")
+
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("IN_GSTIN", 6, 21, 1.0)
+    ]
