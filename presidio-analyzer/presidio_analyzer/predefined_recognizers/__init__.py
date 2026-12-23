@@ -82,6 +82,9 @@ from .country_specific.philippines.ph_tin_recognizer import PhTinRecognizer
 from .country_specific.philippines.ph_umid_recognizer import PhUmidRecognizer
 
 # Poland recognizers
+from .country_specific.poland.pl_land_register_recognizer import (
+    PlLandRegisterRecognizer,
+)
 from .country_specific.poland.pl_pesel_recognizer import PlPeselRecognizer
 
 # Singapore recognizers
@@ -271,6 +274,7 @@ __all__ = [
     "GLiNERRecognizer",
     "HuggingFaceNerRecognizer",
     "PhTinRecognizer",
+    "PlLandRegisterRecognizer",
     "PlPeselRecognizer",
     "PhUmidRecognizer",
     "AzureAILanguageRecognizer",
