@@ -41,6 +41,7 @@ from .country_specific.germany.de_social_security_recognizer import (
 from .country_specific.germany.de_tax_id_recognizer import DeTaxIdRecognizer
 from .country_specific.germany.de_tax_number_recognizer import DeTaxNumberRecognizer
 from .country_specific.germany.de_vat_id_recognizer import DeVatIdRecognizer
+from .country_specific.france.fr_vat_recognizer import FrVatRecognizer
 from .country_specific.india import (
     InVehicleRegistrationRecognizer,
 )
@@ -330,4 +331,5 @@ __all__ = [
     "DeBsnrRecognizer",
     "DeVatIdRecognizer",
     "DeFuehrerscheinRecognizer",
+    "FrVatRecognizer",
 ]

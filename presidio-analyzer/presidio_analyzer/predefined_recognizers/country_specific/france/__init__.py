@@ -1,0 +1,1 @@
+"""France-specific recognizers package."""
