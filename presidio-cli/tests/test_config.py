@@ -88,3 +88,21 @@ def test_invalid_threshold_raises_config_error(value, message):
 @pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("0.7", 0.7), ("1", 1.0)])
 def test_threshold_is_read_from_config(value, expected):
     assert config.PresidioCLIConfig(f"threshold: {value}\n").threshold == expected
+
+
+def test_extended_config_inherits_threshold_when_omitted(tmp_path):
+    middle = tmp_path / "middle.yaml"
+    middle.write_text("extends: limited\nentities:\n  - URL\n")
+
+    direct = config.PresidioCLIConfig("extends: limited\nentities:\n  - URL\n")
+    chained = config.PresidioCLIConfig(f"extends: {middle}\n")
+
+    assert direct.threshold == 0.8
+    assert chained.threshold == 0.8
+
+
+@pytest.mark.parametrize(("override", "expected"), [("0.3", 0.3), ("0", 0.0)])
+def test_extended_config_allows_child_threshold_override(override, expected):
+    child = config.PresidioCLIConfig(f"extends: limited\nthreshold: {override}\n")
+    assert child.threshold == expected
+

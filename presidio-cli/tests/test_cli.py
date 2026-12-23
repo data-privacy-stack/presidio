@@ -325,3 +325,41 @@ def test_run_with_stdin_exits_with_one_when_problems_are_found(mocker, problems)
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(1)
+
+
+def test_run_inherits_extended_preset_threshold_and_allows_cli_override(
+    mocker, capsys
+):
+    mocker.patch(
+        "sys.argv",
+        ["presidio", "-f", "standard", "-d", "extends: limited\nentities: [URL]", "-"],
+    )
+    mocker.patch("sys.stdin", StringIO("example.com\n"))
+    ec = mocker.patch("sys.exit")
+
+    cli.run()
+
+    assert capsys.readouterr().out == ""
+    ec.assert_called_once_with(0)
+
+    mocker.patch(
+        "sys.argv",
+        [
+            "presidio",
+            "-f",
+            "standard",
+            "--threshold",
+            "0.4",
+            "-d",
+            "extends: limited\nentities: [URL]",
+            "-",
+        ],
+    )
+    mocker.patch("sys.stdin", StringIO("example.com\n"))
+    ec = mocker.patch("sys.exit")
+
+    cli.run()
+
+    assert "URL" in capsys.readouterr().out
+    ec.assert_called_once_with(1)
+
