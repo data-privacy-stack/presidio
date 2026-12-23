@@ -134,6 +134,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | PH_PASSPORT | Philippine Passport Number. Alphanumeric format, usually 1 letter followed by 7 digits and 1 letter, or 2 letters followed by 7 digits (e.g., P1234567A, EB1234567). | Pattern match and context |
 | PH_TIN     | Philippines Taxpayer Identification Number (TIN). 9 or 12-digit number issued by the Bureau of Internal Revenue (BIR). | Pattern match, context, and checksum |
 
+### Brazil
+
+|FieldType|Description|Detection Method|
+|--- |--- |--- |
+|BR_VOTER_ID|The Brazilian voter registration number (título de eleitor) is a 12-digit number with a state code and 2 check digits. Disabled by default; requires `pt` in `supported_languages`.|Pattern match, context, and checksum|
+
 ### Canada
 
 |FieldType|Description|Detection Method|

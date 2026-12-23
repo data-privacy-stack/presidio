@@ -653,3 +653,10 @@ recognizers:
     type: predefined
     enabled: false
     country_code: ca
+
+  - name: BrVoterIdRecognizer
+    supported_languages:
+    - pt
+    type: predefined
+    enabled: false
+    country_code: br
