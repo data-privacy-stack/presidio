@@ -522,3 +522,17 @@ def test_when_bidi_isolate_is_true_then_batch_list_passes_the_flag():
     )
 
     assert anonymized == ["Call \u2068<PHONE_NUMBER>\u2069."]
+
+
+def test_when_bidi_isolate_is_true_then_redact_leaves_nothing_behind():
+    """A redacted value is removed entirely, with no empty isolate pair."""
+    text = "Jane called 555-0100."
+    analyzer_results = [RecognizerResult("PHONE_NUMBER", 12, 20, 1.0)]
+    operators = {"PHONE_NUMBER": OperatorConfig("redact")}
+
+    result = AnonymizerEngine().anonymize(
+        text, analyzer_results, operators, bidi_isolate=True
+    )
+
+    assert result.text == "Jane called ."
+    assert result.items[0].text == ""

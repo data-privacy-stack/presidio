@@ -67,11 +67,12 @@ class EngineBase(ABC):
                 operator_type,
                 operator_kwargs,
             )
-            # keep returns the original text, so isolating it would change text
-            # the caller asked to leave alone. Wrap before the index is taken
-            # so text[start:end] still equals item.text.
+            # keep returns the original text, and redact returns nothing, so
+            # neither is wrapped. Wrap before the index is taken so
+            # text[start:end] still equals item.text.
             if (
                 bidi_isolate
+                and changed_text
                 and operator_type == OperatorType.Anonymize
                 and operator_metadata.operator_name != "keep"
             ):

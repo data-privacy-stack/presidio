@@ -49,8 +49,9 @@ class AnonymizerEngine(EngineBase):
         among entities
         :param bidi_isolate: When True, wrap each replacement in U+2068 and U+2069
         so a token keeps its own direction inside right-to-left text. The default
-        is False, which leaves the output unchanged. The keep operator is not
-        wrapped. Result spans include the isolates.
+        is False, which leaves the output unchanged. The keep operator and
+        empty replacements, such as redact, are not wrapped.
+        Result spans include the isolates.
         :return: the anonymized text and a list of information about the
         anonymized entities.
 
