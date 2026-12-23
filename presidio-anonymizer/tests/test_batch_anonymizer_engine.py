@@ -63,6 +63,34 @@ def test_given_empty_recognizers_than_we_return_text_unchanged(engine, texts):
     assert anonymize_results == {"name": ["John", "Jill", "Jack"]}
 
 
+def test_anonymize_dict_preserves_skipped_dict_and_anonymizes_sibling(engine):
+    metadata = {"source": "demo", "tags": ["one"]}
+    name = DictRecognizerResult(
+        key="name",
+        value="John",
+        recognizer_results=[RecognizerResult("PERSON", 0, 4, 0.85)],
+    )
+    results = [
+        DictRecognizerResult(key="metadata", value=metadata, recognizer_results=[]),
+        DictRecognizerResult(
+            key="profile", value={"name": "John"}, recognizer_results=iter([name])
+        ),
+    ]
+
+    assert engine.anonymize_dict(results) == {
+        "metadata": {"source": "demo", "tags": ["one"]},
+        "profile": {"name": "<PERSON>"},
+    }
+
+
+def test_anonymize_dict_does_not_restore_values_from_empty_iterator(engine):
+    result = DictRecognizerResult(
+        key="profile", value={"name": "John"}, recognizer_results=iter([])
+    )
+
+    assert engine.anonymize_dict([result]) == {"profile": {}}
+
+
 def test_given_complex_analyzer_result_we_anonymize_dict_correctly(
     engine, texts, recognizer_results_list
 ):
