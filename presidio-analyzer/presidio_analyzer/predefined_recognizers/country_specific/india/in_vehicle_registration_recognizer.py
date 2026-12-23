@@ -66,7 +66,7 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
         ),
         Pattern(
             "India Vehicle Registration",
-            r"\b[2-9]{1}[1-9]{1}(BH)(?!0000)\d{4}[A-HJ-NP-Z]{2}\b",
+            r"\b[2-9]{1}[1-9]{1}(BH)(?!0000)\d{4}[A-HJ-NP-Z]{1,2}\b",
             0.85,
         ),
         Pattern(
@@ -388,16 +388,13 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
                             ):
                                 is_valid_registration = True
 
-                for diplomatic_vehicle_code in self.in_vehicle_diplomatic_codes:
-                    if diplomatic_vehicle_code in sanitized_value:
-                        vehicle_prefix = sanitized_value.partition(
-                            diplomatic_vehicle_code
-                        )[0]
-                        if vehicle_prefix.isnumeric() and (
-                            1 <= int(vehicle_prefix) <= 80
-                            or int(vehicle_prefix)
-                            in self.in_vehicle_foreign_mission_codes
-                        ):
-                            is_valid_registration = True
+        for diplomatic_vehicle_code in self.in_vehicle_diplomatic_codes:
+            if diplomatic_vehicle_code in sanitized_value:
+                vehicle_prefix = sanitized_value.partition(diplomatic_vehicle_code)[0]
+                if vehicle_prefix.isnumeric() and (
+                    1 <= int(vehicle_prefix) <= 80
+                    or int(vehicle_prefix) in self.in_vehicle_foreign_mission_codes
+                ):
+                    is_valid_registration = True
 
         return is_valid_registration
