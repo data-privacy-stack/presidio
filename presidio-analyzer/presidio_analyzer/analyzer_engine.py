@@ -242,6 +242,7 @@ class AnalyzerEngine:
         :param nlp_artifacts: precomputed NlpArtifacts. With a text normalizer,
         they must be computed on the normalized text.
         :return: an array of the found entities in the text
+        :raises TimeoutError: if a pattern times out and the RAISE_ON_REGEX_TIMEOUT environment variable is set to 1
 
         Unsupported entities are ignored with a logged warning, while supported
         entities are analyzed. Ignoring unsupported entities is deprecated and will
