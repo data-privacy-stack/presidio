@@ -131,56 +131,50 @@ class PandasDataProcessor(DataProcessorBase):
 class JsonDataProcessor(DataProcessorBase):
     """JSON Data Processor, Supports arbitrary nesting of dictionaries and lists."""
 
-    @staticmethod
-    def _get_nested_value(data: Union[Dict, List, None], path: List[str]) -> Any:
+    def _operate_on_path(
+        self, node: Any, path: List[str], operator_callable: Callable
+    ) -> Any:
         """
-        Recursively retrieves the value from nested data using a given path.
+        Apply the operator to every value found at the given path.
 
-        :param data: Nested data (list or dictionary).
-        :param path: List of keys/indexes representing the path.
-        :return: Retrieved value.
+        Lists along the path are traversed element by element, so each element
+        is operated on once and keeps its own value.
+
+        :param node: Nested data (JSON-like) to descend into.
+        :param path: List of keys/indexes still to follow.
+        :param operator_callable: Callable that performs operation on the text.
+        :return: The node after the operation.
         """
-        for i, key in enumerate(path):
-            if isinstance(data, list):
-                if key.isdigit():
-                    data = data[int(key)]
+        if not path:
+            if isinstance(node, list):
+                return [
+                    self._operate_on_path(item, path, operator_callable)
+                    for item in node
+                ]
+            return self._operate_on_text(node, operator_callable) if node else node
+
+        key = path[0]
+        if isinstance(node, dict):
+            if key in node:
+                node[key] = self._operate_on_path(
+                    node[key], path[1:], operator_callable
+                )
+        elif isinstance(node, list):
+            if key.isdigit():
+                idx = int(key)
+                if idx < len(node):
+                    node[idx] = self._operate_on_path(
+                        node[idx], path[1:], operator_callable
+                    )
                 else:
-                    return [
-                        JsonDataProcessor._get_nested_value(item, path[i:])
-                        for item in data
-                    ]
-            elif isinstance(data, dict):
-                data = data.get(key)
+                    self.logger.warning(
+                        f"Index {idx} is out of range for a list of {len(node)} "
+                        f"items, the value was not anonymized"
+                    )
             else:
-                return data
-        return data
-
-    @staticmethod
-    def _set_nested_value(data: Union[Dict, List], path: List[str], value: Any) -> None:
-        """
-        Recursively sets a value in nested data using a given path.
-
-        :param data: Nested data (JSON-like).
-        :param path: List of keys/indexes representing the path.
-        :param value: Value to be set.
-        """
-        for i, key in enumerate(path):
-            if isinstance(data, list):
-                if i + 1 < len(path) and path[i + 1].isdigit():
-                    idx = int(path[i + 1])
-                    while len(data) <= idx:
-                        data.append({})
-                    data = data[idx]
-                    continue
-                else:
-                    for item in data:
-                        JsonDataProcessor._set_nested_value(item, path[i:], value)
-                    return
-            elif isinstance(data, dict):
-                if i == len(path) - 1:
-                    data[key] = value
-                else:
-                    data = data.setdefault(key, {})
+                for i, item in enumerate(node):
+                    node[i] = self._operate_on_path(item, path, operator_callable)
+        return node
 
     def _process(
         self,
@@ -200,22 +194,5 @@ class JsonDataProcessor(DataProcessorBase):
 
         for key, operator_callable in key_to_operator_mapping.items():
             self.logger.debug(f"Operating on key {key}")
-            keys = key.split(".")
-            if isinstance(data, list):
-                for item in data:
-                    self._process(item, key_to_operator_mapping)
-            else:
-                text_to_operate_on = self._get_nested_value(data, keys)
-                if text_to_operate_on:
-                    if isinstance(text_to_operate_on, list):
-                        for text in text_to_operate_on:
-                            operated_text = self._operate_on_text(
-                                text, operator_callable
-                            )
-                            self._set_nested_value(data, keys, operated_text)
-                    else:
-                        operated_text = self._operate_on_text(
-                            text_to_operate_on, operator_callable
-                        )
-                        self._set_nested_value(data, keys, operated_text)
+            self._operate_on_path(data, key.split("."), operator_callable)
         return data
