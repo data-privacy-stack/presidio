@@ -187,15 +187,20 @@ def find_files_recursively(
     :param items: List of directories containing files to be analyzed.
     :param conf: PresidioCLIConfig object
     """
+
+    def should_scan(path: str) -> bool:
+        name = path[2:] if path.startswith(("./", ".\\")) else path
+        return not conf.is_file_ignored(name) and conf.is_text_file(path)
+
     for item in items:
         if os.path.isdir(item):
             for root, dirnames, filenames in os.walk(item):
                 for f in filenames:
                     filepath = os.path.join(root, f)
-                    if conf.is_text_file(filepath):
+                    if should_scan(filepath):
                         yield filepath
         else:
-            if conf.is_text_file(item):
+            if should_scan(item):
                 yield item
 
 

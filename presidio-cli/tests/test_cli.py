@@ -325,3 +325,9 @@ def test_run_with_stdin_exits_with_one_when_problems_are_found(mocker, problems)
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(1)
+
+
+def test_ignored_path_is_skipped_before_opening(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    conf = RealPresidioCLIConfig("ignore: missing.txt")
+    assert list(cli.find_files_recursively(["./missing.txt"], conf)) == []
