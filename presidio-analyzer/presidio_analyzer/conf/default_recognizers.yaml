@@ -322,6 +322,13 @@ recognizers:
     country_code: ph
 
 
+  - name: PlDriverLicenseRecognizer
+    supported_languages:
+    - pl
+    type: predefined
+    enabled: false
+    country_code: pl
+
   - name: PlPeselRecognizer
     supported_languages: 
     - pl
