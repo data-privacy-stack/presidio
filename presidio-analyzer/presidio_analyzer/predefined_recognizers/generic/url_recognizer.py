@@ -50,7 +50,7 @@ class UrlRecognizer(PatternRecognizer):
     # "https://user:pass@" behind in anonymized text. The character
     # class is the RFC 3986 userinfo set (unreserved, sub-delims, ":",
     # percent-encoding), so a "?" or "/" still ends the authority.
-    _USERINFO = r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:%]{1,256}@)?"
+    _USERINFO = r"(?:[A-Za-z0-9\-._~!$&'()*+;=:%]{1,256}@)?"
 
     # A second domain-like segment after "@"
     # (http://example.com@evil.com) is also part of the URL: without
