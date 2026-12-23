@@ -80,6 +80,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |Entity Type|Description|Detection Method|
 |--- |--- |--- |
 |PL_PESEL|Polish PESEL number|Pattern match, context and checksum|
+|PL_PHONE_NUMBER|Polish phone number, including numbers with the old leading 0, extensions and, next to a word for a phone, short numbers such as 112|Pattern match, context and custom logic|
 
 ### Singapore
 
