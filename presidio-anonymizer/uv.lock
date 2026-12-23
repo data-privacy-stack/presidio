@@ -811,7 +811,7 @@ dev = [
 requires-dist = [
     { name = "azure-health-deidentification", marker = "extra == 'ahds'", specifier = ">=1.1.0b1,<2.0.0" },
     { name = "azure-identity", marker = "extra == 'ahds'", specifier = ">=1.25.3,<2.0.0" },
-    { name = "cryptography", specifier = ">=50.0.0,<51.0.0" },
+    { name = "cryptography", specifier = ">=50.0.0,<52.0.0" },
     { name = "flask", marker = "extra == 'server'", specifier = ">=1.1,<4.0.0" },
     { name = "gunicorn", marker = "sys_platform != 'win32' and extra == 'server'", specifier = ">=20.0.0,<26.0.0" },
     { name = "waitress", marker = "sys_platform == 'win32' and extra == 'server'", specifier = ">=2.0.0,<4.0.0" },
