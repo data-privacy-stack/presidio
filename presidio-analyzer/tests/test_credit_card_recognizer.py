@@ -1,7 +1,9 @@
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.predefined_recognizers import CreditCardRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 # https://www.datatrans.ch/showcase/test-cc-numbers
 # https://www.freeformatter.com/credit-card-number-generator-validator.html
@@ -89,3 +91,22 @@ def test_when_all_credit_cards_then_succeed(
         assert res.score == expected_score
     for res, (start, end) in zip(results, expected_res):
         assert_result(res, entities[0], start, end, max_score)
+
+
+def test_when_default_registry_is_loaded_for_portuguese_then_card_is_detected():
+    """The shipped configuration must cover Portuguese, not only the class."""
+    registry = RecognizerRegistryProvider(
+        registry_configuration={"supported_languages": ["pt"]}
+    ).create_recognizer_registry()
+    text = "Cobrança no cartão 4111 1111 1111 1111"
+
+    results = [
+        result
+        for recognizer in registry.get_recognizers(
+            language="pt", entities=["CREDIT_CARD"]
+        )
+        for result in recognizer.analyze(text, ["CREDIT_CARD"], None)
+    ]
+
+    assert [(r.start, r.end) for r in results] == [(19, 38)]
+    assert results[0].score == pytest.approx(EntityRecognizer.MAX_SCORE)
