@@ -235,12 +235,18 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
         "86", "87", "88", "89", "90", "91", "92", "93", "94", "95", "96", "97",
         "98", "99"
     }
+    in_vehicle_dist_tg = {
+        "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12",
+        "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24",
+        "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36",
+        "37", "38"
+    }
     in_vehicle_dist_tr = {"01", "02", "03", "04", "05", "06", "07", "08"}
     in_vehicle_dist_ts = {
         "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12",
-        "13", "14", "15", "16", "17", "18", "19", "20", "22", "23", "24", "25",
-        "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37",
-        "38"
+        "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24",
+        "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36",
+        "37", "38"
     }
     in_vehicle_dist_uk = {
         "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12",
@@ -271,7 +277,7 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
     in_old_union_territories = {"CT", "DN"}
     in_states = {
         "AP", "AR", "AS", "BR", "CG", "GA", "GJ", "HR", "HP", "JH", "KA", "KL",
-        "MP", "MH", "MN", "ML", "MZ", "NL", "OD", "PB", "RJ", "SK", "TN", "TS",
+        "MP", "MH", "MN", "ML", "MZ", "NL", "OD", "PB", "RJ", "SK", "TN", "TG", "TS",
         "TR", "UP", "UK", "WB", "UT"
     }
     in_old_states = {"UL", "OR", "UA"}
@@ -311,6 +317,7 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
         "RJ": in_vehicle_dist_rj,
         "SK": in_vehicle_dist_sk,
         "TN": in_vehicle_dist_tn,
+        "TG": in_vehicle_dist_tg,
         "TR": in_vehicle_dist_tr,
         "TS": in_vehicle_dist_ts,
         "UK": in_vehicle_dist_uk,
