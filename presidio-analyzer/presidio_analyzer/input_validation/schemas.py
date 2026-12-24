@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, get_args
 
 from pydantic import ValidationError
 
@@ -12,6 +12,8 @@ from . import validate_language_codes
 from .yaml_recognizer_models import (
     BaseRecognizerConfig,
     ContextAwareEnhancerConfig,
+    DerivedRecognizerConfig,
+    PredefinedRecognizerConfig,
     RecognizerRegistryConfig,
     TextNormalizerConfig,
 )
@@ -121,7 +123,17 @@ class ConfigurationValidator:
         An omitted key keeps the recognizer's own thresholds; an explicit value,
         including null, replaces them.
         """
-        entry = recognizer.model_dump()
+        fields = type(recognizer).model_fields
+        settings = set()
+        if isinstance(recognizer, DerivedRecognizerConfig):
+            settings = fields.keys() - PredefinedRecognizerConfig.model_fields
+        entry = recognizer.model_dump(exclude=settings)
+        # The constructor gets its settings as they were validated, since a dump turns
+        # a dataclass into a dict. A null needs a type hint that allows it.
+        for name in settings & recognizer.model_fields_set:
+            value = getattr(recognizer, name)
+            if value is not None or type(None) in get_args(fields[name].annotation):
+                entry[name] = value
         if "score_thresholds" in recognizer.model_fields_set:
             entry.setdefault("score_thresholds", None)  # Some models drop a null.
         else:

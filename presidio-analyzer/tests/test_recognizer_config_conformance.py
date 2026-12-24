@@ -31,6 +31,7 @@ from typing import Any, Dict, List, Set, Tuple, Type
 import presidio_analyzer.predefined_recognizers  # noqa: F401 -- see below
 import pytest
 from presidio_analyzer import EntityRecognizer, PatternRecognizer
+from presidio_analyzer.input_validation import ConfigurationValidator
 from presidio_analyzer.input_validation.yaml_recognizer_models import (
     CONFIG_MODEL_MAP,
     BaseRecognizerConfig,
@@ -385,21 +386,15 @@ REQUIRED_KWARGS: Dict[str, Dict[str, Any]] = {
 # registry YAML kwarg) and needs set to construct without real credentials.
 REQUIRED_ENV: Dict[str, Dict[str, str]] = {
     # AzureHealthDeidRecognizer needs either a `client` instance or these two
-    # env vars to build its default Azure client. `client` cannot be
-    # supplied through a registry entry -- the schema
-    # (`PredefinedRecognizerConfig`) has no `client` field and silently
-    # drops unknown keys -- so the env-var path is the only one reachable
-    # from configuration, and the only one this test can exercise.
+    # env vars to build its default Azure client. YAML can't express a
+    # `client` instance, so the env-var path is the only one reachable from
+    # configuration, and the only one this test can exercise.
     "AzureHealthDeidRecognizer": {
         "AHDS_ENDPOINT": "https://fake.endpoint.example",
         "ENV": "development",
     },
-    # Same shape as AzureHealthDeidRecognizer above: azure_ai_key /
-    # azure_ai_endpoint are real constructor parameters, but
-    # AzureAILanguageRecognizer also has no dedicated entry in
-    # CONFIG_MODEL_MAP, so PredefinedRecognizerConfig's default
-    # extra="ignore" drops them if passed as registry kwargs. The
-    # constructor's own env-var fallback is the only reachable path.
+    # AzureAILanguageRecognizer falls back to these when the entry omits
+    # azure_ai_key and azure_ai_endpoint, as the synthetic entry does.
     "AzureAILanguageRecognizer": {
         "AZURE_AI_KEY": "fake-key",
         "AZURE_AI_ENDPOINT": "https://fake.endpoint.example",
@@ -595,19 +590,22 @@ def test_context_not_applied_names_only_real_classes():
     assert CONTEXT_NOT_APPLIED <= names
 
 
-@pytest.mark.xfail(strict=True, reason="flipped in turn 06 (derived schema)")
+def test_shipped_configuration_has_no_problems():
+    """Every key of every shipped entry has an effect, so strict mode accepts it."""
+    configuration = {**DEFAULT_CONF_DATA, "strict": True}
+
+    validated = ConfigurationValidator.validate_recognizer_registry_configuration(
+        configuration
+    )
+
+    assert len(validated["recognizers"]) == len(DEFAULT_CONF_DATA["recognizers"])
+
+
 def test_unknown_key_is_not_silent(caplog):
     """An unknown registry key must never be silently dropped.
 
-    Today it is: ``PredefinedRecognizerConfig`` (the schema
-    ``CreditCardRecognizer`` and most predefined recognizers validate
-    against) leaves pydantic's default ``extra="ignore"``, so an
-    unrecognized key such as ``no_such_key`` disappears at parse time with
-    no error and no log line -- exactly the silent-drop failure mode this
-    whole suite exists to catch. Turn 06 (derived schema) is expected to
-    make this fail loudly instead; ``xfail(strict=True)`` means this test
-    starts *failing* the moment that happens, forcing the xfail marker to be
-    removed rather than silently masking the fix forever.
+    A key that is neither a registry key nor a parameter of the recognizer's
+    constructor logs a warning that names it, or raises.
     """
     configuration = {
         "global_regex_flags": GLOBAL_REGEX_FLAGS,

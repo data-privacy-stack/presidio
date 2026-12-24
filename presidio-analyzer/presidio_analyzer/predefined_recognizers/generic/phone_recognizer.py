@@ -1,7 +1,8 @@
-from typing import List, Optional
+from typing import Annotated, List, Optional, Sequence
 
 import phonenumbers
 from phonenumbers.phonenumberutil import NumberParseException
+from pydantic import AfterValidator, Field
 
 from presidio_analyzer import (
     AnalysisExplanation,
@@ -10,6 +11,25 @@ from presidio_analyzer import (
     RecognizerResult,
 )
 from presidio_analyzer.nlp_engine import NlpArtifacts
+
+
+def _validate_regions(regions: Sequence[str]) -> List[str]:
+    """Upper-case the codes, and reject the ones that aren't phone regions."""
+    regions = [region.upper() for region in regions]
+    unknown = sorted(set(regions) - phonenumbers.SUPPORTED_REGIONS)
+    if unknown:
+        raise ValueError(
+            f"{unknown} aren't phone regions; use ISO 3166-1 alpha-2 codes, such as "
+            "ES for Spain or GB for the United Kingdom"
+        )
+    return regions
+
+
+# A YAML configuration is validated by the type hints of the constructor.
+PhoneRegions = Annotated[
+    Sequence[str], Field(min_length=1), AfterValidator(_validate_regions)
+]
+Leniency = Annotated[int, Field(ge=0, le=3)]
 
 
 class PhoneRecognizer(LocalRecognizer):
@@ -34,8 +54,8 @@ class PhoneRecognizer(LocalRecognizer):
         supported_language: str = "en",
         supported_entity: str = "PHONE_NUMBER",
         # For all regions, use phonenumbers.SUPPORTED_REGIONS
-        supported_regions=DEFAULT_SUPPORTED_REGIONS,
-        leniency: Optional[int] = 1,
+        supported_regions: PhoneRegions = DEFAULT_SUPPORTED_REGIONS,
+        leniency: Leniency = 1,
         name: Optional[str] = None,
     ):
         context = context if context else self.CONTEXT
