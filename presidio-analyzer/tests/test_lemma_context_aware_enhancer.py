@@ -1,4 +1,13 @@
-from presidio_analyzer import LemmaContextAwareEnhancer
+import pytest
+import spacy
+from presidio_analyzer import (
+    AnalyzerEngine,
+    LemmaContextAwareEnhancer,
+    Pattern,
+    PatternRecognizer,
+    RecognizerRegistry,
+)
+from presidio_analyzer.nlp_engine import NlpArtifacts, NlpEngine
 
 
 def test_when_index_finding_then_succeed():
@@ -79,6 +88,34 @@ def test_when_context_word_case_insensitive_then_succeed():
     
     # 'LIC' should match 'lic' (case-insensitive)
     assert result == "LIC"
+
+
+@pytest.mark.parametrize("matching_mode", ["substring", "whole_word"])
+@pytest.mark.parametrize(
+    "language, keyword, context_word, expected",
+    [
+        ("tr", "KAYIT", "kayıt", True),
+        ("tr", "KİMLİK", "kimlik", True),
+        ("tr", "kimlik", "KİMLİK", True),
+        ("az", "ŞƏXSİYYƏT VƏSİQƏSİ", "şəxsiyyət vəsiqəsi", True),
+        # context words that are not Turkish keep matching
+        ("tr", "NATIONAL ID", "national id", True),
+        ("tr", "LICENSE PLATE", "license plate", True),
+        ("tr", "kira", "plaka", False),
+        # other languages are compared with str.lower, as before
+        ("en", "NATIONAL ID", "national id", True),
+        ("en", "KAYIT", "kayıt", False),
+        (None, "KAYIT", "kayıt", False),
+    ],
+)
+def test_when_context_word_has_turkish_i_then_case_is_ignored_for_tr_and_az(
+    matching_mode, language, keyword, context_word, expected
+):
+    """Test that "I", "ı", "İ" and "i" are compared as one letter for tr and az."""
+    result = LemmaContextAwareEnhancer._find_supportive_word_in_context(
+        [keyword], [context_word], matching_mode, language
+    )
+    assert result == (context_word if expected else "")
 
 
 def test_when_context_word_multiple_matches_then_first_match_returned():
@@ -280,3 +317,75 @@ def test_when_substring_mode_then_compound_words_work_in_integration(spacy_nlp_e
     assert (
         enhanced_results[0].analysis_explanation.supportive_context_word == "passport"
     )
+
+
+class _TurkishTokenizerNlpEngine(NlpEngine):
+    """Tokenize Turkish text and use each token as its own lemma."""
+
+    def __init__(self):
+        self.nlp = spacy.blank("tr")
+
+    def load(self):
+        pass
+
+    def is_loaded(self):
+        return True
+
+    def process_text(self, text, language):
+        doc = self.nlp(text)
+        return NlpArtifacts(
+            entities=[],
+            tokens=doc,
+            tokens_indices=[token.idx for token in doc],
+            lemmas=[token.text for token in doc],
+            nlp_engine=self,
+            language=language,
+        )
+
+    def process_batch(self, texts, language, **kwargs):
+        for text in texts:
+            yield text, self.process_text(text, language)
+
+    def is_stopword(self, word, language):
+        return self.nlp.vocab[word].is_stop
+
+    def is_punct(self, word, language):
+        return self.nlp.vocab[word].is_punct
+
+    def get_supported_entities(self):
+        return []
+
+    def get_supported_languages(self):
+        return ["tr"]
+
+
+@pytest.mark.parametrize(
+    "text, context, expected_score",
+    [
+        ("kimlik U12345678", None, 0.65),
+        ("KİMLİK U12345678", None, 0.65),
+        ("SIRA U12345678", None, 0.65),
+        ("PASSPORT ID U12345678", None, 0.65),
+        ("U12345678", ["KİMLİK"], 0.65),
+        ("BAŞKA U12345678", None, 0.3),
+    ],
+)
+def test_when_turkish_context_is_uppercase_then_engine_boosts_score(
+    text, context, expected_score
+):
+    """Test uppercase Turkish context end to end with the default enhancers."""
+    recognizer = PatternRecognizer(
+        supported_entity="TEST_DOCUMENT",
+        supported_language="tr",
+        patterns=[Pattern("document", r"\bU\d{8}\b", 0.3)],
+        context=["kimlik", "sıra", "passport id"],
+    )
+    engine = AnalyzerEngine(
+        registry=RecognizerRegistry([recognizer], supported_languages=["tr"]),
+        nlp_engine=_TurkishTokenizerNlpEngine(),
+        supported_languages=["tr"],
+    )
+
+    results = engine.analyze(text, language="tr", context=context)
+
+    assert [result.score for result in results] == [pytest.approx(expected_score)]
