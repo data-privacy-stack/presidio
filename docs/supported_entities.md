@@ -132,7 +132,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
 | PH_PASSPORT | Philippine Passport Number. Alphanumeric format, usually 1 letter followed by 7 digits and 1 letter, or 2 letters followed by 7 digits (e.g., P1234567A, EB1234567). | Pattern match and context |
-| PH_TIN     | Philippines Taxpayer Identification Number (TIN). 9 or 12-digit number issued by the Bureau of Internal Revenue (BIR). | Pattern match, context, and checksum |
+| PH_TIN     | Philippines Taxpayer Identification Number (TIN). 9-digit number issued by the Bureau of Internal Revenue (BIR), which may be followed by a branch code of 3 to 5 digits. Numbers without hyphens score 0.01, so set `score_thresholds` when enabling it. | Pattern match and context |
 
 ### Canada
 
