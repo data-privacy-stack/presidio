@@ -114,9 +114,12 @@ class BatchAnalyzerEngine:
                 yield DictAnalyzerResult(key=key, value=value, recognizer_results=[])
                 continue  # skip this key as requested
 
-            # Add the key as an additional context
+            # Add the key as an additional context. Only strings can be matched
+            # as context words; keys such as the row numbers of
+            # DataFrame.to_dict() are left out.
             specific_context = context[:]
-            specific_context.append(key)
+            if isinstance(key, str):
+                specific_context.append(key)
 
             if type(value) in (str, int, bool, float):
                 results: List[RecognizerResult] = self.analyzer_engine.analyze(

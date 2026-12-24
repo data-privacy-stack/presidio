@@ -278,6 +278,19 @@ def test_analyze_dict_nested_with_skipping(
     assert num_results == results_length
 
 
+@pytest.mark.parametrize(
+    "value", ["212-121-1424", ["212-121-1424"], {0: "212-121-1424"}]
+)
+def test_analyze_dict_with_non_string_keys(batch_analyzer_engine_simple, value):
+    """Keys such as DataFrame row numbers are kept and their values analyzed."""
+    results = list(
+        batch_analyzer_engine_simple.analyze_dict(input_dict={1: value}, language="en")
+    )
+
+    assert [result.key for result in results] == [1]
+    assert list(results[0].recognizer_results)
+
+
 def test_analyze_list_non_primitive_type_raises_error(batch_analyzer_engine_simple):
     input_dict = {"key": ["1", "2", {"inner_key": "inner_value"}]}
 
