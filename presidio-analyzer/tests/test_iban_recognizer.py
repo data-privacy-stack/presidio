@@ -5,7 +5,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -355,6 +358,19 @@ def update_iban_checksum(iban):
         ("LY83002048000020100120361", 1, ((0, 25),),),
         ("LY83 0020 4800 0020 1001 2036 1", 1, ((0, 31),),),
         ("LY83002048000020100120362", 0, ()),
+        # The registry allows letters in these account numbers and digits in the
+        # DO bank code. The JO branch code stays numeric.
+        ("AZ71NABZ00AB0000137010001944", 1, ((0, 28),),),
+        ("AZ71 NABZ 00AB 0000 1370 1000 1944", 1, ((0, 34),),),
+        ("DO07B4GR00000001212453611324", 1, ((0, 28),),),
+        ("DO07 B4GR 0000 0001 2124 5361 1324", 1, ((0, 34),),),
+        ("JO49CBJO0010AB0000000131000302", 1, ((0, 30),),),
+        ("JO49 CBJO 0010 AB00 0000 0131 0003 02", 1, ((0, 37),),),
+        ("PK94SCBL0000AB1123456702", 1, ((0, 24),),),
+        ("PK94 SCBL 0000 AB11 2345 6702", 1, ((0, 29),),),
+        ("PS05PALS0000AB000400123456702", 1, ((0, 29),),),
+        ("PS05 PALS 0000 AB00 0400 1234 5670 2", 1, ((0, 36),),),
+        ("JO06CBJOA010000000000131000302", 0, ()),
         (
             "this is an iban VG96 VPVG 0000 0123 4567 8901 in a sentence",
             1,
@@ -443,3 +459,34 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+def test_when_enabled_in_yaml_then_detects_letters_in_account_number(
+    tmp_path, max_score
+):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: IbanRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+"""
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}]),
+        supported_languages=["en"],
+    )
+
+    results = analyzer.analyze("Pay to JO49CBJO0010AB0000000131000302", language="en")
+
+    assert len(results) == 1
+    assert_result(results[0], "IBAN_CODE", 7, 37, max_score)
