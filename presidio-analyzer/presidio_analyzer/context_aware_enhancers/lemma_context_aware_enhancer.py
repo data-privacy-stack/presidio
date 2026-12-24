@@ -167,10 +167,11 @@ class LemmaContextAwareEnhancer(ContextAwareEnhancer):
 
                 # Update the explainability object with context information
                 # helped to improve the score
-                result.analysis_explanation.set_supportive_context_word(
-                    supportive_context_word
-                )
-                result.analysis_explanation.set_improved_score(result.score)
+                if result.analysis_explanation:
+                    result.analysis_explanation.set_supportive_context_word(
+                        supportive_context_word
+                    )
+                    result.analysis_explanation.set_improved_score(result.score)
                 matched.add(i)
         return matched
 

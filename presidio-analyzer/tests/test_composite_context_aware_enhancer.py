@@ -114,6 +114,22 @@ def test_when_result_already_enhanced_by_recognizer_then_no_enhancer_changes_it(
     assert enhanced[0].score == pytest.approx(0.3)
 
 
+@pytest.mark.parametrize("context", [["licence"], ["driving licence"]])
+def test_when_result_has_no_explanation_then_score_is_still_enhanced(
+    spacy_nlp_engine, context
+):
+    recognizer = _recognizer(context)
+    results, nlp_artifacts = _results(spacy_nlp_engine, recognizer)
+    results[0].analysis_explanation = None
+
+    enhanced = _default().enhance_using_context(
+        TEXT, results, nlp_artifacts, [recognizer]
+    )
+
+    assert enhanced[0].score == pytest.approx(0.65)
+    assert enhanced[0].analysis_explanation is None
+
+
 def test_when_several_results_then_each_is_enhanced_by_its_first_match(
     spacy_nlp_engine,
 ):
