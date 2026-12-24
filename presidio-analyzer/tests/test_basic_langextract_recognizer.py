@@ -1,4 +1,6 @@
 """Tests for LangExtract recognizer hierarchy using mocks."""
+import warnings
+
 import pytest
 import urllib.error
 from unittest.mock import Mock, patch, MagicMock
@@ -101,6 +103,14 @@ class TestBasicLangExtractRecognizerInitialization:
             assert isinstance(recognizer, BasicLangExtractRecognizer)
             assert isinstance(recognizer, LangExtractRecognizer)
             assert isinstance(recognizer, LMRecognizer)
+
+    def test_when_option_is_not_a_setting_then_warns_where_to_set_it(self):
+        """The recognizer takes its model options from its config file."""
+        pytest.importorskip("langextract", reason="langextract is not installed")
+        from presidio_analyzer.predefined_recognizers import BasicLangExtractRecognizer
+
+        with pytest.warns(DeprecationWarning, match="'temperature'.*config_path"):
+            BasicLangExtractRecognizer(temperature=0)
 
     def test_when_config_file_missing_then_raises_file_not_found_error(self):
         """Test FileNotFoundError when config file doesn't exist."""
@@ -261,6 +271,38 @@ class TestBasicLangExtractRecognizerAnalyze:
         assert results[0].start == 11
         assert results[0].end == 19
         assert results[0].score == 0.95  # MATCH_EXACT score
+
+    def test_when_loaded_from_yaml_then_detects_entity(self, tmp_path):
+        """The keys that the registry adds aren't reported as unknown options."""
+        pytest.importorskip("langextract", reason="langextract is not installed")
+        import yaml
+        from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+
+        config_file = tmp_path / "langextract.yaml"
+        config_file.write_text(yaml.dump(create_test_config()))
+        entry = {"name": "BasicLangExtractRecognizer", "config_path": str(config_file)}
+        extraction = Mock(
+            extraction_class="person",
+            extraction_text="John Doe",
+            char_interval=Mock(start_pos=11, end_pos=19),
+            alignment_status="MATCH_EXACT",
+        )
+
+        with warnings.catch_warnings(), patch(
+            "presidio_analyzer.llm_utils.langextract_helper.lx"
+        ), patch("langextract.extract", return_value=Mock(extractions=[extraction])):
+            warnings.simplefilter("error", DeprecationWarning)
+            registry = RecognizerRegistryProvider(
+                registry_configuration={
+                    "supported_languages": ["en"],
+                    "recognizers": [entry],
+                }
+            ).create_recognizer_registry()
+            results = registry.recognizers[0].analyze("My name is John Doe", ["PERSON"])
+
+        assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+            ("PERSON", 11, 19, 0.95)
+        ]
 
     def test_when_text_contains_multiple_entities_then_detects_all(self, mock_recognizer):
         """Test analysis detecting multiple entity types."""

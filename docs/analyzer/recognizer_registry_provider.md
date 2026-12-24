@@ -144,6 +144,31 @@ The recognizer list comprises of both the predefined and custom recognizers, for
       enabled: false
     ```
 
+### Options for the model library
+
+`GLiNERRecognizer` and `HuggingFaceNerRecognizer` pass two optional blocks on to the library that runs their model:
+
+| Recognizer | `model_kwargs` | `predict_kwargs` |
+|---|---|---|
+| `GLiNERRecognizer` | `GLiNER.from_pretrained` | `predict_entities` |
+| `HuggingFaceNerRecognizer` | `transformers.pipeline` | the pipeline call |
+
+```yaml
+- name: HuggingFaceNerRecognizer
+  type: predefined
+  model_name: StanfordAIMI/stanford-deidentifier-base
+  model_kwargs:
+    revision: "<commit hash>"
+  predict_kwargs:
+    stride: 16
+```
+
+The options are those of the library, which checks them. Settings of the recognizer itself, such as `threshold`, stay outside the blocks. Options outside the blocks are deprecated: `GLiNERRecognizer` still passes them on, and `HuggingFaceNerRecognizer` ignores them.
+
+!!! warning
+
+    Some options, such as `trust_remote_code: true`, let a model repository run its own code on your machine. Use them only with a repository you trust, and pin its `revision`. Keep access tokens out of the file: Hugging Face libraries read them from the `HF_TOKEN` environment variable.
+
 ## Using a custom registry file with the Presidio Analyzer server
 
 The Presidio Analyzer server (the `presidio-analyzer` Docker image) selects
