@@ -5,8 +5,10 @@ import logging
 import re
 from collections.abc import ItemsView
 from pathlib import Path
+from types import SimpleNamespace
 from typing import (
     Any,
+    Callable,
     ClassVar,
     Dict,
     Iterable,
@@ -16,6 +18,7 @@ from typing import (
     Tuple,
     Type,
     Union,
+    get_type_hints,
 )
 
 import yaml
@@ -284,43 +287,58 @@ class RecognizerListLoader:
         )
 
     @staticmethod
-    def _reachable_init_param_names(recognizer_cls: Type[EntityRecognizer]) -> Set[str]:
-        """Return the constructor parameter names reachable through the MRO.
+    def constructor_parameters(
+        recognizer_cls: Type[EntityRecognizer],
+    ) -> Dict[str, inspect.Parameter]:
+        """Return the constructor parameters that a registry entry can set.
 
-        Walks ``recognizer_cls.__mro__``. Each class that defines its own
-        ``__init__`` contributes its parameter names (excluding ``self`` and
-        the ``*args`` / ``**kwargs`` slots). Traversal stops after the first
-        ``__init__`` that does not accept ``**kwargs``: once a constructor
-        stops forwarding keyword arguments, a parameter declared only further
-        up the chain can no longer be reached from a registry entry.
+        Walks ``recognizer_cls.__mro__`` up to the first ``__init__`` that doesn't
+        accept ``**kwargs``: once a constructor stops forwarding keyword arguments,
+        a parameter declared only further up the chain can't be reached.
 
         :param recognizer_cls: The recognizer class to inspect.
+        :return: The parameters by name, with their type hints resolved.
         """
-        names: Set[str] = set()
+        parameters: Dict[str, inspect.Parameter] = {}
         for klass in recognizer_cls.__mro__:
             init = klass.__dict__.get("__init__")
             if init is None:
                 continue
             try:
-                parameters = inspect.signature(init).parameters
+                declared = inspect.signature(init).parameters.values()
             except (TypeError, ValueError):
                 break
-            names.update(
-                name
-                for name, param in parameters.items()
-                if name != "self"
-                and param.kind
-                not in (
-                    inspect.Parameter.VAR_KEYWORD,
-                    inspect.Parameter.VAR_POSITIONAL,
-                )
-            )
-            if not any(
-                param.kind == inspect.Parameter.VAR_KEYWORD
-                for param in parameters.values()
-            ):
+            for param in declared:
+                if param.name != "self" and param.kind in (
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                ):
+                    hint = RecognizerListLoader._resolve_type_hint(init, param)
+                    parameters.setdefault(param.name, param.replace(annotation=hint))
+            if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in declared):
                 break
-        return names
+        return parameters
+
+    @staticmethod
+    def _resolve_type_hint(init: Callable, param: inspect.Parameter) -> Any:
+        """Return a parameter's type hint, or Any if it has none that resolves.
+
+        A hint can name a type that is imported for type checkers only. Resolving the
+        hints one by one keeps those of the other parameters.
+        """
+        if param.annotation is param.empty:
+            return Any
+        hints = SimpleNamespace(__annotations__={"hint": param.annotation})
+        try:
+            namespace = inspect.unwrap(init).__globals__
+            return get_type_hints(hints, namespace, include_extras=True)["hint"]
+        except Exception:
+            return Any
+
+    @staticmethod
+    def _reachable_init_param_names(recognizer_cls: Type[EntityRecognizer]) -> Set[str]:
+        """Return the names of the recognizer's ``constructor_parameters``."""
+        return set(RecognizerListLoader.constructor_parameters(recognizer_cls))
 
     @staticmethod
     def _prepare_recognizer_kwargs(
@@ -339,11 +357,19 @@ class RecognizerListLoader:
         """
         kwargs = {**recognizer_conf, **language_conf}
 
-        # Strip None values so that recognizer constructors use their own
-        # defaults.  Config models override model_dump(exclude_none=True)
-        # but that override is not invoked during parent model serialization,
-        # so None values can leak through.
-        kwargs = {k: v for k, v in kwargs.items() if v is not None}
+        # Strip the registry keys that the entry doesn't set, so that recognizer
+        # constructors use their own defaults. Another null was set on purpose, for a
+        # parameter that accepts it.
+        registry_keys = {
+            "name",
+            "context",
+            "supported_language",
+            RecognizerListLoader.SUPPORTED_ENTITY,
+            RecognizerListLoader.SUPPORTED_ENTITIES,
+        }
+        kwargs = {
+            k: v for k, v in kwargs.items() if v is not None or k not in registry_keys
+        }
 
         try:
             params = inspect.signature(recognizer_cls.__init__).parameters

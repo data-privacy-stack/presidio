@@ -1,15 +1,56 @@
 """Pydantic models for YAML recognizer configurations."""
 
-from typing import Annotated, Any, Dict, List, Literal, Optional, Type, Union
+import logging
+import warnings
+from collections.abc import Iterator
+from typing import Annotated, Any, Dict, List, Literal, Optional, Set, Type, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    create_model,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
-from presidio_analyzer._model_options import check_option_blocks
+from presidio_analyzer import EntityRecognizer, RemoteRecognizer
+from presidio_analyzer._model_options import (
+    check_option_blocks,
+    declared_settings,
+    name_with_suggestions,
+)
 from presidio_analyzer.input_validation import validate_language_codes
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     PredefinedRecognizerNotFoundError,
     RecognizerListLoader,
 )
+
+logger = logging.getLogger("presidio-analyzer")
+
+
+def report_configuration_problem(problem: str, strict: bool) -> None:
+    """Reject a problem in a strict registry configuration; warn about it otherwise.
+
+    :param problem: The problem, in full sentences.
+    :param strict: The configuration's ``strict`` setting.
+    """
+    if strict:
+        raise ValueError(problem)
+    message = (
+        f"{problem} A future version will raise an error for this; set "
+        "'strict: true' in the recognizer registry configuration to get it now."
+    )
+    warnings.warn(message, DeprecationWarning, stacklevel=2)
+    logger.warning(message)
 
 
 class LanguageContextConfig(BaseModel):
@@ -593,6 +634,153 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
         return self
 
 
+# Constructor parameters that an entry can't set: the class sets its own country, and
+# a predefined recognizer keeps its patterns.
+_NOT_SETTINGS = {
+    "country_code",
+    "deny_list",
+    "global_regex_flags",
+    "patterns",
+    "regex_flags",
+    "replacement_pairs",
+}
+
+
+class DerivedRecognizerConfig(PredefinedRecognizerConfig):
+    """Base of the models that ``derive_config_model`` creates."""
+
+    @model_serializer(mode="wrap")
+    def leave_out_omitted_settings(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> Dict[str, Any]:
+        """Dump only the settings that the entry sets, since a null is a value too."""
+        settings = (
+            type(self).model_fields.keys() - PredefinedRecognizerConfig.model_fields
+        )
+        omitted = settings - self.model_fields_set
+        return {k: v for k, v in handler(self).items() if k not in omitted}
+
+
+def _read_iterator(value: Any) -> Any:
+    """Read an Iterable setting, which Pydantic otherwise validates while it's used."""
+    return list(value) if isinstance(value, Iterator) else value
+
+
+def derive_config_model(
+    recognizer_cls: Type[EntityRecognizer],
+) -> Type[PredefinedRecognizerConfig]:
+    """Return the model of a recognizer's registry entries.
+
+    Besides the registry's keys, an entry can set the parameters of the recognizer's
+    constructor, which are validated by their type hints. So a new parameter needs no
+    change here. A setting that is omitted keeps the constructor's default.
+
+    :param recognizer_cls: The recognizer class.
+    """
+    base = DerivedRecognizerConfig
+    settings = {}
+    parameters = RecognizerListLoader.constructor_parameters(recognizer_cls)
+    for name, parameter in parameters.items():
+        if name in _NOT_SETTINGS or name in base.model_fields:
+            continue
+        if name.startswith("_") or hasattr(base, name):
+            continue  # Pydantic reserves the name, such as model_config.
+        hint = Annotated[parameter.annotation, AfterValidator(_read_iterator)]
+        if name == "text_chunker":
+            # The registry builds the chunker from a dict.
+            hint = Optional[Annotated[TextChunkerConfig, AfterValidator(dict)]]
+        try:
+            TypeAdapter(hint).rebuild()
+        except Exception:
+            continue  # YAML can't express the type, such as that of a client.
+        settings[name] = hint
+    if recognizer_cls.COUNTRY_CODE:
+        # The class sets its country; an entry can only repeat it.
+        settings["country_code"] = Optional[
+            Annotated[
+                Literal[recognizer_cls.COUNTRY_CODE.lower()],
+                BeforeValidator(lambda code: str(code).strip().lower()),
+            ]
+        ]
+    fields = {name: (hint, None) for name, hint in settings.items()}
+    return create_model(f"{recognizer_cls.__name__}Config", __base__=base, **fields)
+
+
+def _validate_predefined(
+    entry: Dict[str, Any], strict: bool
+) -> PredefinedRecognizerConfig:
+    """Validate the entry of a predefined recognizer.
+
+    An invalid value for a constructor parameter is left out with a warning, unless
+    the registry is strict: before models were derived, these settings had no effect.
+    A remote recognizer always rejects it, since a default could send the text, or a
+    key, to another service.
+    """
+    class_name = entry.get("class_name") or entry.get("name")
+    try:
+        recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
+    except PredefinedRecognizerNotFoundError:
+        return PredefinedRecognizerConfig(**entry)  # Its validator reports the class.
+
+    # The loader leaves out these registry keys if the constructor doesn't take them.
+    parameters = RecognizerListLoader.constructor_parameters(recognizer_cls).keys()
+    left_out = {"context", "supported_entity"} - parameters
+    if parameters.isdisjoint({"supported_entity", "supported_entities"}):
+        left_out.add("supported_entities")
+    entry = {k: v for k, v in entry.items() if v is not None or k not in left_out}
+
+    if class_name in CONFIG_MODEL_MAP:
+        model = CONFIG_MODEL_MAP[class_name]
+        config = model(**entry)
+        accepted = model.model_fields.keys() | declared_settings(recognizer_cls)
+        if not strict:
+            # The constructor reports the other keys that it doesn't know.
+            reported = left_out | {"name", "supported_languages"}
+            entry = {k: v for k, v in entry.items() if k in reported}
+        _check_keys(entry, class_name, accepted - left_out, strict)
+        return config
+
+    model = derive_config_model(recognizer_cls)
+    try:
+        config = model(**entry)
+    except ValidationError as error:
+        settings = model.model_fields.keys() - PredefinedRecognizerConfig.model_fields
+        invalid = {next(iter(details["loc"]), None) for details in error.errors()}
+        if not invalid <= settings:
+            raise
+        problems = "; ".join(
+            f"{'.'.join(map(str, details['loc']))}: {details['msg']}"
+            for details in error.errors()
+        )
+        report_configuration_problem(
+            f"{class_name} entry '{entry['name']}' has invalid values, which have no "
+            f"effect: {problems}.",
+            strict or issubclass(recognizer_cls, RemoteRecognizer),
+        )
+        config = model(**{key: entry[key] for key in entry if key not in invalid})
+    _check_keys(entry, class_name, model.model_fields.keys() - left_out, strict)
+    return config
+
+
+def _check_keys(
+    entry: Dict[str, Any], class_name: str, accepted: Set[str], strict: bool
+) -> None:
+    """Report the keys of an entry that its recognizer doesn't take."""
+    unknown = entry.keys() - accepted
+    languages = entry.get("supported_languages") or ()
+    if "context" not in accepted and any(
+        isinstance(language, dict) and language.get("context") for language in languages
+    ):
+        unknown.add("context")
+    if unknown:
+        report_configuration_problem(
+            f"{class_name} entry '{entry['name']}' doesn't take "
+            f"{name_with_suggestions(unknown, accepted)}. "
+            f"Accepted keys: {', '.join(sorted(accepted))}.",
+            strict,
+        )
+
+
 class RecognizerRegistryConfig(BaseModel):
     """Complete validation for the recognizer registry."""
 
@@ -609,11 +797,16 @@ class RecognizerRegistryConfig(BaseModel):
         ),
     )
     global_regex_flags: int = Field(default=26, description="Global regex flags")
+    strict: bool = Field(
+        default=False,
+        exclude_if=lambda strict: not strict,
+        description="Reject problems that are otherwise only warned about",
+    )
     recognizers: List[
         Union[
             HuggingFaceRecognizerConfig,
             GLiNERRecognizerConfig,
-            PredefinedRecognizerConfig,
+            SerializeAsAny[PredefinedRecognizerConfig],
             CustomRecognizerConfig,
             str,
         ]
@@ -691,9 +884,10 @@ class RecognizerRegistryConfig(BaseModel):
     @field_validator("recognizers", mode="before")
     @classmethod
     def parse_recognizers(
-        cls, recognizers: List[Union[Dict[str, Any], str]]
+        cls, recognizers: List[Union[Dict[str, Any], str]], info: ValidationInfo
     ) -> List[BaseRecognizerConfig]:
         """Parse recognizers from various input formats without duplication."""
+        strict = info.data.get("strict", False)
         if recognizers is None:
             raise ValueError(
                 "Configuration error: 'recognizers' is required. "
@@ -741,20 +935,11 @@ class RecognizerRegistryConfig(BaseModel):
                     recognizer["type"] = recognizer_type
 
                 if recognizer_type == "predefined":
-                    # Determine config model based on recognizer class_name or name.
-                    recognizer_class_name = recognizer.get("class_name")
-                    recognizer_name = recognizer.get("name")
-                    # Prioritize class_name for lookup
-                    # (e.g., custom instance of HuggingFaceNerRecognizer)
-                    config_model_key = recognizer_class_name or recognizer_name
-
-                    config_model = CONFIG_MODEL_MAP.get(
-                        config_model_key, PredefinedRecognizerConfig
-                    )
-
-                    parsed_recognizers.append(config_model(**recognizer))
+                    parsed_recognizers.append(_validate_predefined(recognizer, strict))
                 elif recognizer_type == "custom":
                     parsed_recognizers.append(CustomRecognizerConfig(**recognizer))
+                    accepted = set(CustomRecognizerConfig.model_fields) - {"class_name"}
+                    _check_keys(recognizer, "Custom recognizer", accepted, strict)
                 else:
                     raise ValueError(
                         f"Invalid recognizer type: {recognizer_type}. "
@@ -811,8 +996,8 @@ class RecognizerRegistryConfig(BaseModel):
         return self
 
 
-# Map specific recognizer classes to their dedicated config models
-# This allows for modular expansion without polluting the base config
+# Recognizers with a dedicated model, which passes every key of an entry on to the
+# constructor. The models of other recognizers are derived (see derive_config_model).
 CONFIG_MODEL_MAP: Dict[str, Type[BaseModel]] = {
     "HuggingFaceNerRecognizer": HuggingFaceRecognizerConfig,
     "GLiNERRecognizer": GLiNERRecognizerConfig,

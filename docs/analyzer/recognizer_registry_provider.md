@@ -33,6 +33,7 @@ The configuration file consists of two parts:
 
   - `global_regex_flags`: regex flags to be used in regex matching (see [regex flags](https://docs.python.org/3/library/re.html#flags)).
   - `supported_languages`: A list of supported languages that the registry will support.
+  - `strict`: whether to reject problems that are otherwise only warned about (see [Recognizer settings](#recognizer-settings)). Defaults to `false`.
   - `recognizers`: a list of recognizers to be loaded by the recognizer registry. This list consists of two different types of recognizers: 
     - Predefined: A set of already defined recognizer classes in presidio. This includes all recognizers defined in the codebase (along with user defined recognizers) that inherit from EntityRecognizer.
     - Custom: custom created pattern recognizers that are created based on the fields provided in the configuration file.
@@ -143,6 +144,27 @@ The recognizer list comprises of both the predefined and custom recognizers, for
       supported_languages: ["ko"]
       enabled: false
     ```
+
+### Recognizer settings
+
+An entry of a predefined recognizer can also set the parameters of the recognizer's constructor:
+
+```yaml
+- name: PhoneRecognizer
+  type: predefined
+  supported_regions: [ES, PT]
+```
+
+Values are checked against the type hints of the parameters. A setting that is omitted keeps its default.
+
+A key that the recognizer doesn't take, or a value that isn't valid, has no effect, and a deprecation warning names it. A future version will reject it. We recommend rejecting it now with `strict: true`, so that a typo stops the configuration from loading instead of leaving PII undetected:
+
+```yaml
+strict: true
+recognizers:
+  - name: PhoneRecognizer
+    supported_regions: [ES, PT]
+```
 
 ### Options for the model library
 

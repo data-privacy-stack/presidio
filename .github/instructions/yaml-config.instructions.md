@@ -20,23 +20,18 @@ configures. When reviewing, lead with:
 
 ## Schema/constructor sync
 
-Every constructor parameter that should be settable from YAML needs a matching
-pydantic field. In every contribution, check that constructor parameters and
-schema fields have not drifted apart — a mismatch means a value a user writes
-in YAML never reaches the object, or reaches it unvalidated. As of today the
-consequence is silent: `PredefinedRecognizerConfig` ignores unknown YAML keys,
-so a constructor kwarg without a schema field is dropped without any error and
-the recognizer falls back to its defaults (the failure
-`LangExtractRecognizerConfig` exists to prevent; see its docstring). Even if
-that `extra` behavior changes, the no-mismatch rule stands.
+A recognizer's YAML settings are the parameters of its constructor:
+`derive_config_model` builds the model of its entries from the signature, so the
+two can't drift apart and a new parameter needs no change in this layer. In every
+contribution, check that:
 
-- A recognizer whose constructor takes model-specific kwargs needs a dedicated
-  config model registered in `CONFIG_MODEL_MAP` (keyed by `class_name` or
-  `name`), following `HuggingFaceRecognizerConfig` / `GLiNERRecognizerConfig` /
-  `LangExtractRecognizerConfig`.
-- When a PR adds a constructor parameter to a recognizer that already has a
-  config model, require the matching field in that model — otherwise YAML users
-  cannot set it and get no error telling them so.
+- The type hint is honest, because it validates the YAML value: `Optional` only if
+  the parameter takes `None`, and rules such as a range in the hint itself
+  (`Annotated[int, Field(ge=0, le=3)]`, see `PhoneRecognizer`).
+- No dedicated model is added to `CONFIG_MODEL_MAP`. It's there for the recognizers
+  whose constructor gets every key of an entry (GLiNER, HuggingFace and LangExtract).
+- A key or value that has no effect goes through `report_configuration_problem`,
+  which warns, or raises with `strict: true`. An error never becomes a warning.
 
 ## `extra` must be a deliberate choice
 
