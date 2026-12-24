@@ -378,7 +378,7 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         # Get background color
         if is_greyscale:
             # Select most common color as color
-            bg_color = int(np.bincount(list(image.getdata())).argmax())
+            bg_color = int(np.bincount(list(image.get_flattened_data())).argmax())
         else:
             # Reduce size of image to 1 pixel to get dominant color
             tmp_image = image.copy()
@@ -865,6 +865,12 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         has_image_icon_sequence = cls._check_if_has_image_icon_sequence(
             redacted_instance
         )
+
+        # The icon is a thumbnail of the image that the boxes below are not
+        # applied to, so drop it instead of writing out an unredacted copy
+        # (PS3.15 Annex E: remove the icon when its pixels cannot be cleaned)
+        if has_image_icon_sequence:
+            del redacted_instance[0x0088, 0x0200]
 
         # Select masking box color
         is_greyscale = cls._check_if_greyscale(instance)

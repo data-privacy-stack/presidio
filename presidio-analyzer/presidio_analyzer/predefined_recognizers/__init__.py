@@ -157,6 +157,16 @@ from .country_specific.us.aba_routing_recognizer import AbaRoutingRecognizer
 from .country_specific.us.medical_license_recognizer import MedicalLicenseRecognizer
 from .country_specific.us.us_bank_recognizer import UsBankRecognizer
 from .country_specific.us.us_driver_license_recognizer import UsLicenseRecognizer
+from .country_specific.us.us_health_insurance_member_id_recognizer import (
+    UsHealthInsuranceMemberIdRecognizer,
+)
+from .country_specific.us.us_healthcare_admin_recognizers import (
+    UsClaimNumberRecognizer,
+    UsPrescriptionNumberRecognizer,
+    UsPriorAuthorizationNumberRecognizer,
+    UsProviderTaxIdRecognizer,
+    UsReferralNumberRecognizer,
+)
 from .country_specific.us.us_itin_recognizer import UsItinRecognizer
 from .country_specific.us.us_mbi_recognizer import UsMbiRecognizer
 from .country_specific.us.us_npi_recognizer import UsNpiRecognizer
@@ -168,6 +178,7 @@ from .generic.credit_card_recognizer import CreditCardRecognizer
 from .generic.crypto_recognizer import CryptoRecognizer
 from .generic.date_recognizer import DateRecognizer
 from .generic.email_recognizer import EmailRecognizer
+from .generic.geo_coordinates_recognizer import GeoCoordinatesRecognizer
 from .generic.iban_recognizer import IbanRecognizer
 from .generic.ip_recognizer import IpRecognizer
 from .generic.mac_recognizer import MacAddressRecognizer
@@ -223,17 +234,24 @@ __all__ = [
     "IpRecognizer",
     "NhsRecognizer",
     "MedicalLicenseRecognizer",
+    "GeoCoordinatesRecognizer",
     "MacAddressRecognizer",
     "UuidRecognizer",
     "PhoneRecognizer",
     "SgFinRecognizer",
     "UrlRecognizer",
     "UsBankRecognizer",
+    "UsClaimNumberRecognizer",
+    "UsHealthInsuranceMemberIdRecognizer",
     "UsItinRecognizer",
     "UsLicenseRecognizer",
     "UsMbiRecognizer",
     "UsNpiRecognizer",
     "UsPassportRecognizer",
+    "UsPrescriptionNumberRecognizer",
+    "UsPriorAuthorizationNumberRecognizer",
+    "UsProviderTaxIdRecognizer",
+    "UsReferralNumberRecognizer",
     "UsSsnRecognizer",
     "EsNifRecognizer",
     "SpacyRecognizer",
