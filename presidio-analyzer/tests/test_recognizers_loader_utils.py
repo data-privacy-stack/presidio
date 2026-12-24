@@ -10,7 +10,12 @@ from typing import Dict, List
 import presidio_analyzer.predefined_recognizers as predefined
 import pytest
 import yaml
-from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+from presidio_analyzer import (
+    EntityRecognizer,
+    LocalRecognizer,
+    Pattern,
+    PatternRecognizer,
+)
 from presidio_analyzer.predefined_recognizers import (
     CreditCardRecognizer,
     UsSsnRecognizer,
@@ -797,6 +802,68 @@ def test_convert_supported_entities_to_entity_uses_first_item():
 
     assert "supported_entities" not in conf
     assert conf["supported_entity"] == "ENT1"
+
+
+class OneEntityRecognizer(LocalRecognizer):
+    """Takes one entity and passes it to its parent as a list."""
+
+    def __init__(self, supported_entity, **kwargs):
+        super().__init__(supported_entities=[supported_entity], **kwargs)
+
+    def load(self) -> None:
+        pass
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        return []
+
+
+def test_class_taking_one_entity_gets_the_first_configured_entity():
+    """Its parent takes a list, but its own signature takes one entity."""
+    recognizers = _build_registry(
+        [
+            {
+                "name": "OneEntityRecognizer",
+                "type": "predefined",
+                "supported_entities": ["FIRST", "SECOND"],
+            }
+        ]
+    )
+
+    assert [recognizer.supported_entities for recognizer in recognizers] == [["FIRST"]]
+
+
+class OwnEntityRecognizer(PatternRecognizer):
+    """Sets its entity itself, and forwards the other parameters to its parent."""
+
+    def __init__(self, **kwargs):
+        super().__init__(supported_entity="TICKET", deny_list=["TCK-1"], **kwargs)
+
+
+class OwnPositionalEntityRecognizer(PatternRecognizer):
+    """The same, but passes its entity by position."""
+
+    def __init__(self, **kwargs):
+        super().__init__("TICKET", deny_list=["TCK-1"], **kwargs)
+
+
+@pytest.mark.parametrize(
+    "name", ["OwnEntityRecognizer", "OwnPositionalEntityRecognizer"]
+)
+def test_class_that_sets_its_own_entity_keeps_it(name):
+    recognizers = _build_registry(
+        [
+            {
+                "name": name,
+                "type": "predefined",
+                "supported_entity": "OTHER",
+                "context": ["ticket"],
+            }
+        ]
+    )
+
+    assert [(r.supported_entities, r.context) for r in recognizers] == [
+        (["TICKET"], ["ticket"])
+    ]
 
 
 # ---------------------------------------------------------------------------
