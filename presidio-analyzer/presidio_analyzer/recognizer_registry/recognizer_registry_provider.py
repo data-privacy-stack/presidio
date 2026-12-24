@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import warnings
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
@@ -119,13 +120,23 @@ class RecognizerRegistryProvider:
             global_regex_flags=global_regex_flags,
         )
         registry.validate_nlp_engine_compatibility(self.nlp_engine)
+        strict = self.configuration.get("strict", False)
+        names = Counter((r.name, r.supported_language) for r in registry.recognizers)
+        repeated = sorted({name for (name, _), count in names.items() if count > 1})
+        if repeated:
+            report_configuration_problem(
+                f"Several recognizers of the same language are named {repeated}, so "
+                "results don't show which of them found an entity. Give each entry its "
+                "own 'name', and select its class with 'class_name'.",
+                strict,
+            )
         if not registry.recognizers:
             report_configuration_problem(
                 "The recognizer registry configuration loads no recognizers. "
                 "AnalyzerEngine fills an empty registry with its default "
                 "recognizers, so the configuration's 'recognizers', "
                 "'supported_countries' and 'enabled' settings won't apply.",
-                strict=self.configuration.get("strict", False),
+                strict,
             )
 
         return registry
@@ -254,33 +265,28 @@ class RecognizerRegistryProvider:
         and checks if a recognizer for a given language is disabled.
         If yes, it removes it from the recognizers list
         (as some are not removed in the previous step).
+        A recognizer of the same class that has another name stays, unless it's an
+        NLP recognizer.
         """
 
-        disabled = [
-            rec_conf
+        disabled = {
+            (RecognizerListLoader.get_recognizer_name(rec_conf), rec_conf["name"])
             for rec_conf in recognizers_conf
             if not RecognizerListLoader.is_recognizer_enabled(rec_conf)
-        ]
-
-        disabled_rec_names = [
-            RecognizerListLoader.get_recognizer_name(rec) for rec in disabled
-        ]
-
-        if not disabled:
-            return
-
-        disabled_rec_classes = [
-            cls
-            for cls in RecognizerListLoader.get_all_existing_recognizers()
-            if cls.__name__ in disabled_rec_names
-        ]
+        }
+        disabled_classes = {class_name for class_name, _ in disabled}
 
         lang_recognizers = [
             rec for rec in recognizers if rec.supported_language == language
         ]
 
         for recognizer in lang_recognizers:
-            if type(recognizer) in disabled_rec_classes:
+            class_name = type(recognizer).__name__
+            # The NLP engine's recognizer was added without the name of its entry.
+            if (class_name, recognizer.name) in disabled or (
+                isinstance(recognizer, SpacyRecognizer)
+                and class_name in disabled_classes
+            ):
                 recognizers.remove(recognizer)
                 logger.info(
                     f"Disabled {recognizer.__class__.__name__} "
