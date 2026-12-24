@@ -775,3 +775,17 @@ def test_when_context_aware_enhancer_section_is_not_a_dict_then_raises(
     assert "context_aware_enhancer configuration must be a dictionary" in str(
         exc_info.value
     )
+
+
+@pytest.mark.parametrize("block", ["model_kwargs", "predict_kwargs"])
+@pytest.mark.parametrize("name", ["GLiNERRecognizer", "HuggingFaceNerRecognizer"])
+def test_option_block_that_repeats_a_setting_is_rejected(name, block):
+    configuration = {"recognizers": [{"name": name, block: {"threshold": 0.9}}]}
+
+    with pytest.raises(ValueError) as error:
+        ConfigurationValidator.validate_recognizer_registry_configuration(configuration)
+
+    assert (
+        f"{name} takes ['threshold'] as settings of its own. Set them on the "
+        f"recognizer, not inside {block}." in str(error.value.__cause__)
+    )

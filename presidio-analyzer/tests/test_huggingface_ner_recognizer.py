@@ -7,6 +7,7 @@ import pytest
 from presidio_analyzer.predefined_recognizers import (
     HuggingFaceNerRecognizer,
 )
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     RecognizerListLoader,
 )
@@ -472,14 +473,77 @@ def test_hf_recognizer_device_fallback_and_validation():
 
 
 @pytest.mark.usefixtures("mock_torch_installed")
-@patch(HF_PIPELINE_PATH, new=MagicMock())
-def test_hf_recognizer_init_logs_warning_for_extra_kwargs(caplog):
-    """Test that valid but unsupported kwargs trigger a warning."""
-    caplog.set_level(logging.WARNING, logger="presidio-analyzer")
-    # Passed 'unsupported_arg' which is not in __init__
-    HuggingFaceNerRecognizer(model_name="test-model", unsupported_arg="some_value")
+def test_option_outside_the_blocks_warns_and_is_ignored():
+    with patch(HF_PIPELINE_PATH) as pipeline:
+        with pytest.warns(DeprecationWarning, match="settings: 'revision'. They are ig"):
+            HuggingFaceNerRecognizer(model_name="test-model", revision="abc")
 
-    assert "Ignoring unsupported kwargs" in caplog.text
+    assert "revision" not in pipeline.call_args.kwargs
+
+
+@pytest.mark.usefixtures("mock_torch_installed")
+def test_option_blocks_reach_the_transformers_calls_they_are_named_for():
+    """Also for a second language, although transformers changes model_kwargs."""
+    loaded_with, called_with = [], []
+
+    def call(text, **options):
+        called_with.append(options)
+        return [{"entity_group": "PER", "start": 0, "end": 4, "score": 0.8}]
+
+    def pipeline(*args, model_kwargs, revision, **kwargs):
+        loaded_with.append((revision, dict(model_kwargs)))
+        model_kwargs["dtype"] = "auto"
+        return call
+
+    with patch(HF_PIPELINE_PATH, pipeline):
+        registry = RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en", "es"],
+                "recognizers": [
+                    {
+                        "name": "HuggingFaceNerRecognizer",
+                        "model_name": "test-model",
+                        "model_kwargs": {
+                            "revision": "abc",
+                            "model_kwargs": {"cache_dir": "models"},
+                        },
+                        "predict_kwargs": {"stride": 16},
+                    }
+                ],
+            }
+        ).create_recognizer_registry()
+        results = registry.recognizers[0].analyze("John is here", ["PERSON"])
+
+    assert loaded_with == [("abc", {"cache_dir": "models"})] * 2
+    assert called_with == [{"stride": 16}]
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PERSON", 0, 4, 0.8)
+    ]
+
+
+@pytest.mark.usefixtures("mock_torch_installed")
+@pytest.mark.parametrize(
+    "block, rejected",
+    [
+        ("model_kwargs", TypeError("unexpected keyword argument")),
+        ("predict_kwargs", TypeError("unexpected keyword argument")),
+        ("predict_kwargs", ValueError("invalid value")),
+    ],
+)
+def test_option_the_library_rejects_is_named_in_the_error(block, rejected):
+    """A rejected prediction option raises, rather than skipping every text."""
+    pipeline = MagicMock(tokenizer=None, side_effect=rejected)
+    if block == "model_kwargs":
+        patched = patch(HF_PIPELINE_PATH, side_effect=rejected)
+    else:
+        patched = patch(HF_PIPELINE_PATH, return_value=pipeline)
+
+    with patched, pytest.raises(type(rejected)) as error:
+        HuggingFaceNerRecognizer(
+            name="ner", model_name="test-model", **{block: {"token": "secret"}}
+        ).analyze("some text", ["PERSON"])
+
+    assert error.value.__notes__ == [f"ner set {block}: ['token']."]
 
 
 @pytest.mark.usefixtures("mock_torch_installed")
