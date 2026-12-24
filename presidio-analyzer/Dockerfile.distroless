@@ -3,7 +3,7 @@
 #   - No shell, so entrypoint.sh is not used; PORT and WORKERS have no effect.
 #     Gunicorn is invoked directly: configure it with GUNICORN_CMD_ARGS.
 #   - Python 3.12 (the version Azure Linux distroless ships) and UID 65532.
-FROM ghcr.io/astral-sh/uv:0.11.15@sha256:e590846f4776907b254ac0f44b5b380347af5d90d668138ca7938d1b0c2f98d3 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 AS uv
 
 FROM mcr.microsoft.com/azurelinux/base/python:3.12@sha256:9343005b72a7cc34847dcb8d09bb8a0c145311eff88c151c60d9c4904edaf6e9 AS builder
 ARG NLP_CONF_FILE=presidio_analyzer/conf/default.yaml
