@@ -111,6 +111,19 @@ def test_when_chars_to_mask_bad_typed_then_ipe_raised():
         Mask().validate(params)
 
 
+@pytest.mark.parametrize("chars_to_mask", [True, False])
+def test_when_chars_to_mask_is_a_boolean_then_ipe_raised(chars_to_mask):
+    params = _get_default_mask_parameters()
+    params["chars_to_mask"] = chars_to_mask
+
+    with pytest.raises(
+        InvalidParamError,
+        match="Invalid parameter value for chars_to_mask. "
+        "Expecting 'number', but got 'boolean'.",
+    ):
+        Mask().validate(params)
+
+
 def test_when_from_end_is_missing_then_ipe_raised():
     params = _get_default_mask_parameters()
     params.pop("from_end")
