@@ -161,6 +161,40 @@ def test_check_if_greyscale_happy_path(mock_engine: DicomImageRedactorEngine, dc
         assert len(np.shape(test_scaled_image)) == 3
 
 
+@pytest.mark.parametrize("stored_intercept", [-1024, None])
+def test_ct_window_applies_to_rescaled_values(
+    mock_engine: DicomImageRedactorEngine, stored_intercept
+):
+    """Test that the image sent to OCR is the same however the pixels are stored"""
+    # Arrange
+    hounsfield_units = np.array([[-160, 40], [240, 3000]])
+
+    def rescale(intercept) -> np.ndarray:
+        instance = pydicom.Dataset()
+        instance.file_meta = pydicom.dataset.FileMetaDataset()
+        instance.file_meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+        instance.Rows, instance.Columns = hounsfield_units.shape
+        instance.SamplesPerPixel = 1
+        instance.PhotometricInterpretation = "MONOCHROME2"
+        instance.BitsAllocated = instance.BitsStored = 16
+        instance.HighBit = 15
+        instance.PixelRepresentation = 1
+        instance.WindowCenter, instance.WindowWidth = 40, 400
+        # None stands for tags that are present but empty.
+        instance.RescaleSlope = None if intercept is None else 1
+        instance.RescaleIntercept = intercept
+        stored_values = hounsfield_units - (intercept or 0)
+        instance.PixelData = stored_values.astype(np.int16).tobytes()
+        return mock_engine._rescale_dcm_pixel_array(instance, is_greyscale=True)
+
+    # Act
+    expected, actual = rescale(0), rescale(stored_intercept)
+
+    # Assert
+    assert len(np.unique(expected)) == 3
+    np.testing.assert_allclose(actual, expected, atol=1)
+
+
 # ------------------------------------------------------
 # testing the conversation of np.array to PIL image
 # ------------------------------------------------------
