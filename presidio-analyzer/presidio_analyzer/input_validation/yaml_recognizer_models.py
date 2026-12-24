@@ -76,7 +76,9 @@ class LanguageContextConfig(BaseModel):
 class BaseRecognizerConfig(BaseModel):
     """Base validation for all recognizer configuration types.
 
-    :param name: Instance name used in analysis results. Defaults to class name.
+    :param name: Instance name used in analysis results. An entry of a predefined
+    recognizer that sets class_name can omit it; it's then named after the class and
+    the model it runs, if any.
     :param class_name: Python class name for lookup. If not provided, uses 'name'.
     :param enabled: Whether the recognizer is enabled
     :param type: Type of recognizer (predefined/custom)
@@ -720,7 +722,10 @@ def _validate_predefined(
     try:
         recognizer_cls = RecognizerListLoader.get_existing_recognizer_cls(class_name)
     except PredefinedRecognizerNotFoundError:
+        if class_name:
+            entry.setdefault("name", class_name)
         return PredefinedRecognizerConfig(**entry)  # Its validator reports the class.
+    entry.setdefault("name", _default_name(recognizer_cls, entry.get("model_name")))
 
     # The loader leaves out these registry keys if the constructor doesn't take them.
     parameters = RecognizerListLoader.constructor_parameters(recognizer_cls).keys()
@@ -760,6 +765,21 @@ def _validate_predefined(
         config = model(**{key: entry[key] for key in entry if key not in invalid})
     _check_keys(entry, class_name, model.model_fields.keys() - left_out, strict)
     return config
+
+
+def _default_name(
+    recognizer_cls: Type[EntityRecognizer], model_name: Optional[str]
+) -> str:
+    """Return the name of an entry that sets only its class.
+
+    Recognizers that run different models get different names.
+    """
+    name = recognizer_cls.__name__
+    parameters = RecognizerListLoader.constructor_parameters(recognizer_cls)
+    if "model_name" not in parameters:
+        return name
+    model_name = model_name or parameters["model_name"].default
+    return f"{name}:{model_name}" if isinstance(model_name, str) else name
 
 
 def _check_keys(
