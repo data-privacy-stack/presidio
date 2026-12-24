@@ -456,6 +456,20 @@ recognizers:
     enabled: false
     country_code: za
 
+  - name: PeDniRecognizer
+    supported_languages:
+    - es
+    type: predefined
+    enabled: false
+    country_code: pe
+
+  - name: PeRucRecognizer
+    supported_languages:
+    - es
+    type: predefined
+    enabled: false
+    country_code: pe
+
   - name: ThTninRecognizer
     supported_languages:
     - th
