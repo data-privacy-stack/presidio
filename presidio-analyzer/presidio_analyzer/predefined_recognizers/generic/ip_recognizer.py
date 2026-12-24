@@ -1,4 +1,5 @@
 import ipaddress
+import re
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
@@ -69,7 +70,14 @@ class IpRecognizer(PatternRecognizer):
         :param pattern_text: Text detected as pattern by regex
         :return: True if invalidated
         """
+        # Logs can pad every octet to three digits, but ipaddress rejects leading
+        # zeros. Mixed widths stay rejected, such as the phone number 06.12.34.56.78.
+        unpadded_text = re.sub(
+            r"\b\d{3}(?:\.\d{3}){3}\b",
+            lambda match: ".".join(str(int(octet)) for octet in match[0].split(".")),
+            pattern_text,
+        )
         try:
-            ipaddress.ip_interface(pattern_text)
+            ipaddress.ip_interface(unpadded_text)
         except ValueError:
             return True

@@ -2,6 +2,7 @@ import pytest
 
 from tests import assert_result_within_score_range
 from presidio_analyzer.predefined_recognizers import IpRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -39,6 +40,10 @@ def assert_results_match(
         # IPv4 tests
         ("microsoft.com 192.168.0.1", 1, ((14, 25),), ((0.6, 0.81),),),
         ("my ip: 192.168.0", 0, (), (),),
+        # Logs can pad every octet to three digits
+        ("client 192.168.001.010", 1, ((7, 22),), ((0.6, 0.81),),),
+        ("route 010.001.002.000/24", 1, ((6, 24),), ((0.6, 0.81),),),
+        ("client ::ffff:192.168.001.010", 1, ((7, 29),), ((0.6, 0.81),),),
         # IPv6 tests
         ("microsoft.com 684D:1111:222:3333:4444:5555:6:77", 1, ((14, 47),), ((0.6, 0.81),),),  # noqa: E501
         ("my ip: 684D:1111:222:3333:4444:5555:6:77", 1, ((7, 40),), ((0.6, 0.81),),),  # noqa: E501
@@ -252,6 +257,8 @@ def test_when_multiple_ips_then_all_found(
         ("Ratio 1:2:3:4", 0, (), (),),
         ("CSS color #ff00aa", 0, (), (),),
         ("Version 1.2.3", 0, (), (),),
+        ("Version 1.2.3.004", 0, (), (),),
+        ("French phone 06.12.34.56.78", 0, (), (),),
         ("Port 80:443", 0, (), (),),
         ("abc:def:ghi", 0, (), (),),
         ("123:abc", 0, (), (),),
@@ -437,3 +444,23 @@ def test_when_cidr_notation_then_largest_span_redacted(
     assert_results_match(
         results, expected_positions, expected_score_ranges, entities, max_score
     )
+
+
+def test_when_loaded_from_yaml_then_padded_ipv4_is_detected(tmp_path, entities):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages: [en]
+recognizers:
+  - name: IpRecognizer
+    type: predefined
+"""
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    (recognizer,) = registry.recognizers
+
+    results = recognizer.analyze("client 192.168.001.010", entities)
+
+    assert [(r.start, r.end) for r in results] == [(7, 22)]
