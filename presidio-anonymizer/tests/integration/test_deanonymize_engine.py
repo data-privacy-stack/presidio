@@ -59,6 +59,25 @@ def test_given_short_key_then_we_fail():
         )
 
 
+def test_encrypt_then_decrypt_with_partially_overlapping_entities_restores_text():
+    """Regression for https://github.com/data-privacy-stack/presidio/issues/2743."""
+    text = "abcdefghijklmnopqrstuvwxyz"
+    key = {"key": "WmZq4t7w!z%C&F)J"}
+    results = [
+        RecognizerResult("A", 2, 10, 0.8),
+        RecognizerResult("B", 5, 15, 0.8),
+    ]
+
+    encrypted = AnonymizerEngine().anonymize(
+        text, results, {"DEFAULT": OperatorConfig("encrypt", key)}
+    )
+    decrypted = DeanonymizeEngine().deanonymize(
+        encrypted.text, encrypted.items, {"DEFAULT": OperatorConfig("decrypt", key)}
+    )
+
+    assert decrypted.text == text
+
+
 def test_given_anonymize_with_encrypt_then_text_returned_with_encrypted_content():
     unencrypted_text = "My name is "
     expected_encrypted_text = "Chloë"
