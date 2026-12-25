@@ -4,8 +4,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import (
+    IbanRecognizer,
+)
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+
 from tests import assert_result
-from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
 
 
 @pytest.fixture(scope="module")
@@ -485,3 +490,32 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+def test_new_country_iban_detected_when_loaded_from_yaml(tmp_path, spacy_nlp_engine):
+    """Detection must work through the path users actually configure."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: IbanRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+"""
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
+    )
+
+    results = analyzer.analyze(
+        "My IBAN is RU0204452560040702810412345678901 please", language="en"
+    )
+    assert len(results) == 1
+    assert_result(results[0], "IBAN_CODE", 11, 44, 1.0)
