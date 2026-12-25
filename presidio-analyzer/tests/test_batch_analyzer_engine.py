@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+
 import pytest
 from presidio_analyzer import RecognizerResult, BatchAnalyzerEngine, DictAnalyzerResult
 
@@ -326,3 +328,49 @@ def test_batch_analyze_iterator_returns_list_of_recognizer_results(
     assert len(results) == len(expected_output)
     for result, expected_result in zip(results, expected_output):
         assert result == expected_result
+
+
+@pytest.mark.parametrize(
+    "input_dict, batch_size, n_process, expected_context",
+    [
+        ({"outer": {"text": ["Call 212-121-1424"]}}, 32, 2, ["outer", "text"]),
+        (
+            {"level1": {"level2": {"items": ["Call 212-121-1424"]}}},
+            16,
+            4,
+            ["level1", "level2", "items"],
+        ),
+    ],
+)
+def test_analyze_dict_forwards_batch_size_and_n_process_to_nested_dicts(
+    batch_analyzer_engine_simple,
+    mocker,
+    input_dict,
+    batch_size,
+    n_process,
+    expected_context,
+):
+    spy = mocker.spy(batch_analyzer_engine_simple, "analyze_iterator")
+
+    outer = list(
+        batch_analyzer_engine_simple.analyze_dict(
+            input_dict=input_dict,
+            language="en",
+            batch_size=batch_size,
+            n_process=n_process,
+        )
+    )
+    current = outer
+    while isinstance(current[0].recognizer_results, Iterator) or (
+        isinstance(current[0].recognizer_results, list)
+        and current[0].recognizer_results
+        and isinstance(current[0].recognizer_results[0], DictAnalyzerResult)
+    ):
+        current = list(current[0].recognizer_results)
+
+    assert len(current[0].recognizer_results[0]) == 1
+    assert current[0].recognizer_results[0][0].entity_type == "PHONE_NUMBER"
+    assert spy.call_count == 1
+    assert spy.call_args.kwargs["batch_size"] == batch_size
+    assert spy.call_args.kwargs["n_process"] == n_process
+    assert spy.call_args.kwargs["context"] == expected_context
