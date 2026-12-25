@@ -9,11 +9,12 @@ import logging
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
+from unicodedata import category
 
 from spacy import util
 from spacy.language import Language
 from spacy.pipeline import Pipe
-from spacy.tokens import Doc, SpanGroup
+from spacy.tokens import Doc, Span, SpanGroup
 from thinc.api import get_torch_default_device
 
 try:
@@ -24,6 +25,9 @@ except ImportError:
 logger = logging.getLogger("presidio-analyzer")
 
 FACTORY_NAME = "presidio_hf_token_pipe"
+
+# Apostrophes, periods and hyphens, as in "O'Neil", "J.Smith" and "Jean-Luc".
+WORD_JOINERS = "'\u2019.-\u2010\u2011"
 
 
 def is_available() -> bool:
@@ -160,7 +164,9 @@ class HuggingFaceTokenPipe(Pipe):
     def _add_predictions(
         self, doc: Doc, predictions: Sequence[Mapping[str, Any]]
     ) -> Doc:
-        spans = SpanGroup(doc, attrs={"scores": []})
+        spans: list[Span] = []
+        scores: list[float] = []
+        text = doc.text  # spaCy builds it anew on every access
         previous_end = 0
 
         for prediction in predictions:
@@ -191,7 +197,28 @@ class HuggingFaceTokenPipe(Pipe):
                     label=label,
                     alignment_mode=self.alignment_mode,
                 )
-            if span is None or span.start_char < previous_end:
+            if span and spans and span.start_char < spans[-1].end_char:
+                # Both entities touch one spaCy token, as in "Rome;Ann".
+                border = text[previous_end - 1 : start + 1]
+                border = [category(c) for c in border if c not in WORD_JOINERS]
+                if label == spans[-1].label_:
+                    # Same type: overlap is fine, but do not reach back over a part
+                    # that was divided off.
+                    span.start_char = max(span.start_char, spans[-1].start_char)
+                elif all(kind[0] in "LMN" or kind == "Cf" for kind in border):
+                    # Two labels in one word: keep the first. A word has letters, marks,
+                    # digits, joiners as in "O'Neil" and format characters such as the
+                    # zero-width joiner.
+                    span = Span(doc, spans[-1].end, span.end, label)
+                else:
+                    # Divide the token, so that the results do not overlap.
+                    span.start_char = start
+                    for earlier in reversed(spans):
+                        if earlier.end_char <= start:
+                            break
+                        earlier.end_char = start
+
+            if not span:
                 logger.warning(
                     "Skipping unaligned or overlapping prediction "
                     "label=%s start=%d end=%d",
@@ -202,10 +229,12 @@ class HuggingFaceTokenPipe(Pipe):
                 continue
 
             spans.append(span)
-            spans.attrs["scores"].append(score)
+            scores.append(score)
             previous_end = end
 
-        doc.spans[self.spans_key] = spans
+        doc.spans[self.spans_key] = SpanGroup(
+            doc, attrs={"scores": scores}, spans=spans
+        )
         return doc
 
     def to_bytes(self, **kwargs: Any) -> bytes:

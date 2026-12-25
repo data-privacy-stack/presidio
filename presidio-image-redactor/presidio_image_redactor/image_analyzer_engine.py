@@ -162,11 +162,8 @@ class ImageAnalyzerEngine:
                 pos += 1
             else:
                 for element in text_analyzer_results:
-                    text_element = text[element.start : element.end]
-                    # check position and text of ocr word matches recognized entity
-                    if (
-                        max(pos, element.start) < min(element.end, pos + len(word))
-                    ) and ((text_element in word) or (word in text_element)):
+                    # check that the ocr word overlaps the recognized entity
+                    if max(pos, element.start) < min(element.end, pos + len(word)):
                         yes_make_bbox_for_word = (
                             (word is not None)
                             and (word != "")

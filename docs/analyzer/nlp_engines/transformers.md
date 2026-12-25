@@ -204,7 +204,7 @@ The `ner_model_configuration` section contains the following parameters:
 - `labels_to_ignore`: A list of labels to ignore. For example, `O` (no entity) or entities you are not interested in returning.
 - `aggregation_strategy`: The strategy to use when aggregating the results of the transformers model.
 - `stride`: The value is the length of the window overlap in transformer tokenizer tokens.
-- `alignment_mode`: The strategy to use when aligning the results of the transformers model to the original text.
+- `alignment_mode`: The strategy to use when aligning the results of the transformers model to the original text. With `expand`, results grow to whole spaCy tokens. If entities of different types share a token, it is divided between them where the second one starts; a single word, such as `O'Neil` or `J.Smith` (or `Jean-Luc` in languages where spaCy keeps it as one token, such as German), keeps the first entity's type.
 - `model_to_presidio_entity_mapping`: A mapping between the transformers model labels and the Presidio entity types.
 - `low_confidence_score_multiplier`: A multiplier to apply to the score of entities with low confidence.
 - `low_score_entity_names`: A list of entity types to apply the low confidence score multiplier to.
