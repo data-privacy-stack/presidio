@@ -2,9 +2,11 @@ from pathlib import Path
 
 import pytest
 import yaml
-from pydantic import ValidationError
-
 from presidio_analyzer.nlp_engine import NerModelConfiguration
+from presidio_analyzer.nlp_engine.ner_model_configuration import (
+    MODEL_TO_PRESIDIO_ENTITY_MAPPING,
+)
+from pydantic import ValidationError
 
 
 @pytest.fixture(scope="module")
@@ -105,3 +107,31 @@ def test_backward_compatibility_ner_config_to_dict():
     assert "default_score" in config_dict
     assert config_dict["default_score"] == 0.8
     assert config_dict["stride"] == 20
+
+
+@pytest.mark.parametrize(
+    "label, expected_entity",
+    [
+        # ko_core_news_*
+        ("PS", "PERSON"),
+        ("LC", "LOCATION"),
+        ("OG", "ORGANIZATION"),
+        ("DT", "DATE_TIME"),
+        ("TI", "DATE_TIME"),
+        # pl_core_news_*
+        ("persName", "PERSON"),
+        ("placeName", "LOCATION"),
+        ("geogName", "LOCATION"),
+        ("orgName", "ORGANIZATION"),
+        ("date", "DATE_TIME"),
+        ("time", "DATE_TIME"),
+        # sv_core_news_*
+        ("PRS", "PERSON"),
+        ("TME", "DATE_TIME"),
+    ],
+)
+def test_default_mapping_covers_ko_pl_sv_spacy_labels(label, expected_entity):
+    """Korean, Polish and Swedish spaCy NER labels map to Presidio entities."""
+    config = NerModelConfiguration()
+    assert config.model_to_presidio_entity_mapping[label] == expected_entity
+    assert MODEL_TO_PRESIDIO_ENTITY_MAPPING[label] == expected_entity
