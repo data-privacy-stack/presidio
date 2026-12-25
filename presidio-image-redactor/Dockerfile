@@ -28,7 +28,7 @@ RUN apt-get update \
 COPY ./pyproject.toml ./uv.lock /app/
 # Install exactly the locked dependency graph (main + server extra, no dev
 # group); the project itself is run from the copied source, not installed.
-RUN pip install uv==0.11.6 \
+RUN pip install uv==0.13.15 \
     && uv sync --locked --no-cache --no-default-groups --extra server --no-install-project
 
 # Install spaCy model during build (as root) so it's available to non-root user at runtime
