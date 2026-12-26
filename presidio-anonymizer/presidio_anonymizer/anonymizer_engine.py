@@ -1,5 +1,6 @@
 """Handles the entire logic of the Presidio-anonymizer and text anonymizing."""
 
+import heapq
 import logging
 import re
 from typing import Dict, List, Optional, Set, Tuple, Type
@@ -136,16 +137,21 @@ class AnonymizerEngine(EngineBase):
         conflict_resolution: ConflictResolutionStrategy,
     ) -> List[RecognizerResult]:
         """
-        Iterate the list and create a sorted unique results list from it.
+        Merge intersecting spans of the same type, then resolve conflicts.
 
-        Only insert results which are:
-        1. Indices are not contained in other result.
-        2. Have the same indices as other results but with larger score.
+        The score-based strategy can split a containing span. Both other
+        strategies discard strictly contained spans before resolving overlaps.
         :return: List
         """
         tmp_analyzer_results = self._merge_same_entity_type_intersections(
             analyzer_results
         )
+        if (
+            conflict_resolution
+            == ConflictResolutionStrategy.KEEP_CONTAINED_WITH_HIGHER_SCORE
+        ):
+            return self.__resolve_overlaps_by_score(tmp_analyzer_results)
+
         unique_text_metadata_elements = self._remove_contained_results(
             tmp_analyzer_results
         )
@@ -217,6 +223,44 @@ class AnonymizerEngine(EngineBase):
 
         kept.sort(key=lambda item: item[0])
         return [result for _, result in kept]
+
+    @staticmethod
+    def __resolve_overlaps_by_score(
+        elements: List[RecognizerResult],
+    ) -> List[RecognizerResult]:
+        """Give each interval to the highest-scoring result covering it."""
+        starts = {}
+        boundaries = set()
+        for index, element in enumerate(elements):
+            starts.setdefault(element.start, []).append(index)
+            boundaries.update((element.start, element.end))
+
+        active = []
+        resolved = []
+        previous = None
+        points = sorted(boundaries)
+        for start, end in zip(points, points[1:]):
+            for index in starts.get(start, ()):
+                element = elements[index]
+                # Prefer the earlier, then longer span. For an exact tie the
+                # last input wins, as in _remove_contained_results.
+                heapq.heappush(
+                    active, (-element.score, element.start, -element.end, -index)
+                )
+            while active and -active[0][2] <= start:
+                heapq.heappop(active)
+            if not active:
+                continue
+
+            winner = elements[-active[0][3]]
+            if winner is previous:
+                resolved[-1].end = end
+            else:
+                resolved.append(
+                    RecognizerResult(winner.entity_type, start, end, winner.score)
+                )
+                previous = winner
+        return resolved
 
     def _remove_contained_results(
         self, analyzer_results: List[RecognizerResult]
