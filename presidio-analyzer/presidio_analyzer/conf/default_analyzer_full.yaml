@@ -33,6 +33,22 @@ nlp_configuration:
       ORGANIZATION: ORGANIZATION
       DATE: DATE_TIME
       TIME: DATE_TIME
+      # ko_core_news_*
+      PS: PERSON
+      LC: LOCATION
+      OG: ORGANIZATION
+      DT: DATE_TIME
+      TI: DATE_TIME
+      # pl_core_news_*
+      persName: PERSON
+      placeName: LOCATION
+      geogName: LOCATION
+      orgName: ORGANIZATION
+      date: DATE_TIME
+      time: DATE_TIME
+      # sv_core_news_*
+      PRS: PERSON
+      TME: DATE_TIME
 
     low_confidence_score_multiplier: 0.4
     low_score_entity_names:

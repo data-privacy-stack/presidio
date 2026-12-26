@@ -135,3 +135,42 @@ def test_default_mapping_covers_ko_pl_sv_spacy_labels(label, expected_entity):
     config = NerModelConfiguration()
     assert config.model_to_presidio_entity_mapping[label] == expected_entity
     assert MODEL_TO_PRESIDIO_ENTITY_MAPPING[label] == expected_entity
+
+
+@pytest.mark.parametrize(
+    "conf_file",
+    [
+        "default.yaml",
+        "default_analyzer_full.yaml",
+        "spacy.yaml",
+        "spacy_multilingual.yaml",
+        "stanza.yaml",
+        "stanza_multilingual.yaml",
+    ],
+)
+def test_shipped_conf_mappings_cover_ko_pl_sv_labels(conf_file):
+    """Shipped spaCy and Stanza configs include the new label mappings."""
+    conf_dir = Path(__file__).parent.parent / "presidio_analyzer" / "conf"
+    with open(conf_dir / conf_file) as f:
+        config = yaml.safe_load(f)
+
+    nlp_config = config.get("nlp_configuration", config)
+    mapping = nlp_config["ner_model_configuration"][
+        "model_to_presidio_entity_mapping"
+    ]
+    for label in (
+        "PS",
+        "LC",
+        "OG",
+        "DT",
+        "TI",
+        "persName",
+        "placeName",
+        "geogName",
+        "orgName",
+        "date",
+        "time",
+        "PRS",
+        "TME",
+    ):
+        assert mapping[label] == MODEL_TO_PRESIDIO_ENTITY_MAPPING[label]
