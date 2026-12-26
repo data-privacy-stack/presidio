@@ -46,6 +46,11 @@ class AnonymizerEngine(EngineBase):
         received from the analyzer
         :param conflict_resolution: The configuration designed to handle conflicts
         among entities
+        :param merge_entities_with_spaces: Whether to merge adjacent results of
+        the same type separated only by spaces into one result before
+        anonymizing. Operators that transform only part of their span, such
+        as mask, are never merged, as the rest of the merged span would be
+        left in clear.
         :return: the anonymized text and a list of information about the
         anonymized entities.
 
@@ -96,14 +101,14 @@ class AnonymizerEngine(EngineBase):
             analyzer_results, conflict_resolution
         )
 
+        operators = self.__check_or_add_default_operator(operators)
+
         if merge_entities_with_spaces:
             merged_results = self._merge_entities_with_spaces_between(
-                text, analyzer_results
+                text, analyzer_results, operators
             )
         else:
             merged_results = analyzer_results
-
-        operators = self.__check_or_add_default_operator(operators)
 
         return self._operate(
             text=text,
@@ -271,11 +276,21 @@ class AnonymizerEngine(EngineBase):
         ]
 
     def _merge_entities_with_spaces_between(
-        self, text: str, analyzer_results: List[RecognizerResult]
+        self,
+        text: str,
+        analyzer_results: List[RecognizerResult],
+        operators: Dict[str, OperatorConfig],
     ) -> List[RecognizerResult]:
-        """Merge adjacent entities of the same type separated by whitespace."""
+        """Merge adjacent entities of the same type separated by whitespace.
+
+        Entities whose operator does not transform the whole span it is
+        given (mask, for example) are never merged: the operator would
+        only transform part of the merged span and leave the rest in
+        clear.
+        """
         merged_results = []
         prev_result = None
+        merges_by_operator_name: Dict[str, bool] = {}
         # Conflict resolution does not keep the results sorted. Out of order, two
         # results could be merged around a result that lies between them, and
         # the text after that result would be left in clear.
@@ -283,11 +298,33 @@ class AnonymizerEngine(EngineBase):
             if prev_result is not None:
                 if prev_result.entity_type == result.entity_type:
                     if re.search(r"^( )+$", text[prev_result.end:result.start]):
-                        merged_results.remove(prev_result)
-                        result.start = prev_result.start
+                        if self._operator_merges_space_separated_entities(
+                            result.entity_type, operators, merges_by_operator_name
+                        ):
+                            merged_results.remove(prev_result)
+                            result.start = prev_result.start
             merged_results.append(result)
             prev_result = result
         return merged_results
+
+    def _operator_merges_space_separated_entities(
+        self,
+        entity_type: str,
+        operators: Dict[str, OperatorConfig],
+        merges_by_operator_name: Dict[str, bool],
+    ) -> bool:
+        operator_config = operators.get(entity_type) or operators.get("DEFAULT")
+        if operator_config is None:
+            return True
+        operator_name = operator_config.operator_name
+        if operator_name not in merges_by_operator_name:
+            operator = self.operators_factory.create_operator_class(
+                operator_name, OperatorType.Anonymize
+            )
+            merges_by_operator_name[operator_name] = (
+                operator.merges_space_separated_entities
+            )
+        return merges_by_operator_name[operator_name]
 
     def get_anonymizers(self) -> List[str]:
         """Return a list of supported anonymizers."""
