@@ -4,6 +4,9 @@ import tldextract
 
 from presidio_analyzer import Pattern, PatternRecognizer
 
+# Uses only the Public Suffix List snapshot bundled with tldextract.
+_OFFLINE_EXTRACT = tldextract.TLDExtract(suffix_list_urls=())
+
 
 class EmailRecognizer(PatternRecognizer):
     """
@@ -13,6 +16,10 @@ class EmailRecognizer(PatternRecognizer):
     :param context: List of context words to increase confidence in detection
     :param supported_language: Language this recognizer supports
     :param supported_entity: The entity this recognizer can detect
+    :param name: Name of the recognizer
+    :param offline: If True, uses tldextract in offline mode with bundled PSL
+        snapshot data only (no external network calls to publicsuffix.org).
+        Defaults to False.
     """
 
     # The domain part allows internal hyphen groups inside each label, including
@@ -37,6 +44,7 @@ class EmailRecognizer(PatternRecognizer):
         supported_language: str = "en",
         supported_entity: str = "EMAIL_ADDRESS",
         name: Optional[str] = None,
+        offline: bool = False,
     ):
         patterns = patterns if patterns else self.PATTERNS
         context = context if context else self.CONTEXT
@@ -47,7 +55,8 @@ class EmailRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+        self.offline = offline
 
     def validate_result(self, pattern_text: str):  # noqa: D102
-        result = tldextract.extract(pattern_text)
-        return result.fqdn != ""
+        extract = _OFFLINE_EXTRACT if self.offline else tldextract.extract
+        return extract(pattern_text).fqdn != ""
