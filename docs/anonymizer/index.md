@@ -98,6 +98,7 @@ see [Installing Presidio](../installation.md).
     payload example:
     {
     "text": "hello world, my name is Jane Doe. My number is: 034453334",
+    "merge_entities_with_spaces": true,
     "anonymizers": {
         "PHONE_NUMBER": {
             "type": "mask",
@@ -132,6 +133,12 @@ see [Installing Presidio](../installation.md).
             "entity_type": "PHONE_NUMBER"
         }
     ]}
+
+    `merge_entities_with_spaces` is optional and defaults to `true`: adjacent
+    results of the same type separated only by spaces are anonymized as one
+    result. Set it to `false` to anonymize each result separately. Operators
+    that transform only part of their span, such as `mask`, are never merged,
+    as the rest of the merged span would be left in clear.
 
     Deanonymize:
     

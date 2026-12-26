@@ -60,10 +60,14 @@ class Server:
             analyzer_results = AppEntitiesConvertor.analyzer_results_from_json(
                 content.get("analyzer_results")
             )
+            merge_entities_with_spaces = content.get("merge_entities_with_spaces", True)
+            if not isinstance(merge_entities_with_spaces, bool):
+                raise BadRequest("merge_entities_with_spaces must be a boolean")
             anoymizer_result = self.anonymizer.anonymize(
                 text=content.get("text", ""),
                 analyzer_results=analyzer_results,
                 operators=anonymizers_config,
+                merge_entities_with_spaces=merge_entities_with_spaces,
             )
             return Response(anoymizer_result.to_json(), mimetype="application/json")
 
