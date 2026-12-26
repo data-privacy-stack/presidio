@@ -1,8 +1,9 @@
 """Handles the entire logic of the Presidio-anonymizer and text anonymizing."""
 
+import heapq
 import logging
 import re
-from typing import Dict, List, Optional, Type
+from typing import Dict, List, Optional, Set, Tuple, Type
 
 from presidio_anonymizer.core import EngineBase
 from presidio_anonymizer.entities import (
@@ -136,82 +137,30 @@ class AnonymizerEngine(EngineBase):
         conflict_resolution: ConflictResolutionStrategy,
     ) -> List[RecognizerResult]:
         """
-        Iterate the list and create a sorted unique results list from it.
+        Merge intersecting spans of the same type, then resolve conflicts.
 
-        Only insert results which are:
-        1. Indices are not contained in other result.
-        2. Have the same indices as other results but with larger score.
-        Under the KEEP_CONTAINED_WITH_HIGHER_SCORE strategy a contained result
-        is also inserted when its score is higher than the containing one's.
+        The score-based strategy can split a containing span. Both other
+        strategies discard strictly contained spans before resolving overlaps.
         :return: List
         """
-        keep_contained_with_higher_score = (
+        tmp_analyzer_results = self._merge_same_entity_type_intersections(
+            analyzer_results
+        )
+        if (
             conflict_resolution
             == ConflictResolutionStrategy.KEEP_CONTAINED_WITH_HIGHER_SCORE
+        ):
+            return self.__resolve_overlaps_by_score(tmp_analyzer_results)
+
+        unique_text_metadata_elements = self._remove_contained_results(
+            tmp_analyzer_results
         )
-
-        tmp_analyzer_results = []
-        # This list contains all elements which we need to check a single result
-        # against. If a result is dropped, it can also be dropped from this list
-        # since it is intersecting with another result and we selected the other one.
-        other_elements = analyzer_results.copy()
-        for result in analyzer_results:
-            other_elements.remove(result)
-
-            is_merge_same_entity_type = False
-            for other_element in other_elements:
-                if other_element.entity_type != result.entity_type:
-                    continue
-                if result.intersects(other_element) == 0:
-                    continue
-
-                other_element.start = min(result.start, other_element.start)
-                other_element.end = max(result.end, other_element.end)
-                other_element.score = max(result.score, other_element.score)
-                is_merge_same_entity_type = True
-                break
-            if not is_merge_same_entity_type:
-                other_elements.append(result)
-                tmp_analyzer_results.append(result)
-            else:
-                self.logger.debug(
-                    f"removing element {result} from " f"results list due to merge"
-                )
-
-        unique_text_metadata_elements = []
-        # This list contains all elements which we need to check a single result
-        # against. If a result is dropped, it can also be dropped from this list
-        # since it is intersecting with another result and we selected the other one.
-        other_elements = tmp_analyzer_results.copy()
-        for result in tmp_analyzer_results:
-            other_elements.remove(result)
-            result_conflicted = self.__is_result_conflicted_with_other_elements(
-                other_elements, result, keep_contained_with_higher_score
-            )
-            if not result_conflicted:
-                other_elements.append(result)
-                unique_text_metadata_elements.append(result)
-            else:
-                self.logger.debug(
-                    f"removing element {result} from results list due to conflict"
-                )
-
-        # A result kept because it scores higher than the result containing it
-        # still overlaps that result, and the intersection removal below can only
-        # move one of a result's two boundaries, so it would drop the text after
-        # the contained result instead of anonymizing it. Cutting the shared text
-        # out of the lower scored result handles that, and every other overlap,
-        # without ever losing a character the analyzer flagged.
-        if keep_contained_with_higher_score:
-            unique_text_metadata_elements = self.__resolve_overlaps_by_score(
-                unique_text_metadata_elements
-            )
 
         # This further improves the quality of handling the conflict between the
         # various entities overlapping. This will not drop the results insted
         # it adjust the start and end positions of overlapping results and removes
         # All types of conflicts among entities as well as text.
-        elif conflict_resolution == ConflictResolutionStrategy.REMOVE_INTERSECTIONS:
+        if conflict_resolution == ConflictResolutionStrategy.REMOVE_INTERSECTIONS:
             # Sort by end as well, so after a trim the shorter of two results that
             # now share a start is resolved against the longer one, not skipped.
             unique_text_metadata_elements.sort(
@@ -239,13 +188,142 @@ class AnonymizerEngine(EngineBase):
             ]
         return unique_text_metadata_elements
 
+    def _merge_same_entity_type_intersections(
+        self, analyzer_results: List[RecognizerResult]
+    ) -> List[RecognizerResult]:
+        """
+        Merge intersecting results of the same entity type into one result.
+
+        One sorted sweep per entity type replaces the pairwise scan, which was
+        quadratic in the number of results. A merged result keeps the union of
+        the spans and the highest score, and takes the position of the last
+        input it absorbed, so the order of the remaining results is unchanged.
+        """
+        by_entity_type: Dict[str, List[Tuple[int, RecognizerResult]]] = {}
+        for position, result in enumerate(analyzer_results):
+            by_entity_type.setdefault(result.entity_type, []).append((position, result))
+
+        kept: List[Tuple[int, RecognizerResult]] = []
+        for positioned_results in by_entity_type.values():
+            positioned_results.sort(key=lambda item: (item[1].start, item[1].end))
+            position, current = positioned_results[0]
+            for next_position, result in positioned_results[1:]:
+                if current.intersects(result) == 0:
+                    kept.append((position, current))
+                    position, current = next_position, result
+                    continue
+                self.logger.debug(
+                    f"removing element {result} from results list due to merge"
+                )
+                current.start = min(current.start, result.start)
+                current.end = max(current.end, result.end)
+                current.score = max(current.score, result.score)
+                position = max(position, next_position)
+            kept.append((position, current))
+
+        kept.sort(key=lambda item: item[0])
+        return [result for _, result in kept]
+
+    @staticmethod
+    def __resolve_overlaps_by_score(
+        elements: List[RecognizerResult],
+    ) -> List[RecognizerResult]:
+        """Give each interval to the highest-scoring result covering it."""
+        starts = {}
+        boundaries = set()
+        for index, element in enumerate(elements):
+            starts.setdefault(element.start, []).append(index)
+            boundaries.update((element.start, element.end))
+
+        active = []
+        resolved = []
+        previous = None
+        points = sorted(boundaries)
+        for start, end in zip(points, points[1:]):
+            for index in starts.get(start, ()):
+                element = elements[index]
+                # Prefer the earlier, then longer span. For an exact tie the
+                # last input wins, as in _remove_contained_results.
+                heapq.heappush(
+                    active, (-element.score, element.start, -element.end, -index)
+                )
+            while active and -active[0][2] <= start:
+                heapq.heappop(active)
+            if not active:
+                continue
+
+            winner = elements[-active[0][3]]
+            if winner is previous:
+                resolved[-1].end = end
+            else:
+                resolved.append(
+                    RecognizerResult(winner.entity_type, start, end, winner.score)
+                )
+                previous = winner
+        return resolved
+
+    def _remove_contained_results(
+        self, analyzer_results: List[RecognizerResult]
+    ) -> List[RecognizerResult]:
+        """
+        Drop every result that has a conflict with another result.
+
+        A result contained in another result is dropped. Of results with equal
+        indices the highest score survives, the last one on a tie, which is what
+        the pairwise comparison with has_conflict produced. Sorted by start and
+        then by the longer span first, every result that can contain the current
+        one has already been seen, so the largest end seen so far decides.
+        """
+        order = sorted(
+            range(len(analyzer_results)),
+            key=lambda index: (
+                analyzer_results[index].start,
+                -analyzer_results[index].end,
+            ),
+        )
+        dropped: Set[int] = set()
+        largest_end_seen: Optional[int] = None
+        group_start = 0
+        while group_start < len(order):
+            first = analyzer_results[order[group_start]]
+            group_end = group_start
+            while group_end < len(order) and analyzer_results[
+                order[group_end]
+            ].equal_indices(first):
+                group_end += 1
+            group = order[group_start:group_end]
+            if largest_end_seen is not None and largest_end_seen >= first.end:
+                dropped.update(group)
+            else:
+                survivor = max(
+                    group, key=lambda index: (analyzer_results[index].score, index)
+                )
+                dropped.update(index for index in group if index != survivor)
+            if largest_end_seen is None or first.end > largest_end_seen:
+                largest_end_seen = first.end
+            group_start = group_end
+
+        for index in sorted(dropped):
+            self.logger.debug(
+                f"removing element {analyzer_results[index]} "
+                f"from results list due to conflict"
+            )
+        return [
+            result
+            for index, result in enumerate(analyzer_results)
+            if index not in dropped
+        ]
+
     def _merge_entities_with_spaces_between(
         self, text: str, analyzer_results: List[RecognizerResult]
     ) -> List[RecognizerResult]:
         """Merge adjacent entities of the same type separated by whitespace."""
         merged_results = []
         prev_result = None
-        for result in analyzer_results:
+        # Conflict resolution does not keep the results sorted. Out of order, two
+        # results could be merged around a result that lies between them, and
+        # the text after that result would be left in clear.
+        for result in sorted(analyzer_results, key=lambda x: (x.start, x.end)):
             if prev_result is not None:
                 if prev_result.entity_type == result.entity_type:
                     if re.search(r"^( )+$", text[prev_result.end:result.start]):
@@ -259,67 +337,6 @@ class AnonymizerEngine(EngineBase):
         """Return a list of supported anonymizers."""
         names = [p for p in self.operators_factory.get_anonymizers().keys()]
         return names
-
-    @staticmethod
-    def __resolve_overlaps_by_score(
-        elements: List[RecognizerResult],
-    ) -> List[RecognizerResult]:
-        """
-        Give every character to the highest scored result covering it.
-
-        A result sharing text with a higher scored one becomes one result per part
-        it does not share, and disappears when higher scored results cover all of
-        it. The returned results therefore never overlap, never cover no text at
-        all, and together still cover exactly the text the given results cover.
-
-        :param elements: results which may overlap one another
-        :return: results which do not overlap one another
-        """
-        elements_by_score = sorted(
-            elements, key=lambda element: (-element.score, element.start, -element.end)
-        )
-        resolved_elements = []
-        stronger_elements = []
-        for element in elements_by_score:
-            start = element.start
-            for stronger_element in sorted(
-                stronger_elements, key=lambda other: other.start
-            ):
-                if (
-                    stronger_element.end <= start
-                    or stronger_element.start >= element.end
-                ):
-                    continue
-                if stronger_element.start > start:
-                    resolved_elements.append(
-                        RecognizerResult(
-                            element.entity_type,
-                            start,
-                            stronger_element.start,
-                            element.score,
-                        )
-                    )
-                start = stronger_element.end
-            if start < element.end:
-                resolved_elements.append(
-                    RecognizerResult(
-                        element.entity_type, start, element.end, element.score
-                    )
-                )
-            stronger_elements.append(element)
-        resolved_elements.sort(key=lambda element: element.start)
-        return resolved_elements
-
-    @staticmethod
-    def __is_result_conflicted_with_other_elements(
-        other_elements, result, keep_contained_with_higher_score
-    ):
-        return any(
-            [
-                result.has_conflict(other_element, keep_contained_with_higher_score)
-                for other_element in other_elements
-            ]
-        )
 
     @staticmethod
     def __check_or_add_default_operator(

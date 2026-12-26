@@ -347,9 +347,13 @@ overlaps are resolved:
 - `ConflictResolutionStrategy.KEEP_CONTAINED_WITH_HIGHER_SCORE`: gives every
     character to the highest scoring entity covering it. An entity contained in a
     lower scoring one is therefore kept, and the containing entity is split into
-    the parts it does not share, so that none of the text the analyzer flagged is
-    left unanonymized. The two other strategies drop the contained entity whatever
-    its score.
+    the parts it does not share. For equal scores, the earlier span wins, then
+    the longer one. Exact ties go to the last result. The other two strategies
+    drop strictly contained entities regardless of their scores.
+
+When you configure different operators by entity type, the winning type determines
+which operator runs on the overlap. A higher-scoring entity with a `keep` operator
+can therefore leave text unchanged even if the surrounding entity uses `replace`.
 
 ```python
 from presidio_anonymizer import AnonymizerEngine

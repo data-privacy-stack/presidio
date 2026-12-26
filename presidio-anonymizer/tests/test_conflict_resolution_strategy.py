@@ -202,6 +202,81 @@ def test_when_remove_intersections_conflict_selected_then_all_conflicts_handled(
     assert sorted(result.items) == sorted(expected_result.items)
 
 
+def test_when_same_type_results_intersect_in_a_chain_then_one_result_remains():
+    text = "aaaaaaaaaaaa tail"
+    results = [
+        RecognizerResult("PERSON", 5, 9, 0.4),
+        RecognizerResult("PERSON", 0, 6, 0.9),
+        RecognizerResult("PERSON", 8, 12, 0.5),
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert result.text == "<PERSON> tail"
+    assert [(item.start, item.end) for item in result.items] == [(0, 8)]
+
+
+def test_when_same_type_results_touch_then_both_remain():
+    text = "aaaaabbbb"
+    results = [
+        RecognizerResult("PERSON", 0, 5, 0.9),
+        RecognizerResult("PERSON", 5, 9, 0.9),
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert result.text == "<PERSON><PERSON>"
+
+
+def test_when_result_is_contained_in_another_type_then_it_is_dropped():
+    text = "aaaaaaaaaa"
+    results = [
+        RecognizerResult("LOCATION", 2, 5, 0.9),
+        RecognizerResult("PERSON", 0, 10, 0.3),
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert result.text == "<PERSON>"
+
+
+def test_when_results_have_equal_indices_then_the_higher_score_remains():
+    text = "aaaaa"
+    results = [
+        RecognizerResult("PERSON", 0, 5, 0.9),
+        RecognizerResult("LOCATION", 0, 5, 0.4),
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert result.text == "<PERSON>"
+
+
+def test_when_results_have_equal_indices_and_scores_then_the_last_one_remains():
+    text = "aaaaa"
+    results = [
+        RecognizerResult("LOCATION", 0, 5, 0.8),
+        RecognizerResult("PERSON", 0, 5, 0.8),
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert result.text == "<PERSON>"
+
+
+def test_when_many_results_do_not_overlap_then_all_are_anonymized():
+    count = 20000
+    text = "x" * (count * 10)
+    results = [
+        RecognizerResult(f"E{index}", index * 10, index * 10 + 5, 1.0)
+        for index in range(count)
+    ]
+
+    result = AnonymizerEngine().anonymize(text, results)
+
+    assert len(result.items) == count
+
+
 @pytest.mark.parametrize(
     # fmt: off
     "conflict_strategy, expected_result",
@@ -439,3 +514,27 @@ def test_when_keep_contained_with_higher_score_selected_then_flagged_text_is_cov
 
     assert anonymized_indices == flagged_indices
     assert all(item.start < item.end for item in result.items)
+
+
+@pytest.mark.parametrize(
+    "score, expected",
+    [
+        (0.7, "Paid 4111111111111111 today."),
+        (0.85, "Paid 4111111111111111 today."),
+        (1.0, "Paid <CARD> today."),
+    ],
+)
+def test_contained_card_uses_its_operator_only_when_scored_higher(score, expected):
+    result = AnonymizerEngine().anonymize(
+        text="Paid 4111111111111111 today.",
+        analyzer_results=[
+            RecognizerResult("CREDIT_CARD", 5, 21, score),
+            RecognizerResult("DATE_TIME", 5, 27, 0.85),
+        ],
+        operators={
+            "CREDIT_CARD": OperatorConfig("replace", {"new_value": "<CARD>"}),
+            "DEFAULT": OperatorConfig("keep"),
+        },
+        conflict_resolution=ConflictResolutionStrategy.KEEP_CONTAINED_WITH_HIGHER_SCORE,
+    )
+    assert result.text == expected
