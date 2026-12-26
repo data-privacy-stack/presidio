@@ -24,6 +24,12 @@ pip install presidio-structured
 
 #### Getting started
 
+The JSON and pandas processors validate the operator configurations selected by the
+analysis before changing any input values. Invalid configurations raise the
+anonymizer's validation errors without partly rewriting the data. Unused operator
+configurations are not validated. This does not roll back changes if an operator
+fails while processing a value, for example if a custom function raises an error.
+
 ##### Example 1: Anonymizing DataFrames
 
 ```python
