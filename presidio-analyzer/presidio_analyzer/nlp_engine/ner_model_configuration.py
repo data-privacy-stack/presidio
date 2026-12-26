@@ -25,6 +25,22 @@ MODEL_TO_PRESIDIO_ENTITY_MAPPING = dict(
     PHONE="PHONE_NUMBER",
     HCW="PERSON",
     HOSPITAL="ORGANIZATION",
+    # ko_core_news_*
+    PS="PERSON",
+    LC="LOCATION",
+    OG="ORGANIZATION",
+    DT="DATE_TIME",
+    TI="DATE_TIME",
+    # pl_core_news_*
+    persName="PERSON",
+    placeName="LOCATION",
+    geogName="LOCATION",
+    orgName="ORGANIZATION",
+    date="DATE_TIME",
+    time="DATE_TIME",
+    # sv_core_news_*
+    PRS="PERSON",
+    TME="DATE_TIME",
 )
 
 LOW_SCORE_ENTITY_NAMES = set()
