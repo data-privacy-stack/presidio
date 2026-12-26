@@ -14,6 +14,15 @@ class Mask(Operator):
     FROM_END = "from_end"
     MASKING_CHAR = "masking_char"
 
+    @property
+    def merges_space_separated_entities(self) -> bool:
+        """Whether space-separated results may be merged before masking.
+
+        Mask counts chars_to_mask from one end of its span, so merging
+        space-separated results would leave the rest in clear.
+        """
+        return False
+
     def operate(self, text: str = None, params: Dict = None) -> str:
         """
         Mask a given amount of text with a given character.

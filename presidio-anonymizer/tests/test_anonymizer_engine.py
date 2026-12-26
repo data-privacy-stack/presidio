@@ -12,7 +12,7 @@ from presidio_anonymizer.entities import (
     OperatorResult,
     EngineResult,
 )
-from presidio_anonymizer.operators import OperatorType, AHDS_AVAILABLE
+from presidio_anonymizer.operators import Operator, OperatorType, AHDS_AVAILABLE
 
 
 def test_given_request_anonymizers_return_list():
@@ -401,3 +401,166 @@ def test_when_merge_spaces_is_true_then_tabs_and_newlines_are_not_merged():
     result = engine.anonymize(text, analyzer_results)
     assert result.text == "<EMAIL_ADDRESS>\t<EMAIL_ADDRESS>\n<EMAIL_ADDRESS>"
     assert len(result.items) == 3
+
+
+# ---------------------------------------------------------------------------
+# Mask must not merge space-separated entities (issue #2746): mask counts
+# chars_to_mask from one end of the span it is given, so masking a merged
+# span leaves the rest of the merged text in clear.
+# ---------------------------------------------------------------------------
+
+
+def test_when_operator_is_mask_then_space_separated_entities_are_not_merged():
+    """Each card is masked on its own, as with a comma between them."""
+    engine = AnonymizerEngine()
+    text = "4111111111111111 5500000000000004"
+    analyzer_results = [
+        RecognizerResult(start=0, end=16, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=17, end=33, entity_type="CREDIT_CARD", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={
+            "CREDIT_CARD": OperatorConfig(
+                "mask",
+                {"masking_char": "*", "chars_to_mask": 12, "from_end": False},
+            )
+        },
+    )
+    assert result.text == "************1111 ************0004"
+    assert len(result.items) == 2
+
+
+def test_when_default_operator_is_mask_from_end_then_entities_are_not_merged():
+    """The DEFAULT mask applies to entities without their own operator, and
+    masking from the end of a merged span would leave the first in clear."""
+    engine = AnonymizerEngine()
+    text = "4111111111111111 5500000000000004"
+    analyzer_results = [
+        RecognizerResult(start=0, end=16, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=17, end=33, entity_type="CREDIT_CARD", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={
+            "DEFAULT": OperatorConfig(
+                "mask",
+                {"masking_char": "*", "chars_to_mask": 12, "from_end": True},
+            )
+        },
+    )
+    assert result.text == "4111************ 5500************"
+    assert len(result.items) == 2
+
+
+def test_when_operator_is_mask_then_a_chain_of_entities_is_not_merged():
+    """No link of a space-separated chain may be merged, however long it is
+    and however many spaces separate the entities."""
+    engine = AnonymizerEngine()
+    text = "4111111111111111 5500000000000004  378282246310005"
+    analyzer_results = [
+        RecognizerResult(start=0, end=16, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=17, end=33, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=35, end=50, entity_type="CREDIT_CARD", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={
+            "CREDIT_CARD": OperatorConfig(
+                "mask",
+                {"masking_char": "*", "chars_to_mask": 12, "from_end": False},
+            )
+        },
+    )
+    assert result.text == "************1111 ************0004  ************005"
+    assert len(result.items) == 3
+
+
+def test_when_only_one_entity_type_is_masked_then_the_other_still_merges():
+    """Not merging is decided per entity type: replace still merges a name
+    found as two results while the masked cards stay separate."""
+    engine = AnonymizerEngine()
+    text = "Jane Doe paid 4111111111111111 5500000000000004"
+    analyzer_results = [
+        RecognizerResult(start=0, end=4, entity_type="PERSON", score=1.0),
+        RecognizerResult(start=5, end=8, entity_type="PERSON", score=1.0),
+        RecognizerResult(start=14, end=30, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=31, end=47, entity_type="CREDIT_CARD", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={
+            "PERSON": OperatorConfig("replace", {"new_value": "<PERSON>"}),
+            "CREDIT_CARD": OperatorConfig(
+                "mask",
+                {"masking_char": "*", "chars_to_mask": 12, "from_end": False},
+            ),
+        },
+    )
+    assert result.text == "<PERSON> paid ************1111 ************0004"
+    assert len(result.items) == 3
+
+
+def test_when_operator_is_mask_then_a_split_name_is_masked_per_result():
+    """Behavior change: a name found as two results is no longer masked as
+    one span, so the space between the results is kept."""
+    engine = AnonymizerEngine()
+    text = "Jane Doe is a person"
+    analyzer_results = [
+        RecognizerResult(start=0, end=4, entity_type="PERSON", score=1.0),
+        RecognizerResult(start=5, end=8, entity_type="PERSON", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={
+            "PERSON": OperatorConfig(
+                "mask",
+                {"masking_char": "*", "chars_to_mask": 4, "from_end": False},
+            )
+        },
+    )
+    assert result.text == "**** *** is a person"
+    assert len(result.items) == 2
+
+
+def test_when_custom_operator_does_not_merge_then_entities_stay_separate():
+    """A custom operator that only transforms part of its span can opt out
+    of merging the same way mask does."""
+
+    class FirstHalfOnly(Operator):
+        @property
+        def merges_space_separated_entities(self) -> bool:
+            return False
+
+        def operate(self, text: str, params: Dict = None) -> str:
+            half = len(text) // 2
+            return "*" * half + text[half:]
+
+        def validate(self, params: Dict = None) -> None:
+            pass
+
+        def operator_name(self) -> str:
+            return "first_half_only"
+
+        def operator_type(self) -> OperatorType:
+            return OperatorType.Anonymize
+
+    engine = AnonymizerEngine()
+    engine.add_anonymizer(FirstHalfOnly)
+    text = "4111111111111111 5500000000000004"
+    analyzer_results = [
+        RecognizerResult(start=0, end=16, entity_type="CREDIT_CARD", score=1.0),
+        RecognizerResult(start=17, end=33, entity_type="CREDIT_CARD", score=1.0),
+    ]
+    result = engine.anonymize(
+        text,
+        analyzer_results,
+        operators={"CREDIT_CARD": OperatorConfig("first_half_only")},
+    )
+    assert result.text == "********11111111 ********00000004"
+    assert len(result.items) == 2
