@@ -20,10 +20,16 @@ class EmailRecognizer(PatternRecognizer):
     # and raw IDN labels (matched via the Unicode-aware "\w") are detected.
     # Each label still starts and ends with an alphanumeric, and at least one
     # dot is required, so no arbitrary non-email text is matched.
+    # The local part is capped at 64 characters, the RFC 5321 (section 4.5.3.1.1)
+    # limit. An unbounded local part made the pattern quadratic: on a long run
+    # of local-part characters with no "@" (e.g. "1-1-1-..."), every word
+    # boundary started a scan to the end of the text, so ~32k characters took
+    # ~13 s and longer inputs hit REGEX_TIMEOUT_SECONDS, which skips the pattern
+    # and leaves every email in the text undetected.
     PATTERNS = [
         Pattern(
             "Email (Medium)",
-            r"\b((([!#$%&'*+\-/=?^_`{|}~\w])|([!#$%&'*+\-/=?^_`{|}~\w][!#$%&'*+\-/=?^_`{|}~\.\w]{0,}[!#$%&'*+\-/=?^_`{|}~\w]))[@]\w+(?:-+\w+)*(?:\.\w+(?:-+\w+)*)+)\b",
+            r"\b((([!#$%&'*+\-/=?^_`{|}~\w])|([!#$%&'*+\-/=?^_`{|}~\w][!#$%&'*+\-/=?^_`{|}~\.\w]{0,62}[!#$%&'*+\-/=?^_`{|}~\w]))[@]\w+(?:-+\w+)*(?:\.\w+(?:-+\w+)*)+)\b",
             0.5,
         ),
     ]
