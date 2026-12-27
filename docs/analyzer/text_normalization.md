@@ -27,7 +27,7 @@ Nothing else changes. In particular there is no Unicode compatibility (NFKC) nor
 
 Chinese, Japanese and Korean text often has no spaces around numbers, emails and other values, as in `号码4111111111111111结束`.
 Patterns that use `\b` treat CJK characters as word characters, so they find no word boundary there and miss the value.
-`CjkSpacingNormalizer` does what `FullWidthAndInvisibleCharsNormalizer` does, and also puts a space between a Han, Hiragana, Katakana or Hangul character and an ASCII letter or digit next to it:
+`CjkSpacingNormalizer` does what `FullWidthAndInvisibleCharsNormalizer` does, and also puts a space between a Han, Hiragana, Katakana (including the long vowel mark `ー`) or Hangul character and an ASCII letter or digit next to it:
 
 ```python
 from presidio_analyzer import AnalyzerEngine
@@ -39,6 +39,8 @@ print(results)
 ```
 
 Each added space is mapped to the CJK character next to it, so the results keep the offsets of the value in the original text.
+
+The NLP engine also sees the added spaces, so NER results on text that mixes CJK characters and digits may change.
 
 ## How the analyzer uses it
 

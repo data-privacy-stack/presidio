@@ -6,7 +6,7 @@ from .full_width_and_invisible_chars_normalizer import (
     FullWidthAndInvisibleCharsNormalizer,
 )
 
-_CJK_CHARS = r"\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}"
+_CJK_CHARS = r"\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\u30fc\uff70"
 _CJK_CHAR_PATTERN = regex.compile(f"[{_CJK_CHARS}]")
 # A position between a CJK character and an ASCII letter or digit, either way round.
 _GAP_PATTERN = regex.compile(

@@ -197,6 +197,12 @@ def test_normalized_text_checks_its_alignment(text, starts, ends, message):
     [
         ("号码4111111111111111结束", "号码 4111111111111111 结束"),
         ("番号jane@example.comです", "番号 jane@example.com です"),
+        # The long vowel mark has the script "Common", so it is listed explicitly.
+        ("カードナンバー4111111111111111です", "カードナンバー 4111111111111111 です"),
+        ("ユーザー192.168.0.1です", "ユーザー 192.168.0.1 です"),
+        ("メンバーjohn@example.comです", "メンバー john@example.com です"),
+        ("ﾒﾝﾊﾞｰjohn@example.comです", "ﾒﾝﾊﾞｰ john@example.com です"),
+        ("カードｰ4111111111111111です", "カードｰ 4111111111111111 です"),
         ("번호는192.168.0.1입니다", "번호는 192.168.0.1 입니다"),
         # Full-width digits are folded first, then spaced out.
         ("电话１３８００１３８０００", "电话 13800138000"),
