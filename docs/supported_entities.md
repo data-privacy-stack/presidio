@@ -25,6 +25,7 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |PERSON|A full person name, which can include first names, middle names or initials, and last names.|Custom logic and context|
 |PHONE_NUMBER|A telephone number. The `PhoneRecognizer` can be extended programmatically for country-specific detection by configuring `supported_regions` and `supported_entity` (e.g. Philippines: `PhoneRecognizer(supported_regions=["PH"], supported_entity="PH_MOBILE_NUMBER")`, Turkey: `PhoneRecognizer(supported_regions=["TR"], supported_entity="TR_PHONE_NUMBER")`)|Custom logic, pattern match and context|
 |MEDICAL_LICENSE|Common medical license numbers.|Pattern match, context and checksum|
+|SWIFT_BIC_CODE|A SWIFT/BIC (Business Identifier Code, ISO 9362) bank identifier of 8 or 11 uppercase characters. The country part must be a valid ISO 3166-1 alpha-2 code. Disabled by default.|Pattern match, context and country validation|
 |URL|A URL (Uniform Resource Locator), unique identifier used to locate a resource on the Internet|Pattern match, context and top level url validation|
 |UUID|A Universally Unique Identifier (UUID) in the standard 8-4-4-4-12 hyphenated hexadecimal format. Covers RFC 4122 versions 1-5 and RFC 9562 versions 6-8; the nil UUID (all zeros) is excluded as a non-identifying sentinel.|Pattern match, validation of version/variant nibbles, and context|
 

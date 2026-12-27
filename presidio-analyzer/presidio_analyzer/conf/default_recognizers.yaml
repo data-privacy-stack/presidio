@@ -505,6 +505,12 @@ recognizers:
   - name: IpRecognizer
     type: predefined
 
+  - name: SwiftBicRecognizer
+    supported_languages:
+    - en
+    type: predefined
+    enabled: false
+
   - name: MedicalLicenseRecognizer
     type: predefined
     country_code: us
