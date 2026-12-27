@@ -653,3 +653,18 @@ recognizers:
     type: predefined
     enabled: false
     country_code: ca
+
+  # France recognizers (disabled by default, enable for French-language pipelines)
+  - name: FrRppsRecognizer
+    supported_languages:
+    - fr
+    type: predefined
+    enabled: false
+    country_code: fr
+
+  - name: FrFinessRecognizer
+    supported_languages:
+    - fr
+    type: predefined
+    enabled: false
+    country_code: fr
