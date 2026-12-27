@@ -100,6 +100,21 @@ def test_given_multiword_entity_then_map_analyzer_returns_correct_bboxes_and_len
     assert expected_result == mapped_entities
 
 
+def test_given_entities_end_inside_a_word_then_every_word_gets_a_bbox():
+    text = "John Doe;Boston Harbor;Ann Lee"
+    results = [
+        RecognizerResult("PERSON", 0, 9, 0.85),
+        RecognizerResult("LOCATION", 9, 23, 0.85),
+        RecognizerResult("PERSON", 23, 30, 0.85),
+    ]
+    sizes = [10, 20, 30, 40]
+    ocr_result = {"text": text.split(), **dict.fromkeys(["left", "top", "width", "height"], sizes)}
+
+    bboxes = ImageAnalyzerEngine.map_analyzer_results_to_bounding_boxes(results, ocr_result, text, [])
+
+    assert {bbox.left for bbox in bboxes} == set(sizes)
+
+
 def test_given_dif_len_entities_then_map_analyzer_returns_correct_outputand_len(
     get_ocr_analyzer_results, get_image_recognizerresult
 ):
