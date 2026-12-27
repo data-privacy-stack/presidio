@@ -9,9 +9,13 @@ _FULLWIDTH_OFFSET = 0xFEE0
 
 _INVISIBLE_CHARS = frozenset(
     "\u00ad"  # soft hyphen
+    "\u061c"  # Arabic letter mark
     "\u200b"  # zero-width space
+    "\u200e\u200f"  # left-to-right and right-to-left marks
+    "\u202a\u202b\u202c\u202d\u202e"  # bidi embeddings and overrides
     "\u2060"  # word joiner
     "\u2061\u2062\u2063\u2064"  # invisible math operators
+    "\u2066\u2067\u2068\u2069"  # bidi isolates
     "\ufeff"  # zero-width no-break space (byte order mark)
 )
 
@@ -55,10 +59,12 @@ class FullWidthAndInvisibleCharsNormalizer(TextNormalizer):
       letters or digits, as in an email address or an ID number. Full-width
       punctuation in running text, such as a full-width comma or colon after a
       Han character, is kept as written.
-    * Zero-width space, soft hyphen, word joiner, the invisible math operators
-      and the byte order mark are removed. Zero-width joiners and non-joiners
-      are kept, since they are part of ordinary spelling in Persian, Urdu and
-      Indic scripts.
+    * Zero-width space, soft hyphen, word joiner, the invisible math operators,
+      the byte order mark and the twelve Unicode bidirectional formatting
+      controls (``Bidi_Control``: U+061C, U+200E, U+200F, U+202A-U+202E and
+      U+2066-U+2069) are removed. All of these render as nothing and carry no
+      spelling. Zero-width joiners and non-joiners are kept, since they are
+      part of ordinary spelling in Persian, Urdu and Indic scripts.
 
     Nothing else changes; there is no Unicode compatibility (NFKC)
     normalization. The language is not used.
