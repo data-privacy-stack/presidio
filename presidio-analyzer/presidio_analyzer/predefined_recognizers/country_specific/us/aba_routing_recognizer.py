@@ -10,6 +10,12 @@ class AbaRoutingRecognizer(PatternRecognizer):
     Also known as routing transit number (RTN) and used to identify financial
     institutions and process transactions.
 
+    A match is reported only if the nine digits pass the 3-7-1 weighted checksum
+    (weights 3, 7, 1 repeated, sum divisible by 10) and the first two digits are
+    a valid Federal Reserve routing symbol prefix: 00 through 12, 21 through 32,
+    61 through 72, or 80. Source: https://en.wikipedia.org/wiki/ABA_routing_transit_number
+    (ABA Key to Routing Numbers, registrar Accuity).
+
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
     :param supported_language: Language this recognizer supports
@@ -66,7 +72,14 @@ class AbaRoutingRecognizer(PatternRecognizer):
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
         )
+        if not self.__has_valid_prefix(sanitized_value):
+            return False
         return self.__checksum(sanitized_value)
+
+    @staticmethod
+    def __has_valid_prefix(sanitized_value: str) -> bool:
+        prefix = int(sanitized_value[:2])
+        return prefix <= 12 or 21 <= prefix <= 32 or 61 <= prefix <= 72 or prefix == 80
 
     @staticmethod
     def __checksum(sanitized_value: str) -> bool:
