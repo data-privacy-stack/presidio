@@ -10,6 +10,9 @@ from .country_specific.australia.au_acn_recognizer import AuAcnRecognizer
 from .country_specific.australia.au_medicare_recognizer import AuMedicareRecognizer
 from .country_specific.australia.au_tfn_recognizer import AuTfnRecognizer
 
+# Brazil recognizers
+from .country_specific.brazil.br_voter_id_recognizer import BrVoterIdRecognizer
+
 # Canada recognizers
 from .country_specific.canada.ca_postal_code_recognizer import CaPostalCodeRecognizer
 from .country_specific.canada.ca_sin_recognizer import CaSinRecognizer
@@ -224,6 +227,7 @@ NLP_RECOGNIZERS = {
 
 __all__ = [
     "AbaRoutingRecognizer",
+    "BrVoterIdRecognizer",
     "CaPostalCodeRecognizer",
     "CaSinRecognizer",
     "CreditCardRecognizer",
