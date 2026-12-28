@@ -256,6 +256,10 @@ def run() -> None:
 
     args = parser.parse_args()
 
+    # Redirected output defaults to a legacy encoding on Windows, which cannot
+    # represent every file name and would abort the scan.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+
     try:
         if args.config_data is not None:
             if args.config_data != "" and ":" not in args.config_data:

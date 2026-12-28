@@ -1,4 +1,5 @@
 import argparse
+import io
 import os
 import pytest
 from io import StringIO
@@ -144,6 +145,27 @@ def test_run_current_dir(temp_workspace, mocker):
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(1)
+
+
+def test_run_reports_every_file_when_names_are_outside_the_output_encoding(
+    tmp_path, monkeypatch
+):
+    names = ["a.txt", "é.txt", "Ελλάδα.txt", "हिन्दी.txt", "日本.txt", "한국.txt", "z.txt"]
+    for name in names:
+        (tmp_path / name).write_text("mail john@example.com", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.argv", ["presidio", "-f", "standard", *names])
+    # Windows uses a legacy encoding such as cp1252 for redirected output
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", stdout)
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.run()
+
+    stdout.flush()
+    lines = stdout.buffer.getvalue().decode("utf-8").splitlines()
+    assert exit_info.value.code == 1
+    assert [line for line in lines if line.endswith(".txt")] == names
 
 
 def test_run_with_config(temp_workspace, mocker):
