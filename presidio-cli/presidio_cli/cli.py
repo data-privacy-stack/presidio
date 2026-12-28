@@ -291,6 +291,9 @@ def run() -> None:
         )
 
     if args.stdin:
+        # Piped input defaults to a legacy encoding on Windows. Read it as UTF-8,
+        # like files, and keep scanning if some bytes are not valid UTF-8.
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
         try:
             problems = analyze(sys.stdin, conf, "")
         except EnvironmentError as e:
