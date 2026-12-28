@@ -51,6 +51,9 @@ class BatchAnonymizerEngine:
         """
         Anonymize values in a dictionary.
 
+        A dictionary with an empty list of results is treated as skipped.
+        Its contents are copied without anonymization.
+
         :param analyzer_results: Iterator of `DictRecognizerResult`
         containing the output of the AnalyzerEngine.analyze_dict on the input text.
         :param kwargs: Additional kwargs for the `AnonymizerEngine.anonymize` method
@@ -59,6 +62,13 @@ class BatchAnonymizerEngine:
         return_dict = {}
         for result in analyzer_results:
             if isinstance(result.value, dict):
+                # BatchAnalyzerEngine emits [] for skipped keys and an iterator
+                # of child results for dictionaries it analyzes.
+                children = result.recognizer_results
+                if isinstance(children, list) and not children:
+                    return_dict[result.key] = result.value.copy()
+                    continue
+
                 resp = self.anonymize_dict(
                     analyzer_results=result.recognizer_results, **kwargs
                 )
