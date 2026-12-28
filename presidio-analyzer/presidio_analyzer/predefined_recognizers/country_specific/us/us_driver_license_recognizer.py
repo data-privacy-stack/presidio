@@ -1,6 +1,9 @@
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    is_payment_card_number,
+)
 
 # List from https://ntsi.com/drivers-license-format/
 # ---------------
@@ -68,3 +71,22 @@ class UsLicenseRecognizer(PatternRecognizer):
             context=context,
             name=name,
         )
+
+    def invalidate_result(self, pattern_text: str) -> bool:
+        """
+        Invalidate digit strings that are payment card numbers.
+
+        A bare digit string whose issuer prefix and length match a
+        payment card scheme (Visa, Mastercard, Amex, Discover, Diners,
+        JCB, UnionPay or UATP) and that passes the Luhn checksum
+        (ISO/IEC 7812) is a payment card, not a driver license number.
+        Without this, every bare card number is also returned as a
+        driver license number. Alphanumeric license formats are
+        unaffected.
+
+        The span is only still detected if ``CreditCardRecognizer``
+        is loaded and ``CREDIT_CARD`` is among the requested entities.
+        For example, analyzing a card-shaped, Luhn-valid number with
+        ``entities=["US_DRIVER_LICENSE"]`` returns nothing.
+        """
+        return is_payment_card_number(pattern_text)
