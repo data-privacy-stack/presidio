@@ -4,6 +4,7 @@ import pytest
 
 from tests import assert_result
 from presidio_analyzer.predefined_recognizers import UrlRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -32,6 +33,12 @@ def entities():
         ("https://www.microsoft.com/store/abc/", 1, ((0, 36),), 0.6,),
         ("microsoft.com", 1, ((0, 13),), 0.5,),
         ("my domains: microsoft.com google.co.il", 2, ((12, 25), (26, 38),), 0.5),
+        # A query or fragment right after the host is part of the URL
+        ("https://example.com?token=SECRET123 now", 1, ((0, 35),), 0.6,),
+        ("example.com#/users/7", 1, ((0, 20),), 0.5,),
+        # Sentence punctuation after the host is not
+        ("Did you try example.com?", 1, ((12, 23),), 0.5,),
+        ("Really, example.com?!", 1, ((8, 19),), 0.5,),
         ('"https://presidio.dataprivacystack.org/"', 1, ((0, 40),), 0.6),
         ("'https://presidio.dataprivacystack.org/'", 1, ((0, 40),), 0.6),
         # Email domains are not URLs
@@ -101,3 +108,24 @@ def test_repeated_dot_input_does_not_backtrack(recognizer, entities):
     elapsed = time.time() - start
     assert results == []
     assert elapsed < 15
+
+
+def test_when_loaded_from_yaml_then_query_without_path_is_detected(tmp_path, entities):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: UrlRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+
+    results = registry.recognizers[0].analyze("https://example.com?id=42", entities)
+
+    assert_result(results[0], entities[0], 0, 25, 0.6)
