@@ -38,12 +38,8 @@ param acrName string = 'preshack'
 //     name: 'roleAssignmentDeployment'
 //     params: {
 //       principalId: aksModule.outputs.principalId
-//       acrId: acrModule.outputs.acrId
+//       acrName: acrModule.outputs.acrName
 //     }
-//     dependsOn: [
-//       acrModule
-//       aksModule
-//     ]
 // }
 
 module redisModule 'modules/redis.bicep' = {
