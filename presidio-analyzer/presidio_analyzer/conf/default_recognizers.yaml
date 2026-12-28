@@ -216,6 +216,13 @@ recognizers:
     enabled: false
     country_code: au
 
+  - name: KeKraPinRecognizer
+    supported_languages:
+    - en
+    type: predefined
+    enabled: false
+    country_code: ke
+
   - name: NgNinRecognizer
     supported_languages:
     - en

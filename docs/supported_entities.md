@@ -112,6 +112,11 @@ For more information, refer to the [adding new recognizers documentation](analyz
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
 | FI_PERSONAL_IDENTITY_CODE     | The Finnish Personal Identity Code (Henkilötunnus) is a unique 11 character individual identity number. | Pattern match, context and custom logic. |
 
+### Kenya
+| FieldType  | Description                                                                                             | Detection Method                         |
+|------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
+| KE_KRA_PIN | The Kenyan Personal Identification Number (PIN) is the 11-character tax number issued by the Kenya Revenue Authority (KRA): "A" (individual) or "P" (non-individual), nine digits, and a letter (e.g., A123456789X). | Pattern match and context |
+
 ### Korea
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
