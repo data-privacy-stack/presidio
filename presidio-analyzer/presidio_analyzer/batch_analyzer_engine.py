@@ -179,6 +179,6 @@ class BatchAnalyzerEngine:
     @staticmethod
     def _get_nested_keys_to_skip(key, keys_to_skip):
         new_keys_to_skip = [
-            k.replace(f"{key}.", "") for k in keys_to_skip if k.startswith(key)
+            k.replace(f"{key}.", "") for k in keys_to_skip if k.startswith(str(key))
         ]
         return new_keys_to_skip
