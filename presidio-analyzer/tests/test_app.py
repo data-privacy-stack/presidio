@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from app import create_app
-from presidio_analyzer import AnalyzerEngine, RecognizerRegistry
+from presidio_analyzer import AnalyzerEngine, PatternRecognizer, RecognizerRegistry
 from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import IbanRecognizer
 
@@ -67,6 +67,74 @@ def test_given_no_matching_entities_then_return_500(client):
     assert response.status_code == 500
     assert response.get_json() == {
         "error": "No matching recognizers were found to serve the request."
+    }
+
+
+def test_given_raise_on_regex_timeout_when_pattern_times_out_then_return_500(client):
+    with (
+        patch("presidio_analyzer.pattern_recognizer.REGEX_TIMEOUT_SECONDS", 0.01),
+        patch("presidio_analyzer.pattern_recognizer.RAISE_ON_REGEX_TIMEOUT", True),
+    ):
+        response = client.post(
+            "/analyze",
+            json={
+                "text": "ID-" + "a" * 60,
+                "language": "en",
+                "ad_hoc_recognizers": [
+                    {
+                        "name": "Slow recognizer",
+                        "supported_language": "en",
+                        "supported_entity": "SLOW_ID",
+                        "patterns": [
+                            {
+                                "name": "slow",
+                                "regex": r"ID-(?:\w|\w\w)+-END",
+                                "score": 0.5,
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "error": "Timed out while processing pattern 'slow'."
+    }
+
+
+def test_given_raise_on_regex_timeout_when_validation_times_out_then_text_not_returned(
+    client,
+):
+    with (
+        patch("presidio_analyzer.pattern_recognizer.RAISE_ON_REGEX_TIMEOUT", True),
+        patch.object(
+            PatternRecognizer,
+            "validate_result",
+            side_effect=TimeoutError("lookup failed for CODE-1234"),
+        ),
+    ):
+        response = client.post(
+            "/analyze",
+            json={
+                "text": "CODE-1234",
+                "language": "en",
+                "ad_hoc_recognizers": [
+                    {
+                        "name": "Code recognizer",
+                        "supported_language": "en",
+                        "supported_entity": "CODE",
+                        "patterns": [
+                            {"name": "code", "regex": r"CODE-\d+", "score": 0.5}
+                        ],
+                    }
+                ],
+            },
+        )
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "error": "Timed out while processing pattern 'code'."
     }
 
 

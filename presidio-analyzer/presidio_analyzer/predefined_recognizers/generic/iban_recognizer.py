@@ -12,6 +12,7 @@ from presidio_analyzer import (
     RecognizerResult,
 )
 from presidio_analyzer.nlp_engine import NlpArtifacts
+from presidio_analyzer.pattern_recognizer import RAISE_ON_REGEX_TIMEOUT
 from presidio_analyzer.predefined_recognizers.generic.iban_patterns import (
     BOS,
     EOS,
@@ -201,13 +202,17 @@ class IbanRecognizer(PatternRecognizer):
                         if pattern_result.score > EntityRecognizer.MIN_SCORE:
                             results.append(pattern_result)
                             break
-            except TimeoutError:
+            except TimeoutError as e:
                 logger.warning(
-                    "Regex pattern '%s' timed out after %s seconds, skipping.",
+                    "Regex pattern '%s' timed out after %s seconds.",
                     pattern.name,
                     REGEX_TIMEOUT_SECONDS,
                     exc_info=True,
                 )
+                if RAISE_ON_REGEX_TIMEOUT:
+                    raise TimeoutError(
+                        f"Timed out while processing pattern '{pattern.name}'."
+                    ) from e
 
         return results
 
@@ -237,6 +242,8 @@ class IbanRecognizer(PatternRecognizer):
                     country_regex, iban, flags=flags, timeout=REGEX_TIMEOUT_SECONDS
                 )
             except TimeoutError:
+                if RAISE_ON_REGEX_TIMEOUT:
+                    raise
                 logger.warning(
                     "IBAN format validation regex timed out after %s seconds.",
                     REGEX_TIMEOUT_SECONDS,

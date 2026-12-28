@@ -5,7 +5,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -420,6 +422,25 @@ def test_when_format_validation_times_out_then_returns_no_results(recognizer, en
     assert results == []
 
 
+@pytest.mark.parametrize("regex_function", ["finditer", "match"])
+def test_when_raise_on_regex_timeout_then_timed_out_iban_regex_raises(
+    regex_function, recognizer, entities
+):
+    """Test that detection and format timeouts raise with RAISE_ON_REGEX_TIMEOUT."""
+    iban_module = "presidio_analyzer.predefined_recognizers.generic.iban_recognizer"
+    with (
+        patch(f"{iban_module}.RAISE_ON_REGEX_TIMEOUT", True),
+        patch(
+            f"{iban_module}.re.{regex_function}",
+            side_effect=TimeoutError("regex timed out"),
+        ),
+        pytest.raises(
+            TimeoutError, match="^Timed out while processing pattern 'IBAN Generic'.$"
+        ),
+    ):
+        recognizer.analyze("AL47212110090000000235698741", entities)
+
+
 def test_when_iban_match_group_is_empty_string_then_skips(recognizer, entities):
     """Test that an empty match group is skipped without producing a result."""
     mock_match = MagicMock()
@@ -443,3 +464,31 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+def test_when_enabled_in_yaml_then_loads_and_detects(tmp_path, spacy_nlp_engine):
+    """Test that a recognizer loaded from YAML detects an IBAN."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: IbanRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+"""
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry, nlp_engine=spacy_nlp_engine, supported_languages=["en"]
+    )
+
+    results = analyzer.analyze("Send it to AL47212110090000000235698741", language="en")
+
+    assert len(results) == 1
+    assert_result(results[0], "IBAN_CODE", 11, 39, 1.0)

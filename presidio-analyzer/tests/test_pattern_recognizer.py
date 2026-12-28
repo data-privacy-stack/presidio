@@ -549,6 +549,21 @@ def test_when_regex_times_out_then_other_patterns_still_run():
     assert len(results) >= 1
 
 
+def test_when_raise_on_regex_timeout_then_timed_out_pattern_raises():
+    """Test that a timed-out pattern raises when RAISE_ON_REGEX_TIMEOUT is set."""
+    slow_pattern = Pattern(name="slow", regex=r"ID-(?:\w|\w\w)+-END", score=0.5)
+    recognizer = PatternRecognizer(supported_entity="TEST", patterns=[slow_pattern])
+
+    with (
+        patch("presidio_analyzer.pattern_recognizer.REGEX_TIMEOUT_SECONDS", 0.01),
+        patch("presidio_analyzer.pattern_recognizer.RAISE_ON_REGEX_TIMEOUT", True),
+        pytest.raises(
+            TimeoutError, match="^Timed out while processing pattern 'slow'.$"
+        ),
+    ):
+        recognizer.analyze("ID-" + "a" * 60, ["TEST"])
+
+
 def test_regex_timeout_seconds_value():
     """Test that REGEX_TIMEOUT_SECONDS is set to 60 seconds."""
     assert REGEX_TIMEOUT_SECONDS == 60
@@ -565,3 +580,14 @@ def test_regex_timeout_seconds_env_var_override():
     # Restore the module to default state
     importlib.reload(pr_module)
 
+
+def test_raise_on_regex_timeout_env_var():
+    """Test that RAISE_ON_REGEX_TIMEOUT is read from the environment variable."""
+    import presidio_analyzer.pattern_recognizer as pr_module
+
+    try:
+        with patch.dict(os.environ, {"RAISE_ON_REGEX_TIMEOUT": "1"}):
+            importlib.reload(pr_module)
+            assert pr_module.RAISE_ON_REGEX_TIMEOUT is True
+    finally:
+        importlib.reload(pr_module)
