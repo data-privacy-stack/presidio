@@ -28,7 +28,11 @@ class UsNpiRecognizer(PatternRecognizer):
       digit passes for about 1 in 10 arbitrary 10-digit numbers (Unix
       timestamps, phone numbers, order numbers), so the checksum alone does
       not justify full confidence. Context words raise a labelled bare NPI
-      above a 0.5 threshold.
+      above a 0.5 threshold. Note the context window is shared behaviour:
+      a label also boosts other bare numbers within the window (for
+      example ``NPI: 1234567893 ts=1767225604`` raises the timestamp
+      too). Narrowing the context window avoids that spillover; raising
+      the threshold instead would also drop labelled bare NPIs.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
