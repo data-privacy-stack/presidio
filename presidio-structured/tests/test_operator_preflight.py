@@ -5,8 +5,7 @@ import copy
 import pandas as pd
 import pytest
 from presidio_anonymizer.entities import InvalidParamError, OperatorConfig
-from presidio_anonymizer.operators import Custom
-from presidio_anonymizer.operators import operators_factory
+from presidio_anonymizer.operators import Custom, operators_factory
 from presidio_structured import StructuredEngine
 from presidio_structured.config import StructuredAnalysis
 from presidio_structured.data.data_processors import (
@@ -17,6 +16,7 @@ from presidio_structured.data.data_processors import (
 
 @pytest.fixture(params=["json", "pandas"])
 def case(request):
+    """Pair each processor with its native input type."""
     data = {"name": "Alpha", "email": "test@example.com"}
     if request.param == "pandas":
         return StructuredEngine(PandasDataProcessor()), pd.DataFrame(
@@ -26,6 +26,7 @@ def case(request):
 
 
 def assert_equal(actual, expected):
+    """Compare records without changing their representation."""
     if isinstance(actual, pd.DataFrame):
         pd.testing.assert_frame_equal(actual, expected)
     else:
@@ -51,6 +52,7 @@ def assert_equal(actual, expected):
 def test_when_invalid_selected_mask_then_entire_input_unchanged(
     case, params, field, reverse, use_default
 ):
+    """Reject incomplete mask settings before processing either field."""
     engine, data = case
     before = copy.deepcopy(data)
     mapping = [("name", "PERSON"), ("email", "EMAIL_ADDRESS")]
@@ -69,6 +71,7 @@ def test_when_invalid_selected_mask_then_entire_input_unchanged(
 
 
 def test_when_unused_operator_invalid_then_selected_operator_still_works(case):
+    """Skip validation for operators the mapping never selects."""
     engine, data = case
     analysis = StructuredAnalysis(entity_mapping={"name": "PERSON"})
     result = engine.anonymize(
@@ -87,18 +90,23 @@ def test_when_unused_operator_invalid_then_selected_operator_still_works(case):
 
 
 class StatefulReplacement:
+    """Record each value passed to a custom replacement."""
+
     def __init__(self):
         self.seen = []
 
     def __deepcopy__(self, memo):
+        """Fail if validation attempts to clone this callback."""
         raise AssertionError("A stateful custom callable must not be copied")
 
     def __call__(self, text):
+        """Record a value and return a fixed replacement."""
         self.seen.append(text)
         return "REDACTED"
 
 
 def test_when_custom_callable_selected_then_it_only_sees_real_values(case):
+    """Verify that preflight never invokes the replacement."""
     engine, data = case
     callback = StatefulReplacement()
     params = {"lambda": callback, "metadata": {"items": ["original"]}}
@@ -116,6 +124,7 @@ def test_when_custom_callable_selected_then_it_only_sees_real_values(case):
 def test_when_validator_normalizes_nested_params_then_caller_params_unchanged(
     case, monkeypatch, reject
 ):
+    """Keep nested caller settings intact on success and failure."""
     engine, data = case
     callback = StatefulReplacement()
     params = {"lambda": callback, "metadata": {"items": ["original"]}}
@@ -145,9 +154,14 @@ def test_when_validator_normalizes_nested_params_then_caller_params_unchanged(
         ],
     )
     config = OperatorConfig("custom", params)
-    call = lambda: engine.anonymize(
-        data, StructuredAnalysis(entity_mapping={"name": "PERSON"}), {"DEFAULT": config}
-    )
+
+    def call():
+        return engine.anonymize(
+            data,
+            StructuredAnalysis(entity_mapping={"name": "PERSON"}),
+            {"DEFAULT": config},
+        )
+
     if reject:
         with pytest.raises(InvalidParamError, match="Rejected configuration"):
             call()
@@ -174,6 +188,7 @@ def test_when_validator_normalizes_nested_params_then_caller_params_unchanged(
 def test_when_valid_default_operator_then_output_unchanged(
     case, operator, params, expected
 ):
+    """Preserve the output of valid default operators."""
     engine, data = case
     config = OperatorConfig(operator, params)
     result = engine.anonymize(
@@ -185,6 +200,7 @@ def test_when_valid_default_operator_then_output_unchanged(
 
 
 def test_when_later_configuration_invalid_then_custom_callback_not_called(case):
+    """Reject invalid settings before any earlier callback runs."""
     engine, data = case
     before = copy.deepcopy(data)
     callback = StatefulReplacement()
