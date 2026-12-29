@@ -82,6 +82,30 @@ def test_analyze_dict_one_value_per_key(batch_analyzer_engine_simple,
     assert len(results[3].recognizer_results) == 2
 
 
+@pytest.mark.parametrize("rows", [[], ["Call me at 2352351232", "Hello", ""]])
+def test_when_column_is_an_iterator_then_values_and_results_match_a_list(
+    batch_analyzer_engine_simple, rows
+):
+    analyzer = batch_analyzer_engine_simple
+    [expected] = analyzer.analyze_dict({"notes": rows}, language="en")
+    [actual] = analyzer.analyze_dict({"notes": iter(rows)}, language="en")
+
+    assert actual.value == rows
+    assert actual.recognizer_results == expected.recognizer_results
+
+
+def test_when_iterator_is_skipped_then_it_remains_unconsumed(
+    batch_analyzer_engine_simple,
+):
+    rows = iter(["first", "second"])
+    [result] = batch_analyzer_engine_simple.analyze_dict(
+        {"notes": rows}, language="en", keys_to_skip=["notes"]
+    )
+
+    assert result.value is rows
+    assert list(rows) == ["first", "second"]
+
+
 def test_analyze_dict_on_simple_dict_with_skipping(batch_analyzer_engine_simple):
     batch = {
         "PHONE_NUMBER": [

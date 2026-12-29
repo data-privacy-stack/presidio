@@ -1,7 +1,7 @@
 import pytest
-from presidio_analyzer import AnalyzerEngine, RecognizerResult
-from presidio_analyzer.nlp_engine import NlpEngineProvider
-from presidio_anonymizer import AnonymizerEngine
+from presidio_analyzer import AnalyzerEngine, BatchAnalyzerEngine, RecognizerResult
+from presidio_analyzer.nlp_engine import NlpEngineProvider, NoOpNlpEngine
+from presidio_anonymizer import AnonymizerEngine, BatchAnonymizerEngine
 from presidio_anonymizer.entities import EngineResult, OperatorResult
 
 try:
@@ -11,6 +11,23 @@ try:
 except ImportError:
     LANGEXTRACT_RECOGNIZER_AVAILABLE = False
     BasicLangExtractRecognizer = None
+
+
+@pytest.mark.package
+def test_when_anonymizing_a_generator_column_then_rows_stay_in_order():
+    nlp = NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
+    analyzer = BatchAnalyzerEngine(AnalyzerEngine(nlp_engine=nlp))
+    rows = ["Call 212-555-1234", "No number", "Fax 202-555-0123"]
+    results = analyzer.analyze_dict(
+        {"notes": (row for row in rows)},
+        language="en",
+        entities=["PHONE_NUMBER"],
+        batch_size=2,
+    )
+
+    assert BatchAnonymizerEngine().anonymize_dict(results) == {
+        "notes": ["Call <PHONE_NUMBER>", "No number", "Fax <PHONE_NUMBER>"]
+    }
 
 
 @pytest.mark.package

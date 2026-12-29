@@ -86,7 +86,9 @@ class BatchAnalyzerEngine:
         """
         Analyze a dictionary of keys (strings) and values/iterable of values.
 
-        Non-string values are returned as is.
+        Analyzed iterators, such as generators, are returned as lists so their
+        values remain available for anonymization. Skipped iterators are left
+        untouched. Other non-string values are returned as is.
 
         :param input_dict: The input dictionary for analysis
         :param language: Input language
@@ -99,6 +101,7 @@ class BatchAnalyzerEngine:
         Use this to pass arguments to the analyze method,
         such as `ad_hoc_recognizers`, `context`, `return_decision_process`.
         See `AnalyzerEngine.analyze` for the full list.
+        :return: An iterator of analysis results, one per dictionary key.
         """
 
         context = []
@@ -135,7 +138,9 @@ class BatchAnalyzerEngine:
                     **kwargs,
                 )
             elif isinstance(value, Iterable):
-                # Recursively iterate nested dicts
+                # Anonymization needs the same values after analysis consumes them.
+                if isinstance(value, Iterator):
+                    value = list(value)
 
                 results: List[List[RecognizerResult]] = self.analyze_iterator(
                     texts=value,
