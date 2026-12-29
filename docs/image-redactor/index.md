@@ -149,6 +149,8 @@ Python script example can be found under:
     engine.redact_from_directory("path/to/your/dicom", output_dir, fill="background", save_bboxes=True, ocr_kwargs=ocr_kwargs)
     ```
 
+The redactor keeps one-bit pixels packed and writes compressed images using RLE Lossless. It expands `YBR_FULL_422` to `YBR_FULL` so masking a pixel can leave its neighbor's color unchanged. For uncompressed 8-bit images, this increases the pixel data from two to three bytes per pixel.
+
 ## Getting started using the document intelligence OCR engine
 
 Presidio offers two engines for OCR based PII removal. The first is the default engine which uses Tesseract OCR. The second is the Document Intelligence OCR engine which uses Azure's Document Intelligence service, which requires an Azure subscription. The following sections describe how to setup and use the Document Intelligence OCR engine.

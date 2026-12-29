@@ -11,13 +11,17 @@ from matplotlib import pyplot as plt  # necessary import for PIL typing # noqa: 
 from PIL import Image, ImageOps
 from presidio_analyzer import PatternRecognizer
 from pydicom.multival import MultiValue
-from pydicom.pixel_data_handlers.util import apply_voi_lut
 
 from presidio_image_redactor import (
     ImageAnalyzerEngine,  # noqa: F401
     ImageRedactorEngine,
 )
 from presidio_image_redactor.entities import ImageRecognizerResult
+
+try:
+    from pydicom.pixels import apply_voi_lut, pack_bits
+except ImportError:  # pydicom 2.x
+    from pydicom.pixel_data_handlers.util import apply_voi_lut, pack_bits
 
 
 class DicomImageRedactorEngine(ImageRedactorEngine):
@@ -77,7 +81,6 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             # model RGB, has 3x8 bit pixel available to store the value
             image_pil = Image.fromarray(image_np, mode="RGB")
         padded_image_pil = self._add_padding(image_pil, is_greyscale, padding_width)
-
 
         # Detect PII
         analyzer_results = self._get_analyzer_results(
@@ -661,9 +664,7 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
                 value = text_metadata[i]
                 # Flatten MultiValue/list/tuple into individual elements
                 items = (
-                    value
-                    if isinstance(value, (MultiValue, list, tuple))
-                    else [value]
+                    value if isinstance(value, (MultiValue, list, tuple)) else [value]
                 )
                 for item in items:
                     text = str(item).strip()
@@ -779,23 +780,7 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
 
         :return: Boolean for whether the pixel data is compressed.
         """
-        # Calculate expected bytes
-        rows = instance.Rows
-        columns = instance.Columns
-        samples_per_pixel = instance.SamplesPerPixel
-        bits_allocated = instance.BitsAllocated
-        try:
-            number_of_frames = instance[0x0028, 0x0008].value
-        except KeyError:
-            number_of_frames = 1
-        expected_num_bytes = (
-            rows * columns * number_of_frames * samples_per_pixel * (bits_allocated / 8)
-        )
-
-        # Compare expected vs actual
-        is_compressed = (int(expected_num_bytes)) > len(instance.PixelData)
-
-        return is_compressed
+        return instance.file_meta.TransferSyntaxUID.is_compressed
 
     @staticmethod
     def _compress_pixel_data(
@@ -812,8 +797,10 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         # Temporarily change syntax to an "uncompressed" method
         instance.file_meta.TransferSyntaxUID = pydicom.uid.UID("1.2.840.10008.1.2")
 
-        # Compress and update syntax
-        instance.compress(compression_method, encoding_plugin="gdcm")
+        # GDCM pads odd-length frames before encoding, which can abort the
+        # process for color images. Use pydicom's RLE encoder for those frames.
+        encoder = "pydicom" if len(instance.PixelData) % 2 else "gdcm"
+        instance.compress(compression_method, encoding_plugin=encoder)
         instance.file_meta.TransferSyntaxUID = compression_method
 
         return instance
@@ -872,6 +859,14 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         if has_image_icon_sequence:
             del redacted_instance[0x0088, 0x0200]
 
+        # pydicom 3 converts YBR to RGB by default. Request the original
+        # samples so unmasked pixels can be written back without conversion.
+        photometric = redacted_instance.PhotometricInterpretation
+        is_ybr_full = photometric in ("YBR_FULL", "YBR_FULL_422")
+        use_raw = is_ybr_full and hasattr(redacted_instance, "pixel_array_options")
+        if use_raw:
+            redacted_instance.pixel_array_options(raw=True)
+
         # Select masking box color
         is_greyscale = cls._check_if_greyscale(instance)
         if is_greyscale:
@@ -880,23 +875,31 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             box_color = cls._set_bbox_color(redacted_instance, fill)
 
         # Apply mask
-        for i in range(0, len(bounding_boxes_coordinates)):
-            bbox = bounding_boxes_coordinates[i]
+        pixels = redacted_instance.pixel_array
+        for bbox in bounding_boxes_coordinates:
             top = bbox["top"]
             left = bbox["left"]
             width = bbox["width"]
             height = bbox["height"]
-            redacted_instance.pixel_array[top : top + height, left : left + width] = (
-                box_color
-            )
+            pixels[top : top + height, left : left + width] = box_color
 
-        redacted_instance.PixelData = redacted_instance.pixel_array.tobytes()
+        if redacted_instance.BitsAllocated == 1:
+            # Each decoded pixel occupies one byte, but DICOM stores one bit.
+            redacted_instance.PixelData = pack_bits(pixels)
+            return redacted_instance
 
-        # If original pixel data is compressed, recompress after redaction
+        redacted_instance.PixelData = pixels.tobytes()
+        if is_ybr_full:
+            # pydicom expands subsampled chroma and interleaves the samples.
+            redacted_instance.PhotometricInterpretation = "YBR_FULL"
+            redacted_instance.PlanarConfiguration = 0
+            if use_raw:
+                redacted_instance.pixel_array_options()
+        elif photometric in ("YBR_ICT", "YBR_RCT"):
+            # JPEG 2000 decoders reverse these color transforms during decoding.
+            redacted_instance.PhotometricInterpretation = "RGB"
+
         if is_compressed or has_image_icon_sequence:
-            # Temporary "fix" to manually set all YBR photometric interp as YBR_FULL
-            if "YBR" in redacted_instance.PhotometricInterpretation:
-                redacted_instance.PhotometricInterpretation = "YBR_FULL"
             redacted_instance = cls._compress_pixel_data(redacted_instance)
 
         return redacted_instance
