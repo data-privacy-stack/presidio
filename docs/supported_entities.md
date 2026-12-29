@@ -128,6 +128,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | NG_NIN     | The Nigerian National Identification Number (NIN) is a unique 11-digit number issued by the National Identity Management Commission (NIMC). | Pattern match, context, and checksum |
 | NG_VEHICLE_REGISTRATION | Nigerian vehicle registration plate number in the current format (2011+): 3 letters (LGA code), 3 digits (serial), 2 letters (year/batch). | Pattern match and context |
 
+### Peru
+| FieldType  | Description                                                                                             | Detection Method                         |
+|------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
+| PE_RUC     | The Peruvian RUC (Registro Único de Contribuyentes) is an 11-digit taxpayer number issued by SUNAT. It starts with 10, 15, 16, 17 or 20 and ends with a modulo-11 check digit. | Pattern match, context and checksum |
+| PE_DNI     | The Peruvian DNI (Documento Nacional de Identidad) is an 8-digit national identity number issued by RENIEC. A bare 8-digit run is a very weak signal, so detection relies on context words. | Pattern match and context |
+
 ### Philippines
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
