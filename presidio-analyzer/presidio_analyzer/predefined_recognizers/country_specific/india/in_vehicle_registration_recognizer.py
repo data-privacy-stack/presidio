@@ -378,13 +378,12 @@ class InVehicleRegistrationRecognizer(PatternRecognizer):
                             district_set = self.state_rto_district_map.get(
                                 first_two_char, ""
                             )
-                            # Some states store single-digit district codes
-                            # ("1".."9") while a modern plate zero-pads them
-                            # ("DL01"); normalise the leading zero so a valid
-                            # padded district still matches.
+                            # Input and district tables can each use either
+                            # form of a single-digit code (e.g. 1 or 01).
                             if dist_code and (
                                 dist_code in district_set
                                 or str(int(dist_code)) in district_set
+                                or dist_code.zfill(2) in district_set
                             ):
                                 is_valid_registration = True
 
