@@ -260,6 +260,13 @@ of the AnalyzerEngine"
     anonymization operator is "replace" for all entities. The replacing value will be the entity type
     e.g.: <PHONE_NUMBER\>
 
+!!! note "`custom` and space-separated entities"
+    With the default `merge_entities_with_spaces=True`, results of the same type
+    separated only by spaces are merged before `custom` runs. A lambda that changes
+    only part of its input, such as `lambda x: "**" + x[2:]`, leaves the rest of
+    the merged span in clear. Pass `merge_entities_with_spaces=False` to
+    `anonymize` in that case.
+
 ### Hash operator with salt for referential integrity
 
 !!! warning "BREAKING CHANGE in Hash Operator"
