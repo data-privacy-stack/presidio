@@ -325,3 +325,26 @@ def test_run_with_stdin_exits_with_one_when_problems_are_found(mocker, problems)
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(1)
+
+
+@pytest.mark.parametrize(
+    ("allow_config", "expected_exit_code", "expected_output"),
+    [("", 0, ""), ("allow: []\n", 1, "stdin 1:1 1.0 EMAIL_ADDRESS")],
+    ids=["inherited", "explicit-empty"],
+)
+def test_run_uses_allow_list_from_extended_config_unless_overridden(
+    allow_config, expected_exit_code, expected_output, tmp_path, monkeypatch, capsys
+):
+    base = tmp_path / "base.yaml"
+    base.write_text("entities: [EMAIL_ADDRESS]\nallow:\n  - john@example.com\n")
+    config_data = f"extends: {base}\nentities: [EMAIL_ADDRESS]\n{allow_config}"
+    monkeypatch.setattr(
+        "sys.argv", ["presidio", "-d", config_data, "-f", "standard", "-"]
+    )
+    monkeypatch.setattr("sys.stdin", StringIO("john@example.com\n"))
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.run()
+
+    assert exc_info.value.code == expected_exit_code
+    assert capsys.readouterr().out.split() == expected_output.split()

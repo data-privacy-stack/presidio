@@ -68,7 +68,7 @@ Configuration file supports the following parameters in a yaml file:
 
 - ignore - list of ignored files/folders/directories based on pattern. It is recommended to ignore `Version Control` files, for example `.git`
 
-- allow - list of tokens that should not be marked as PII.
+- allow - list of tokens that should not be marked as PII. When a config extends another config, it inherits the base list unless it sets `allow` itself.
 
 - threshold - only show problems/findings whose scores are at or above this threshold. Must be a number between 0 and 1.
 
