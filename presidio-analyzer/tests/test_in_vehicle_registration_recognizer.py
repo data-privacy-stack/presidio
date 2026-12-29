@@ -2,6 +2,7 @@ import pytest
 
 from tests import assert_result
 from presidio_analyzer.predefined_recognizers import InVehicleRegistrationRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -28,6 +29,13 @@ def entities():
         # single-digit (DL-01..DL-09, GJ-01..GJ-09) — previously scored 0.5.
         ("DL01CA1234", 1, (0, 10), 1),
         ("GJ09AB1234", 1, (0, 10), 1),
+        # Single-digit input for district codes stored with a leading zero.
+        ("বাহন: AS1AB1234", 1, (6, 15), 1),
+        ("वाहन: AS01AB1234", 1, (6, 16), 1),
+        ("KA1AB1234", 1, (0, 9), 1),
+        ("AS0AB1234", 1, (0, 9), 0.50),
+        ("AS99AB1234", 1, (0, 10), 0.50),
+        ("AS1AB0000", 0, (), ()),
         ("ABNE123456", 0, (), (),),
         ("My Bike's registration number is OD02BA2341 with a lot of text beyond",
          1, (33, 43), 1),
@@ -104,3 +112,23 @@ def test_list_length():
     assert len(InVehicleRegistrationRecognizer.in_vehicle_diplomatic_codes) == 3
     assert len(InVehicleRegistrationRecognizer.in_vehicle_armed_forces_codes) == 11
     assert len(InVehicleRegistrationRecognizer.in_vehicle_foreign_mission_codes) == 41
+
+
+def test_single_digit_district_from_yaml(tmp_path, entities):
+    config = tmp_path / "recognizers.yaml"
+    config.write_text(
+        """supported_languages: [en]
+recognizers:
+  - name: InVehicleRegistrationRecognizer
+    type: predefined
+    enabled: true
+    country_code: in
+    supported_languages: [en]
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=config).create_recognizer_registry()
+    (recognizer,) = registry.get_recognizers(language="en", entities=entities)
+    results = recognizer.analyze("AS1AB1234", entities)
+    assert len(results) == 1
+    assert_result(results[0], entities[0], 0, 9, 1.0)
