@@ -78,6 +78,33 @@ def test_encrypt_then_decrypt_with_partially_overlapping_entities_restores_text(
     assert decrypted.text == text
 
 
+def test_partial_overlap_hash_entities_unaffected_by_unrelated_encrypt_operator():
+    """Only overlapping encrypt pairs are trimmed; see PR #2744 review."""
+    text = "abcdefghijklmnopqrstuvwxyz"
+    results = [
+        RecognizerResult("A", 2, 10, 0.8),
+        RecognizerResult("B", 5, 15, 0.8),
+    ]
+    hash_operators = {
+        "DEFAULT": OperatorConfig("hash", {"salt": "fixed_salt_16bytes!"})
+    }
+    baseline = AnonymizerEngine().anonymize(text, results, hash_operators)
+
+    with_unrelated_encrypt = AnonymizerEngine().anonymize(
+        text,
+        results,
+        {
+            **hash_operators,
+            "CARD": OperatorConfig("encrypt", {"key": "WmZq4t7w!z%C&F)J"}),
+        },
+    )
+
+    assert with_unrelated_encrypt.text == baseline.text
+    assert [item.text for item in with_unrelated_encrypt.items] == [
+        item.text for item in baseline.items
+    ]
+
+
 def test_given_anonymize_with_encrypt_then_text_returned_with_encrypted_content():
     unencrypted_text = "My name is "
     expected_encrypted_text = "Chloë"
