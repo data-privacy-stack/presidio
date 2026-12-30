@@ -31,8 +31,8 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
         self,
         config_path: Optional[str] = None,
         supported_language: str = "en",
-        context: Optional[list] = None,
         name="BasicLangExtractRecognizer",
+        context: Optional[list] = None,
         **kwargs
     ):
         """Initialize Basic LangExtract recognizer.
@@ -40,8 +40,8 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
         :param config_path: Path to configuration file (optional).
         :param supported_language: Language this recognizer supports
             (optional, default: "en").
-        :param context: List of context words
-            (optional, currently not used by LLM recognizers).
+        :param context: Words that raise the score of a nearby result
+            (optional).
         """
         actual_config_path = (
             config_path if config_path else str(self.DEFAULT_CONFIG_PATH)
@@ -54,7 +54,8 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
             extract_params={
                 "extract": DEFAULT_EXTRACT_PARAMS,
                 "language_model": DEFAULT_LANGUAGE_MODEL_PARAMS
-            }
+            },
+            context=context,
         )
 
         model_config: Dict[str, Any] = self.config.get("model", {})

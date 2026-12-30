@@ -38,6 +38,7 @@ class LMRecognizer(RemoteRecognizer, ABC):
         min_score: float = 0.5,
         labels_to_ignore: Optional[List[str]] = None,
         enable_generic_consolidation: bool = True,
+        context: Optional[List[str]] = None,
     ):
         """Initialize LM recognizer.
 
@@ -45,6 +46,7 @@ class LMRecognizer(RemoteRecognizer, ABC):
         :param labels_to_ignore: Entity labels to skip.
         :param enable_generic_consolidation: Consolidate unknown
             entities to GENERIC_PII_ENTITY.
+        :param context: Words that raise the score of a nearby result.
         """
         if not supported_entities:
             raise ValueError(
@@ -56,6 +58,7 @@ class LMRecognizer(RemoteRecognizer, ABC):
             supported_language=supported_language,
             name=name,
             version=version,
+            context=context,
         )
 
         self.model_id = model_id
