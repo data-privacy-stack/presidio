@@ -8,13 +8,14 @@ class InGstinRecognizer(PatternRecognizer):
     Recognizes Indian Goods and Services Tax Identification Number ("GSTIN").
 
     The GSTIN is a 15-character identifier with the following structure:
-    - First 2 digits: State code (01-37)
+    - First 2 digits: State code (01-38, or 97 for Other Territory)
     - Next 10 digits: PAN of the entity
     - 13th digit: Registration number for same PAN in the state
     - 14th digit: 'Z'
     - 15th digit: Checksum
 
     Reference: https://www.gst.gov.in/
+    State codes: https://einvoice1.gst.gov.in/Others/MasterCodes
     This recognizer identifies GSTIN using regex and context words.
 
     :param patterns: List of patterns to be used by this recognizer
@@ -117,9 +118,11 @@ class InGstinRecognizer(PatternRecognizer):
         if len(gstin) != 15:
             return False
 
-        # Check state code (first 2 digits should be 01-37)
+        # Check state code (first 2 digits should be 01-38, or 97)
         state_code = gstin[:2]
-        if not state_code.isdigit() or not (1 <= int(state_code) <= 37):
+        if not state_code.isdigit():
+            return False
+        if not (1 <= int(state_code) <= 38 or int(state_code) == 97):
             return False
 
         # Check PAN format (characters 3-12)
