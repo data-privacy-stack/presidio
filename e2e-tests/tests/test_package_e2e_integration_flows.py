@@ -13,13 +13,26 @@ except ImportError:
     BasicLangExtractRecognizer = None
 
 
+class SingleUseColumn:
+    def __init__(self, rows):
+        self._rows = iter(rows)
+
+    def __iter__(self):
+        return self._rows
+
+
 @pytest.mark.package
-def test_when_anonymizing_a_generator_column_then_rows_stay_in_order():
+@pytest.mark.parametrize(
+    "make_column",
+    [lambda rows: (row for row in rows), SingleUseColumn],
+    ids=["generator", "wrapped-iterator"],
+)
+def test_when_anonymizing_a_single_use_column_then_rows_stay_in_order(make_column):
     nlp = NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
     analyzer = BatchAnalyzerEngine(AnalyzerEngine(nlp_engine=nlp))
     rows = ["Call 212-555-1234", "No number", "Fax 202-555-0123"]
     results = analyzer.analyze_dict(
-        {"notes": (row for row in rows)},
+        {"notes": make_column(rows)},
         language="en",
         entities=["PHONE_NUMBER"],
         batch_size=2,
