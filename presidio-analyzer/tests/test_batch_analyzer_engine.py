@@ -125,6 +125,30 @@ def test_analyze_dict_on_simple_dict(batch_analyzer_engine_simple):
             assert len(reco_res) == 1  # one entity per sentence
 
 
+@pytest.mark.parametrize(
+    "value",
+    [b"name: Bob", bytearray(b"name: Bob"), memoryview(b"name: Bob")],
+)
+def test_analyze_dict_returns_a_binary_value_without_analyzing_it(
+    batch_analyzer_engine_simple, value
+):
+    """A binary value is not a sequence of texts to analyze.
+
+    Iterating it yields one integer per byte, which analyze_iterator accepts
+    as a primitive, so the NLP pipeline ran once per byte and the key came
+    back with one result list per byte.
+    """
+    results = list(
+        batch_analyzer_engine_simple.analyze_dict(
+            input_dict={"blob": value}, language="en"
+        )
+    )
+
+    assert len(results) == 1
+    assert results[0].value == value
+    assert results[0].recognizer_results == []
+
+
 def test_analyzer_dict_on_both_scalars_and_list(batch_analyzer_engine_simple):
     input_dict = {
         "a": "My phone is 054-3332111",

@@ -13,6 +13,10 @@ class BatchAnonymizerEngine:
     :param anonymizer_engine: An instance of the AnonymizerEngine class.
     """
 
+    # Iterating these yields integers, not str, so they must not be treated
+    # as sequences of values to anonymize.
+    BINARY_TYPES = (bytes, bytearray, memoryview)
+
     def __init__(self, anonymizer_engine: Optional[AnonymizerEngine] = None):
         self.anonymizer_engine = anonymizer_engine or AnonymizerEngine()
 
@@ -71,6 +75,13 @@ class BatchAnonymizerEngine:
                     **kwargs,
                 )
                 return_dict[result.key] = resp.text
+
+            elif isinstance(result.value, self.BINARY_TYPES):
+                # Binary values are iterable, but iterating them yields the
+                # integer value of each byte, so the branch below would replace
+                # the value with a list of those numbers. anonymize_list
+                # already returns them unchanged.
+                return_dict[result.key] = result.value
 
             elif isinstance(result.value, collections.abc.Iterable):
                 anonymize_response = self.anonymize_list(

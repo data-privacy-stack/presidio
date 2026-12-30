@@ -126,6 +126,25 @@ def test_anonymize_dict_with_other_value(engine):
     assert anonymize_results == {"id": 123}
 
 
+@pytest.mark.parametrize(
+    "value",
+    [b"name: Bob", bytearray(b"name: Bob"), memoryview(b"name: Bob")],
+)
+def test_anonymize_dict_returns_a_binary_value_unchanged(engine, value):
+    """Binary values are not sequences of texts to anonymize.
+
+    Iterating them yields one integer per byte, which the list branch turned
+    into a list of decimal byte values, destroying the data.
+    """
+    analyzer_results = [
+        DictRecognizerResult(key="blob", value=value, recognizer_results=[])
+    ]
+
+    anonymize_results = engine.anonymize_dict(analyzer_results)
+
+    assert anonymize_results == {"blob": value}
+
+
 def test_given_custom_anonymizer_we_anonymize_dict_correctly(engine, analyzer_results):
     anonymizer_config = OperatorConfig("custom", {"lambda": lambda x: f"<ENTITY: {x}>"})
     anonymize_results = engine.anonymize_dict(
