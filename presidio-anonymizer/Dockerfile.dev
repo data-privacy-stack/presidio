@@ -1,4 +1,6 @@
 # Dockerfile
+#checkov:skip=CKV_DOCKER_2:Dev container doesn't need healthcheck
+#checkov:skip=CKV_DOCKER_3:It's fine for dev containers to run under root.
 FROM python:3.14-slim@sha256:bc389f7dfcb21413e72a28f491985326994795e34d2b86c8ae2f417b4e7818aa
 
 RUN apt-get update \
