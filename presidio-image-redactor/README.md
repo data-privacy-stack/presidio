@@ -149,7 +149,9 @@ ocr_kwargs = {"ocr_threshold": 50}
 engine.redact_from_directory("path/to/your/dicom", output_dir, fill="background", save_bboxes=True, ocr_kwargs=ocr_kwargs)
 ```
 
-The redactor keeps one-bit pixels packed and writes compressed images using RLE Lossless. It expands `YBR_FULL_422` to `YBR_FULL` so masking a pixel can leave its neighbor's color unchanged. For uncompressed 8-bit images, this increases the pixel data from two to three bytes per pixel.
+The redactor normally saves compressed images using RLE Lossless. It writes one-bit images as packed, uncompressed pixels because pydicom's RLE encoder does not support them. A compressed one-bit image may grow in size.
+
+The redactor expands `YBR_FULL_422` to `YBR_FULL` so masking one pixel leaves its neighbor's color unchanged. For uncompressed 8-bit images, this increases the pixel data from two to three bytes per pixel.
 
 See the example notebook for more details and visual confirmation of the output: [docs/samples/python/example_dicom_image_redactor.ipynb](../docs/samples/python/example_dicom_image_redactor.ipynb).
 

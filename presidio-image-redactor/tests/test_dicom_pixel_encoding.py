@@ -1,6 +1,7 @@
 """Round-trip tests for the pixel data written by the DICOM redactor."""
 
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
@@ -8,11 +9,15 @@ import pydicom
 import pytest
 from pydicom.data import get_testdata_file
 from pydicom.dataset import FileDataset, FileMetaDataset
+from pydicom.encaps import encapsulate, encapsulate_extended
 from pydicom.uid import (
     ExplicitVRLittleEndian,
+    JPEG2000Lossless,
     MultiFrameSingleBitSecondaryCaptureImageStorage,
     RLELossless,
     SecondaryCaptureImageStorage,
+    SegmentationStorage,
+    UltrasoundImageStorage,
 )
 
 from presidio_image_redactor import DicomImageRedactorEngine, ImageAnalyzerEngine
@@ -88,6 +93,77 @@ def test_when_pixels_are_one_bit_then_output_is_packed():
     assert result.BitsAllocated == 1
     assert len(result.PixelData) == 512
     np.testing.assert_array_equal(result.pixel_array, pixels)
+
+
+@pytest.mark.parametrize("extended_offsets", [False, True])
+@pytest.mark.parametrize("with_box", [False, True])
+def test_one_bit_jpeg2000_is_saved_as_native_pixels(extended_offsets, with_box):
+    ds = _image(bits=1)
+    ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = SegmentationStorage
+    ds.Modality = "SEG"
+    ds.SegmentationType = "BINARY"
+    ds.file_meta.TransferSyntaxUID = JPEG2000Lossless
+    # A 32x32 square in the center of a 64x64 array of unsigned bytes (0 or 1).
+    # opj_compress -i square.raw -o one_bit_square.j2k -F 64,64,1,1,u
+    frame = Path(__file__).parent / "test_data" / "one_bit_square.j2k"
+    frames = [frame.read_bytes()]
+    if extended_offsets:
+        ds.PixelData, ds.ExtendedOffsetTable, ds.ExtendedOffsetTableLengths = (
+            encapsulate_extended(frames)
+        )
+    else:
+        ds.PixelData = encapsulate(frames)
+    ds["PixelData"].VR = "OB"
+    ds["PixelData"].is_undefined_length = True
+
+    result = _redact_and_reload(ds, with_box)
+
+    assert result.file_meta.TransferSyntaxUID == ExplicitVRLittleEndian
+    assert not result["PixelData"].is_undefined_length
+    assert result.BitsAllocated == 1
+    assert len(result.PixelData) == 512
+    assert "ExtendedOffsetTable" not in result
+    assert "ExtendedOffsetTableLengths" not in result
+    expected = np.zeros((64, 64), dtype=np.uint8)
+    expected[16:48, 16:48] = 1
+    if with_box:
+        expected[:8, :7] = 1
+    np.testing.assert_array_equal(result.pixel_array, expected)
+    assert ds.file_meta.TransferSyntaxUID == JPEG2000Lossless
+    assert ds.BitsAllocated == 1
+    assert ("ExtendedOffsetTable" in ds) == extended_offsets
+
+
+@pytest.mark.parametrize("extended_offsets", [False, True])
+@pytest.mark.parametrize("with_box", [False, True])
+def test_rle_ultrasound_keeps_planar_color_and_valid_offsets(
+    extended_offsets, with_box
+):
+    ds = _image("YBR_FULL")
+    ds.SOPClassUID = ds.file_meta.MediaStorageSOPClassUID = UltrasoundImageStorage
+    ds.Modality = "US"
+    pixels = np.tile(np.array([76, 254, 255], dtype=np.uint8), (64, 64, 1))
+    pixels[-2:, ::2, 1] = 255
+    ds.PixelData = pixels.tobytes()
+    ds.compress(
+        RLELossless, encoding_plugin="pydicom", encapsulate_ext=extended_offsets
+    )
+    ds.PlanarConfiguration = 1
+    before = ds.pixel_array.copy()
+
+    result = _redact_and_reload(ds, with_box)
+
+    assert result.file_meta.TransferSyntaxUID == RLELossless
+    assert result.PhotometricInterpretation == "YBR_FULL"
+    assert result.PlanarConfiguration == 1
+    assert "ExtendedOffsetTable" not in result
+    assert "ExtendedOffsetTableLengths" not in result
+    changed = np.any(result.pixel_array != before, axis=-1)
+    expected = np.zeros((64, 64), dtype=bool)
+    if with_box:
+        expected[:8, :7] = True
+    np.testing.assert_array_equal(changed, expected)
+    assert ("ExtendedOffsetTable" in ds) == extended_offsets
 
 
 @pytest.mark.parametrize("photometric", ["YBR_FULL", "YBR_FULL_422"])

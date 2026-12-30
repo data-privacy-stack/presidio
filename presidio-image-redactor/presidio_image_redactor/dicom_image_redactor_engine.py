@@ -11,6 +11,12 @@ from matplotlib import pyplot as plt  # necessary import for PIL typing # noqa: 
 from PIL import Image, ImageOps
 from presidio_analyzer import PatternRecognizer
 from pydicom.multival import MultiValue
+from pydicom.uid import (
+    ExplicitVRLittleEndian,
+    ImplicitVRLittleEndian,
+    JPEG2000TransferSyntaxes,
+    RLELossless,
+)
 
 from presidio_image_redactor import (
     ImageAnalyzerEngine,  # noqa: F401
@@ -316,24 +322,34 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         return is_greyscale
 
     @staticmethod
+    def _pixel_array(instance: pydicom.dataset.FileDataset) -> np.ndarray:
+        """Decode pixels without changing the input dataset's bit depth."""
+        if (
+            instance.BitsAllocated == 1
+            and instance.file_meta.TransferSyntaxUID in JPEG2000TransferSyntaxes
+            and not hasattr(instance, "pixel_array_options")
+        ):
+            # pydicom 2.x needs a byte per decoded JPEG 2000 sample. Keep
+            # BitsStored at 1 so the decoder returns zeros and ones.
+            instance = deepcopy(instance)
+            instance.BitsAllocated = 8
+        return instance.pixel_array
+
+    @classmethod
     def _rescale_dcm_pixel_array(
-        instance: pydicom.dataset.FileDataset, is_greyscale: bool
+        cls, instance: pydicom.dataset.FileDataset, is_greyscale: bool
     ) -> np.ndarray:
         """Rescale DICOM pixel_array.
 
-        :param instance: A singe DICOM instance.
+        :param instance: A single DICOM instance.
         :param is_greyscale: FALSE if the Photometric Interpretation is RGB.
 
         :return: Rescaled DICOM pixel_array.
         """
         # Normalize contrast
-        if "WindowWidth" in instance:
-            if is_greyscale:
-                image_2d = apply_voi_lut(instance.pixel_array, instance)
-            else:
-                image_2d = instance.pixel_array
-        else:
-            image_2d = instance.pixel_array
+        image_2d = cls._pixel_array(instance)
+        if is_greyscale and "WindowWidth" in instance:
+            image_2d = apply_voi_lut(image_2d, instance)
 
         # Convert to float to avoid overflow or underflow losses.
         image_2d_float = image_2d.astype(float)
@@ -446,7 +462,7 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
         :return: Most or least common pixel value (depending on fill).
         """
         # Crop down to just only look at image corners
-        cropped_array = cls._get_array_corners(instance.pixel_array, crop_ratio)
+        cropped_array = cls._get_array_corners(cls._pixel_array(instance), crop_ratio)
 
         # Get flattened pixel array
         flat_pixel_array = np.array(cropped_array).flatten()
@@ -792,16 +808,18 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
 
         :return: Instance with compressed pixel data.
         """
-        compression_method = pydicom.uid.RLELossless
-
-        # Temporarily change syntax to an "uncompressed" method
-        instance.file_meta.TransferSyntaxUID = pydicom.uid.UID("1.2.840.10008.1.2")
+        # The array is now uncompressed. compress() sets the output syntax.
+        instance.file_meta.TransferSyntaxUID = ImplicitVRLittleEndian
 
         # GDCM pads odd-length frames before encoding, which can abort the
         # process for color images. Use pydicom's RLE encoder for those frames.
         encoder = "pydicom" if len(instance.PixelData) % 2 else "gdcm"
-        instance.compress(compression_method, encoding_plugin=encoder)
-        instance.file_meta.TransferSyntaxUID = compression_method
+        instance.compress(RLELossless, encoding_plugin=encoder)
+
+        # RLE stores the color planes separately. Ultrasound requires this
+        # tag for YBR_FULL (DICOM PS3.3, Table C.8-23).
+        if instance.PhotometricInterpretation == "YBR_FULL":
+            instance.PlanarConfiguration = 1
 
         return instance
 
@@ -875,7 +893,7 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             box_color = cls._set_bbox_color(redacted_instance, fill)
 
         # Apply mask
-        pixels = redacted_instance.pixel_array
+        pixels = cls._pixel_array(redacted_instance)
         for bbox in bounding_boxes_coordinates:
             top = bbox["top"]
             left = bbox["left"]
@@ -883,9 +901,17 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             height = bbox["height"]
             pixels[top : top + height, left : left + width] = box_color
 
+        # Offsets describe the original compressed frames. Let the encoder
+        # generate new tables if needed (DICOM PS3.3, C.7.6.3).
+        redacted_instance.pop("ExtendedOffsetTable", None)
+        redacted_instance.pop("ExtendedOffsetTableLengths", None)
+
         if redacted_instance.BitsAllocated == 1:
-            # Each decoded pixel occupies one byte, but DICOM stores one bit.
+            # pydicom's RLE encoder rejects one-bit samples. Write native bits.
             redacted_instance.PixelData = pack_bits(pixels)
+            if is_compressed:
+                redacted_instance.file_meta.TransferSyntaxUID = ExplicitVRLittleEndian
+                redacted_instance["PixelData"].is_undefined_length = False
             return redacted_instance
 
         redacted_instance.PixelData = pixels.tobytes()
