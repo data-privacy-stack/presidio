@@ -74,11 +74,12 @@ class SpacyNlpEngine(NlpEngine):
 
         self._enable_gpu()
 
-        self.nlp = {}
+        pipelines = {}
         for model in self.models:
             self._validate_model_params(model)
             self._download_spacy_model_if_needed(model["model_name"])
-            self.nlp[model["lang_code"]] = spacy.load(model["model_name"])
+            pipelines[model["lang_code"]] = spacy.load(model["model_name"])
+        self.nlp = pipelines
 
     def _download_spacy_model_if_needed(self, model_name: str) -> None:
         if not (spacy.util.is_package(model_name) or Path(model_name).exists()):

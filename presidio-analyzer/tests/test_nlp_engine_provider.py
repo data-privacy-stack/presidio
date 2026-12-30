@@ -377,6 +377,21 @@ def test_offline_spacy_loads_local_model(tmp_path):
     assert engine.get_supported_languages() == ["en"]
 
 
+def test_failed_offline_load_does_not_publish_partial_pipeline(tmp_path):
+    """A missing second model must leave a new engine unloaded."""
+    spacy.blank("en").to_disk(tmp_path)
+    engine = SpacyNlpEngine(
+        models=[
+            {"lang_code": "en", "model_name": str(tmp_path)},
+            {"lang_code": "fr", "model_name": "missing_test_model"},
+        ],
+        download_if_missing=False,
+    )
+    with pytest.raises(OSError, match="missing_test_model"):
+        engine.load()
+    assert not engine.is_loaded()
+
+
 def test_download_flag_rejects_quoted_false():
     """A string must not silently enable downloads."""
     with pytest.raises(ValueError, match="download_if_missing must be a boolean"):
