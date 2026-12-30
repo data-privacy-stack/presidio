@@ -31,6 +31,14 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
 
     Example: 15070649C103 (canonical example, DRV technical documentation)
 
+    The number is also written in groups separated by single spaces, for example
+    "15 070649 C 103" or "15 070649 C 10 3". The Deutsche Rentenversicherung uses
+    both groupings:
+    https://www.deutsche-rentenversicherung.de/SharedDocs/Glossareintraege/DE/V/versicherungsnummer.html
+    https://www.deutsche-rentenversicherung.de/DRV/DE/Ueber-uns-und-Presse/Presse/Meldungen/2022/220525_versicherungsnummer.html
+    The space can also be a no-break space (U+00A0 or U+202F), which is common in
+    text extracted from PDFs.
+
     Check digit algorithm (VKVV § 4 / Deutsche Rentenversicherung):
         1. Replace the letter at position 9 with its 2-digit ordinal value
            (A=01, B=02, …, Z=26). This yields 12 data digits (positions
@@ -74,6 +82,17 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
             "Rentenversicherungsnummer (Relaxed)",
             r"\b\d{8}[A-Z]\d{3}\b",
             0.3,
+        ),
+        Pattern(
+            "Rentenversicherungsnummer (Grouped with spaces)",
+            r"\b\d{2}[ \u00a0\u202f]"
+            r"(0[1-9]|[12]\d|3[01]|5[1-9]|[67]\d|8[01])"  # day: 01-31 or 51-81
+            r"(0[1-9]|1[0-2])"  # month 01-12
+            r"\d{2}[ \u00a0\u202f]"  # year
+            r"[A-Z][ \u00a0\u202f]"  # surname initial
+            r"\d{2}[ \u00a0\u202f]?"  # serial
+            r"[0-9]\b",  # check digit
+            0.5,
         ),
     ]
 
@@ -123,10 +142,10 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
         so that a relaxed-pattern match with an impossible date cannot
         be promoted to MAX_SCORE by a lucky checksum collision.
 
-        :param pattern_text: the text to validate (12 characters)
+        :param pattern_text: the text to validate (12 characters, spaces ignored)
         :return: True if valid, False if invalid
         """
-        pattern_text = pattern_text.upper().strip()
+        pattern_text = re.sub(r"[ \u00a0\u202f]", "", pattern_text.upper())
 
         if len(pattern_text) != 12:
             return False
