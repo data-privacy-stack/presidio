@@ -45,6 +45,10 @@ class IpRecognizer(PatternRecognizer):
 
     CONTEXT = ["ip", "ipv4", "ipv6"]
 
+    # Logs can pad every octet to three digits, such as 192.168.001.010
+    PADDED_IPV4 = re.compile(r"\b(?=(?:\d{3}\.){0,3}0)\d{3}(?:\.\d{3}){3}\b")
+    PADDED_IPV4_SCORE = 0.3
+
     def __init__(
         self,
         patterns: Optional[List[Pattern]] = None,
@@ -70,10 +74,9 @@ class IpRecognizer(PatternRecognizer):
         :param pattern_text: Text detected as pattern by regex
         :return: True if invalidated
         """
-        # Logs can pad every octet to three digits, but ipaddress rejects leading
-        # zeros. Mixed widths stay rejected, such as the phone number 06.12.34.56.78.
-        unpadded_text = re.sub(
-            r"\b\d{3}(?:\.\d{3}){3}\b",
+        # ipaddress rejects leading zeros. Mixed widths stay rejected, such as the
+        # phone number 06.12.34.56.78.
+        unpadded_text = self.PADDED_IPV4.sub(
             lambda match: ".".join(str(int(octet)) for octet in match[0].split(".")),
             pattern_text,
         )
@@ -81,3 +84,17 @@ class IpRecognizer(PatternRecognizer):
             ipaddress.ip_interface(unpadded_text)
         except ValueError:
             return True
+
+    def _get_match_score(self, pattern: Pattern, pattern_text: str) -> float:
+        """
+        Lower the score of a padded IPv4 address on its own.
+
+        Dotted ID numbers can look the same.
+
+        :param pattern: The pattern that matched
+        :param pattern_text: Text detected as pattern by regex
+        :return: The score of the match
+        """
+        if self.PADDED_IPV4.fullmatch(pattern_text):
+            return min(pattern.score, self.PADDED_IPV4_SCORE)
+        return pattern.score

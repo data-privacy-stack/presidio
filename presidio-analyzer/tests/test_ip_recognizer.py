@@ -1,6 +1,7 @@
 import pytest
 
 from tests import assert_result_within_score_range
+from presidio_analyzer import AnalyzerEngine, Pattern, RecognizerRegistry
 from presidio_analyzer.predefined_recognizers import IpRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
@@ -40,10 +41,13 @@ def assert_results_match(
         # IPv4 tests
         ("microsoft.com 192.168.0.1", 1, ((14, 25),), ((0.6, 0.81),),),
         ("my ip: 192.168.0", 0, (), (),),
-        # Logs can pad every octet to three digits
-        ("client 192.168.001.010", 1, ((7, 22),), ((0.6, 0.81),),),
-        ("route 010.001.002.000/24", 1, ((6, 24),), ((0.6, 0.81),),),
-        ("client ::ffff:192.168.001.010", 1, ((7, 29),), ((0.6, 0.81),),),
+        # Logs can pad every octet to three digits. Dotted IDs look the same, so score low
+        ("client:192.168.001.010", 1, ((7, 22),), ((0.3, 0.3),),),
+        ("route 010.001.002.000/24", 1, ((6, 24),), ((0.6, 0.6),),),
+        ("client 192.168.100.110", 1, ((7, 22),), ((0.6, 0.6),),),
+        ("client ::ffff:192.168.001.010", 1, ((7, 29),), ((0.6, 0.6),),),
+        ("001.100.101.102.10.11.12.13/32", 2, ((0, 15), (16, 30),), ((0.3, 0.3), (0.6, 0.6),),),
+        ("OID 192.168.001.010.5", 1, ((4, 19),), ((0.3, 0.3),),),
         # IPv6 tests
         ("microsoft.com 684D:1111:222:3333:4444:5555:6:77", 1, ((14, 47),), ((0.6, 0.81),),),  # noqa: E501
         ("my ip: 684D:1111:222:3333:4444:5555:6:77", 1, ((7, 40),), ((0.6, 0.81),),),  # noqa: E501
@@ -463,4 +467,27 @@ recognizers:
 
     results = recognizer.analyze("client 192.168.001.010", entities)
 
-    assert [(r.start, r.end) for r in results] == [(7, 22)]
+    assert [(r.start, r.end, r.score) for r in results] == [(7, 22, 0.3)]
+
+
+def test_when_padded_ipv4_then_threshold_needs_context(spacy_nlp_engine):
+    engine = AnalyzerEngine(
+        registry=RecognizerRegistry(recognizers=[IpRecognizer()]),
+        nlp_engine=spacy_nlp_engine,
+    )
+
+    def scores(text):
+        results = engine.analyze(text, language="en", score_threshold=0.5)
+        return [r.score for r in results]
+
+    assert scores("id 012.034.056.078") == []
+    assert scores("my ip is 012.034.056.078") == [pytest.approx(0.65)]
+
+
+def test_when_padded_ipv4_contains_stronger_custom_match_then_both_are_kept(entities):
+    lan = Pattern("LAN", r"10(?:\.\d{1,3}){3}\b", 0.55)
+    recognizer = IpRecognizer(patterns=IpRecognizer.PATTERNS + [lan])
+
+    results = recognizer.analyze("010.100.101.102", entities)
+
+    assert [(r.start, r.end, r.score) for r in results] == [(1, 15, 0.55), (0, 15, 0.3)]
