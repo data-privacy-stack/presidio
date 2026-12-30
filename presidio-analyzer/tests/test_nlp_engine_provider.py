@@ -351,3 +351,33 @@ def test_when_conf_file_does_not_exist_then_fail():
     
     with pytest.raises(ValueError):
         NlpEngineProvider(conf_file=conf_file)
+
+
+def test_offline_yaml_rejects_missing_model(tmp_path, monkeypatch):
+    """A missing model fails locally when downloads are disabled in YAML."""
+    config = tmp_path / "offline.yaml"
+    config.write_text(
+        "nlp_engine_name: spacy\ndownload_if_missing: false\n"
+        "models: [{lang_code: en, model_name: missing_test_model}]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(spacy.cli, "download", lambda _: pytest.fail("Network access"))
+    with pytest.raises(OSError, match="missing_test_model.*Install the model"):
+        NlpEngineProvider(conf_file=config).create_engine()
+
+
+def test_offline_spacy_loads_local_model(tmp_path):
+    """A local model directory works without downloading a package."""
+    spacy.blank("en").to_disk(tmp_path)
+    engine = SpacyNlpEngine(
+        models=[{"lang_code": "en", "model_name": str(tmp_path)}],
+        download_if_missing=False,
+    )
+    engine.load()
+    assert engine.get_supported_languages() == ["en"]
+
+
+def test_download_flag_rejects_quoted_false():
+    """A string must not silently enable downloads."""
+    with pytest.raises(ValueError, match="download_if_missing must be a boolean"):
+        SpacyNlpEngine(download_if_missing="false")

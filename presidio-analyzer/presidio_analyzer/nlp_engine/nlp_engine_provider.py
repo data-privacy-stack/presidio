@@ -121,8 +121,15 @@ class NlpEngineProvider:
                     ner_model_configuration
                 )
 
+            options = {}
+            if nlp_engine_class is SpacyNlpEngine:
+                options["download_if_missing"] = self.nlp_configuration.get(
+                    "download_if_missing", True
+                )
             engine = nlp_engine_class(
-                models=nlp_models, ner_model_configuration=ner_model_configuration
+                models=nlp_models,
+                ner_model_configuration=ner_model_configuration,
+                **options,
             )
 
         engine.load()

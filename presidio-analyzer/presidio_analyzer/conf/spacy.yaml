@@ -1,4 +1,6 @@
 nlp_engine_name: spacy
+# Set to false to require preinstalled models or local paths.
+download_if_missing: true
 models:
   -
     lang_code: en
