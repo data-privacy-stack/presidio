@@ -901,10 +901,12 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             height = bbox["height"]
             pixels[top : top + height, left : left + width] = box_color
 
-        # Offsets describe the original compressed frames. Let the encoder
-        # generate new tables if needed (DICOM PS3.3, C.7.6.3).
+        # Offsets and lengths describe the original compressed frames.
+        # Let the encoder generate new tables if needed (PS3.3, C.7.6.3).
         redacted_instance.pop("ExtendedOffsetTable", None)
         redacted_instance.pop("ExtendedOffsetTableLengths", None)
+        # pydicom 2.3 lacks the EncapsulatedPixelDataValueTotalLength keyword.
+        redacted_instance.pop(0x7FE00003, None)
 
         if redacted_instance.BitsAllocated == 1:
             # pydicom's RLE encoder rejects one-bit samples. Write native bits.

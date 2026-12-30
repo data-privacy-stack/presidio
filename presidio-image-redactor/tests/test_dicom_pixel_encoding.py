@@ -115,6 +115,7 @@ def test_one_bit_jpeg2000_is_saved_as_native_pixels(extended_offsets, with_box):
         ds.PixelData = encapsulate(frames)
     ds["PixelData"].VR = "OB"
     ds["PixelData"].is_undefined_length = True
+    ds.add_new(0x7FE00003, "UV", len(frames[0]))
 
     result = _redact_and_reload(ds, with_box)
 
@@ -124,6 +125,7 @@ def test_one_bit_jpeg2000_is_saved_as_native_pixels(extended_offsets, with_box):
     assert len(result.PixelData) == 512
     assert "ExtendedOffsetTable" not in result
     assert "ExtendedOffsetTableLengths" not in result
+    assert 0x7FE00003 not in result
     expected = np.zeros((64, 64), dtype=np.uint8)
     expected[16:48, 16:48] = 1
     if with_box:
@@ -131,6 +133,7 @@ def test_one_bit_jpeg2000_is_saved_as_native_pixels(extended_offsets, with_box):
     np.testing.assert_array_equal(result.pixel_array, expected)
     assert ds.file_meta.TransferSyntaxUID == JPEG2000Lossless
     assert ds.BitsAllocated == 1
+    assert ds[0x7FE00003].value == len(frames[0])
     assert ("ExtendedOffsetTable" in ds) == extended_offsets
 
 
