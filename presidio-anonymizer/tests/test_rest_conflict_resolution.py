@@ -1,7 +1,16 @@
 """REST coverage for partially overlapping detections."""
 
 import pytest
-from app import create_app
+
+
+@pytest.fixture
+def client():
+    """Use the Flask client when the server extra is installed."""
+    pytest.importorskip("flask")
+    from app import create_app
+
+    return create_app().test_client()
+
 
 TEXT = "abcdefghijklmnopqrstuvwxyz"
 RESULTS = [
@@ -10,9 +19,8 @@ RESULTS = [
 ]
 
 
-def test_remove_intersections_round_trip():
+def test_remove_intersections_round_trip(client):
     """The shared text appears once after decryption."""
-    client = create_app().test_client()
     key = "0123456789abcdef"
     encrypted = client.post(
         "/anonymize",
@@ -36,14 +44,18 @@ def test_remove_intersections_round_trip():
     assert decrypted.json["text"] == TEXT
 
 
-def test_default_preserves_partial_overlap():
+@pytest.mark.parametrize(
+    "options", [{}, {"conflict_resolution": "merge_similar_or_contained"}]
+)
+def test_default_preserves_partial_overlap(client, options):
     """The default continues to operate on both original spans."""
-    response = create_app().test_client().post(
+    response = client.post(
         "/anonymize",
         json={
             "text": TEXT,
             "analyzer_results": RESULTS,
             "anonymizers": {"DEFAULT": {"type": "keep"}},
+            **options,
         },
     )
     assert response.status_code == 200
@@ -51,9 +63,9 @@ def test_default_preserves_partial_overlap():
 
 
 @pytest.mark.parametrize("value", ["unknown", None, False, []])
-def test_invalid_conflict_resolution(value):
+def test_invalid_conflict_resolution(client, value):
     """An invalid strategy returns a client error."""
-    response = create_app().test_client().post(
+    response = client.post(
         "/anonymize",
         json={"text": TEXT, "analyzer_results": RESULTS, "conflict_resolution": value},
     )
