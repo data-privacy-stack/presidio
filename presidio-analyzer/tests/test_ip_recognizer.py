@@ -484,6 +484,30 @@ def test_when_padded_ipv4_then_threshold_needs_context(spacy_nlp_engine):
     assert scores("my ip is 012.034.056.078") == [pytest.approx(0.65)]
 
 
+@pytest.mark.parametrize(
+    "text, is_capped",
+    [
+        ("192.168.001.010", True),
+        ("192.168.100.110", False),
+        ("010.001.002.000/24", False),
+        ("::ffff:192.168.001.010", False),
+    ],
+)
+def test_when_padded_ipv4_is_capped_then_explanation_says_so(
+    text, is_capped, spacy_nlp_engine
+):
+    engine = AnalyzerEngine(
+        registry=RecognizerRegistry(recognizers=[IpRecognizer()]),
+        nlp_engine=spacy_nlp_engine,
+    )
+
+    (result,) = engine.analyze(text, language="en", return_decision_process=True)
+
+    explanation = result.analysis_explanation
+    assert explanation.original_score == (0.3 if is_capped else 0.6)
+    assert ("capped at 0.3" in explanation.textual_explanation) is is_capped
+
+
 def test_when_padded_ipv4_contains_stronger_custom_match_then_both_are_kept(entities):
     lan = Pattern("LAN", r"10(?:\.\d{1,3}){3}\b", 0.55)
     recognizer = IpRecognizer(patterns=IpRecognizer.PATTERNS + [lan])

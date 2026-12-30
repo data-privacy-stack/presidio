@@ -1,8 +1,11 @@
 import ipaddress
 import re
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer import Pattern, PatternRecognizer, RecognizerResult
+
+if TYPE_CHECKING:
+    from presidio_analyzer.nlp_engine import NlpArtifacts
 
 
 class IpRecognizer(PatternRecognizer):
@@ -66,6 +69,32 @@ class IpRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def analyze(
+        self,
+        text: str,
+        entities: List[str],
+        nlp_artifacts: Optional["NlpArtifacts"] = None,
+        regex_flags: Optional[int] = None,
+    ) -> List[RecognizerResult]:
+        """
+        Analyze text and note in the explanation why a padded address scores low.
+
+        :param text: Text to be analyzed
+        :param entities: Entities this recognizer can detect
+        :param nlp_artifacts: Output values from the NLP engine
+        :param regex_flags: regex flags to be used in regex matching
+        :return: The IP addresses found
+        """
+        results = super().analyze(text, entities, nlp_artifacts, regex_flags)
+        for result in results:
+            if self.PADDED_IPV4.fullmatch(text[result.start : result.end]):
+                result.analysis_explanation.append_textual_explanation_line(
+                    "Pattern score is capped at "
+                    f"{self.PADDED_IPV4_SCORE} for zero-padded IPv4 addresses, "
+                    "which can look like dotted ID numbers."
+                )
+        return results
 
     def invalidate_result(self, pattern_text: str) -> bool:
         """
