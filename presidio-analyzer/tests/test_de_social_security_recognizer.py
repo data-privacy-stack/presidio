@@ -53,6 +53,14 @@ def entities():
         ("15 070649 c 103", 1, ((0, 15),)),
         ("Versicherungsnummer 15 070649 C 103, Berlin", 1, ((20, 35),)),
         ("15 070649 C 103 und 65 070803 A 019", 2, ((0, 15), (20, 35))),
+        # No-break spaces, common in text extracted from PDFs
+        ("15\u00a0070649\u00a0C\u00a0103", 1, ((0, 15),)),
+        ("15\u00a0070649\u00a0C\u00a010\u00a03", 1, ((0, 16),)),
+        ("15\u202f070649\u202fC\u202f103", 1, ((0, 15),)),
+        ("15\u202f070649\u202fC\u202f10\u202f3", 1, ((0, 16),)),
+        ("15 070649\u00a0C\u202f103", 1, ((0, 15),)),
+        ("15\u00a0070649\u00a0C\u00a0104", 0, ()),
+        ("15\u202f071349\u202fC\u202f103", 0, ()),
         # Grouped but invalid: check digit, month, day
         ("15 070649 C 104", 0, ()),
         ("15 071349 C 103", 0, ()),
@@ -98,6 +106,9 @@ def test_when_all_de_social_security_numbers_then_succeed(
         ("15 070649 C 103", True),
         ("15 070649 C 10 3", True),
         ("15 070649 C 104", False),
+        ("15\u00a0070649\u00a0C\u00a0103", True),
+        ("15\u202f070649\u202fC\u202f10\u202f3", True),
+        ("15\u00a0070649\u00a0C\u00a0104", False),
         # Wrong check digit
         ("15070649C100", False),
         ("65070803A012", False),

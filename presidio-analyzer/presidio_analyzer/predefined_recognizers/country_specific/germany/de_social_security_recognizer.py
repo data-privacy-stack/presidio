@@ -36,6 +36,8 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
     both groupings:
     https://www.deutsche-rentenversicherung.de/SharedDocs/Glossareintraege/DE/V/versicherungsnummer.html
     https://www.deutsche-rentenversicherung.de/DRV/DE/Ueber-uns-und-Presse/Presse/Meldungen/2022/220525_versicherungsnummer.html
+    The space can also be a no-break space (U+00A0 or U+202F), which is common in
+    text extracted from PDFs.
 
     Check digit algorithm (VKVV § 4 / Deutsche Rentenversicherung):
         1. Replace the letter at position 9 with its 2-digit ordinal value
@@ -83,12 +85,12 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
         ),
         Pattern(
             "Rentenversicherungsnummer (Grouped with spaces)",
-            r"\b\d{2} "
+            r"\b\d{2}[ \u00a0\u202f]"
             r"(0[1-9]|[12]\d|3[01]|5[1-9]|[67]\d|8[01])"  # day: 01-31 or 51-81
             r"(0[1-9]|1[0-2])"  # month 01-12
-            r"\d{2} "  # year
-            r"[A-Z] "  # surname initial
-            r"\d{2} ?"  # serial
+            r"\d{2}[ \u00a0\u202f]"  # year
+            r"[A-Z][ \u00a0\u202f]"  # surname initial
+            r"\d{2}[ \u00a0\u202f]?"  # serial
             r"[0-9]\b",  # check digit
             0.5,
         ),
@@ -143,7 +145,7 @@ class DeSocialSecurityRecognizer(PatternRecognizer):
         :param pattern_text: the text to validate (12 characters, spaces ignored)
         :return: True if valid, False if invalid
         """
-        pattern_text = pattern_text.upper().replace(" ", "")
+        pattern_text = re.sub(r"[ \u00a0\u202f]", "", pattern_text.upper())
 
         if len(pattern_text) != 12:
             return False
