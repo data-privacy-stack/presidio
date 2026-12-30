@@ -127,12 +127,12 @@ def test_given_anonymize_called_with_custom_then_bad_request_error_returned():
 def test_given_anonymizers_called_then_expected_anonymizers_list_returned():
     response_status, response_content = anonymizers()
 
-    expected_response = """
-        ["hash", "mask", "redact", "replace", "encrypt", "custom"]
-    """
-
     assert response_status == 200
-    assert equal_json_strings(expected_response, response_content)
+    operators = set(json.loads(response_content))
+    operators.discard("surrogate_ahds")  # Optional Azure integration
+    assert operators == {
+        "hash", "mask", "redact", "replace", "encrypt", "custom", "keep", "date_shift"
+    }
 
 
 @pytest.mark.api

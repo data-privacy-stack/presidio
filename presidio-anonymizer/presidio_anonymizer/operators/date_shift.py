@@ -29,7 +29,12 @@ def _shift(text: str, delta: timedelta, day_first: bool) -> str:
 
     if "/" in text:
         pattern = "%d/%m/%Y" if day_first else "%m/%d/%Y"
-        return (datetime.strptime(text, pattern) + delta).strftime(pattern)
+        shifted = datetime.strptime(text, pattern) + delta
+        first, second = (
+            (shifted.day, shifted.month) if day_first else (shifted.month, shifted.day)
+        )
+        left, right, _ = text.split("/")
+        return f"{first:0{len(left)}d}/{second:0{len(right)}d}/{shifted.year:04d}"
 
     if "," in text:
         shifted = datetime.strptime(text, "%b %d, %Y") + delta
