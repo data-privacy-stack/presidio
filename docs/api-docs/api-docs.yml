@@ -445,6 +445,13 @@ components:
           type: string
           description: "The text to anonymize"
           example: "hello world, my name is Jane Doe. My number is: 034453334"
+        conflict_resolution:
+          type: string
+          enum: [merge_similar_or_contained, remove_intersections]
+          default: merge_similar_or_contained
+          description: >-
+            Use remove_intersections to trim partially overlapping results before
+            encryption so shared characters are encrypted only once.
         anonymizers:
           description: "Object where the key is DEFAULT or the ENTITY_TYPE and the value is the anonymizer definition"
           type: object

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request
 from presidio_anonymizer import AnonymizerEngine, DeanonymizeEngine
-from presidio_anonymizer.entities import InvalidParamError
+from presidio_anonymizer.entities import ConflictResolutionStrategy, InvalidParamError
 from presidio_anonymizer.services.app_entities_convertor import AppEntitiesConvertor
 from werkzeug.exceptions import BadRequest, HTTPException
 
@@ -60,10 +60,24 @@ class Server:
             analyzer_results = AppEntitiesConvertor.analyzer_results_from_json(
                 content.get("analyzer_results")
             )
+            try:
+                strategy = ConflictResolutionStrategy(
+                    content.get(
+                        "conflict_resolution",
+                        ConflictResolutionStrategy.MERGE_SIMILAR_OR_CONTAINED.value,
+                    )
+                )
+            except ValueError as exc:
+                raise BadRequest(
+                    "conflict_resolution must be merge_similar_or_contained "
+                    "or remove_intersections"
+                ) from exc
+
             anoymizer_result = self.anonymizer.anonymize(
                 text=content.get("text", ""),
                 analyzer_results=analyzer_results,
                 operators=anonymizers_config,
+                conflict_resolution=strategy,
             )
             return Response(anoymizer_result.to_json(), mimetype="application/json")
 

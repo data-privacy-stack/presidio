@@ -334,6 +334,16 @@ anonymization scenarios:
     I'm <PERSON><LOCATION>.
     ```
 
+### Encrypting partially overlapping results
+
+If two different entity types partially overlap, encrypting both full spans
+can duplicate the shared text on decryption. To process each character once,
+pass `conflict_resolution=ConflictResolutionStrategy.REMOVE_INTERSECTIONS` to
+`AnonymizerEngine.anonymize`. Import the enum from `presidio_anonymizer.entities`.
+For `POST /anonymize`, set `"conflict_resolution": "remove_intersections"`
+at the top level of the request. This trims the lower-scored result where the
+two overlap. For equal scores, the earlier result keeps the shared portion.
+
 ### Additional examples for overlapping PII scenarios
 
 Text:
