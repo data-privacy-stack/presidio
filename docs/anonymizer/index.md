@@ -98,6 +98,7 @@ see [Installing Presidio](../installation.md).
     payload example:
     {
     "text": "hello world, my name is Jane Doe. My number is: 034453334",
+    "merge_entities_with_spaces": true,
     "anonymizers": {
         "PHONE_NUMBER": {
             "type": "mask",
@@ -132,6 +133,12 @@ see [Installing Presidio](../installation.md).
             "entity_type": "PHONE_NUMBER"
         }
     ]}
+
+    `merge_entities_with_spaces` is optional and defaults to `true`: adjacent
+    results of the same type separated only by spaces are anonymized as one
+    result. Set it to `false` to anonymize each result separately. Operators
+    that transform only part of their span, such as `mask`, are never merged,
+    as the rest of the merged span would be left in clear.
 
     Deanonymize:
     
@@ -252,6 +259,13 @@ of the AnalyzerEngine"
     When performing anonymization, if anonymizers map is empty or "DEFAULT" key is not stated, the default
     anonymization operator is "replace" for all entities. The replacing value will be the entity type
     e.g.: <PHONE_NUMBER\>
+
+!!! note "`custom` and space-separated entities"
+    With the default `merge_entities_with_spaces=True`, results of the same type
+    separated only by spaces are merged before `custom` runs. A lambda that changes
+    only part of its input, such as `lambda x: "**" + x[2:]`, leaves the rest of
+    the merged span in clear. Pass `merge_entities_with_spaces=False` to
+    `anonymize` in that case.
 
 ### Hash operator with salt for referential integrity
 
