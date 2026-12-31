@@ -109,6 +109,47 @@ def test_spacy_stanza_english(stanza_pipeline):
     assert reloaded_nlp.config.to_str() == nlp.config.to_str()
 
 
+def test_load_pipeline_without_stanza_raises_import_error(monkeypatch):
+    from presidio_analyzer.nlp_engine import stanza_nlp_engine
+
+    monkeypatch.setattr(stanza_nlp_engine, "stanza", None)
+    with pytest.raises(ImportError, match=r"presidio-analyzer\[stanza\]"):
+        load_pipeline("en")
+
+
+def test_stanza_nlp_engine_load_without_stanza_raises_import_error(monkeypatch):
+    from presidio_analyzer.nlp_engine import stanza_nlp_engine
+
+    monkeypatch.setattr(stanza_nlp_engine, "stanza", None)
+    engine = stanza_nlp_engine.StanzaNlpEngine(
+        models=[{"lang_code": "en", "model_name": "en"}]
+    )
+    with pytest.raises(ImportError, match=r"presidio-analyzer\[stanza\]"):
+        engine.load()
+
+
+def test_tokenizer_from_config_without_stanza_raises_import_error(monkeypatch):
+    from spacy import blank
+
+    from presidio_analyzer.nlp_engine import stanza_nlp_engine
+
+    monkeypatch.setattr(stanza_nlp_engine, "stanza", None)
+    # Same tokenizer config load_pipeline writes, as spaCy reads it back from
+    # a saved pipeline's config.cfg without going through load_pipeline.
+    config = {
+        "nlp": {
+            "tokenizer": {
+                "@tokenizers": "PipelineAsTokenizer.v1",
+                "lang": "en",
+                "processors": {},
+                "kwargs": {},
+            }
+        }
+    }
+    with pytest.raises(ImportError, match=r"presidio-analyzer\[stanza\]"):
+        blank("en", config=config)
+
+
 class StanzaPipelineStub:
     """Stands in for a stanza.Pipeline that returns an already-processed document."""
 
