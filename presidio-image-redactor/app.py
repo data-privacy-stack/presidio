@@ -6,13 +6,13 @@ import os
 from io import BytesIO
 
 from flask import Flask, Response, jsonify, request
-from PIL import Image
 from presidio_image_redactor import ImageRedactorEngine
 from presidio_image_redactor.entities import InvalidParamError
 from presidio_image_redactor.entities.api_request_convertor import (
     color_fill_string_to_value,
     get_json_data,
     image_to_byte_array,
+    open_image,
 )
 
 DEFAULT_PORT = "3000"
@@ -50,7 +50,7 @@ class Server:
             params = get_json_data(request.form.get("data"))
             color_fill = color_fill_string_to_value(params)
             if request.get_json(silent=True) and "image" in request.json:
-                im = Image.open(BytesIO(base64.b64decode(request.json.get("image"))))
+                im = open_image(BytesIO(base64.b64decode(request.json.get("image"))))
                 analyzer_entities = request.json.get("analyzer_entities")
                 redacted_image = self.engine.redact(
                     im, color_fill, entities=analyzer_entities
@@ -61,7 +61,7 @@ class Server:
                 )
 
             elif request.files and "image" in request.files:
-                im = Image.open(request.files.get("image"))
+                im = open_image(request.files.get("image"))
                 redacted_image = self.engine.redact(im, color_fill, score_threshold=0.4)
                 img_byte_arr = image_to_byte_array(redacted_image, im.format)
                 return Response(img_byte_arr, mimetype="application/octet-stream")
