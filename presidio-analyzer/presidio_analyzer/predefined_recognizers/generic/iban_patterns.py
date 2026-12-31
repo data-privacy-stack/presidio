@@ -36,8 +36,8 @@ regex_per_country = {
     "AD": "(AD)" + CK + N4 + N4 + C4 + C4 + C4,
     # Austria (16n) ATkk bbbb bccc cccc cccc
     "AT": "(AT)" + CK + N4 + N4 + N4 + N4,
-    # Azerbaijan    (4c,20n) AZkk bbbb cccc cccc cccc cccc cccc
-    "AZ": "(AZ)" + CK + C4 + N4 + N4 + N4 + N4 + N4,
+    # Azerbaijan    (4c,20c) AZkk bbbb cccc cccc cccc cccc cccc
+    "AZ": "(AZ)" + CK + C4 + C4 + C4 + C4 + C4 + C4,
     # Bahrain   (4a,14c)    BHkk bbbb cccc cccc cccc cc
     "BH": "(BH)" + CK + A4 + C4 + C4 + C4 + C2,
     # Belarus (4c, 4n, 16c)   BYkk bbbb aaaa cccc cccc cccc cccc
@@ -60,8 +60,8 @@ regex_per_country = {
     "CZ": "(CZ)" + CK + N4 + N4 + N4 + N4 + N4,
     # Denmark   (14n)   DKkk bbbb cccc cccc cc
     "DK": "(DK)" + CK + N4 + N4 + N4 + N2,
-    # Dominican Republic    (4a,20n)    DOkk bbbb cccc cccc cccc cccc cccc
-    "DO": "(DO)" + CK + A4 + N4 + N4 + N4 + N4 + N4,
+    # Dominican Republic    (4c,20n)    DOkk bbbb cccc cccc cccc cccc cccc
+    "DO": "(DO)" + CK + C4 + N4 + N4 + N4 + N4 + N4,
     # EAt Timor    (19n) TLkk bbbc cccc cccc cccc cxx
     "TL": "(TL)" + CK + N4 + N4 + N4 + N4 + N3,
     # Estonia   (16n) EEkk bbss cccc cccc cccx
@@ -94,8 +94,8 @@ regex_per_country = {
     "IL": "(IL)" + CK + N4 + N4 + N4 + N4 + N3,
     # Italy (1a,10n,12c)  ITkk xbbb bbss sssc cccc cccc ccc
     "IT": "(IT)" + CK + A + N3 + N4 + N3 + C + C3 + C + C4 + C3,
-    # Jordan    (4a,22n)  JOkk bbbb ssss cccc cccc cccc cccc cc
-    "JO": "(JO)" + CK + A4 + N4 + N4 + N4 + N4 + N4 + N2,
+    # Jordan    (4a,4n,18c)  JOkk bbbb ssss cccc cccc cccc cccc cc
+    "JO": "(JO)" + CK + A4 + N4 + C4 + C4 + C4 + C4 + C2,
     # Kazakhstan    (3n,13c)  KZkk bbbc cccc cccc cccc
     "KZ": "(KZ)" + CK + N3 + C + C4 + C4 + C4,
     # Kosovo    (4n,10n,2n)   XKkk bbbb cccc cccc cccc
@@ -130,10 +130,10 @@ regex_per_country = {
     "MK": "(MK)" + CK + N3 + C + C4 + C4 + C + N2,
     # Norway    (11n) NOkk bbbb cccc ccx
     "NO": "(NO)" + CK + N4 + N4 + N3,
-    # Pakistan  (4c,16n)  PKkk bbbb cccc cccc cccc cccc
-    "PK": "(PK)" + CK + C4 + N4 + N4 + N4 + N4,
-    # Palestinian territories   (4c,21n)  PSkk bbbb xxxx xxxx xccc cccc cccc c
-    "PS": "(PS)" + CK + C4 + N4 + N4 + N4 + N4 + N,
+    # Pakistan  (4c,16c)  PKkk bbbb cccc cccc cccc cccc
+    "PK": "(PK)" + CK + C4 + C4 + C4 + C4 + C4,
+    # Palestinian territories   (4c,21c)  PSkk bbbb xxxx xxxx xccc cccc cccc c
+    "PS": "(PS)" + CK + C4 + C4 + C4 + C4 + C4 + C4 + C,
     # Poland    (24n) PLkk bbbs sssx cccc cccc cccc cccc
     "PL": "(PL)" + CK + N4 + N4 + N4 + N4 + N4 + N4,
     # Portugal  (21n) PTkk bbbb ssss cccc cccc cccx x
