@@ -73,23 +73,25 @@ class UrlRecognizer(PatternRecognizer):
             "(?i)" + _NOT_EMAIL_DOMAIN + BASE_URL_REGEX + _TLD_BOUNDARY,
             0.5,
         ),
+        # The quotes are matched with lookarounds so they delimit the URL
+        # without becoming part of the detected span.
         Pattern(
             "Quoted URL",
-            r'(?i)["\'](https?://'
+            r'(?i)(?<=["\'])(https?://'
             + _USERINFO
             + BASE_URL_REGEX
             + _DOMAIN_USERINFO
             + _TLD_BOUNDARY
-            + r')["\']',
+            + r')(?=["\'])',
             0.6,
         ),
         Pattern(
             "Quoted Non-schema URL",
-            r'(?i)["\']('
+            r'(?i)(?<=["\'])('
             + _NOT_EMAIL_DOMAIN
             + BASE_URL_REGEX
             + _TLD_BOUNDARY
-            + r')["\']',
+            + r')(?=["\'])',
             0.5,
         ),
     ]

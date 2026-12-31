@@ -32,8 +32,12 @@ def entities():
         ("https://www.microsoft.com/store/abc/", 1, ((0, 36),), 0.6,),
         ("microsoft.com", 1, ((0, 13),), 0.5,),
         ("my domains: microsoft.com google.co.il", 2, ((12, 25), (26, 38),), 0.5),
-        ('"https://presidio.dataprivacystack.org/"', 1, ((0, 40),), 0.6),
-        ("'https://presidio.dataprivacystack.org/'", 1, ((0, 40),), 0.6),
+        # Quoted URLs: the surrounding quotes are not part of the URL
+        ('"https://presidio.dataprivacystack.org/"', 1, ((1, 39),), 0.6),
+        ("'https://presidio.dataprivacystack.org/'", 1, ((1, 39),), 0.6),
+        ('"www.example.com"', 1, ((1, 16),), 0.5),
+        ('{"website": "https://example.com/profile/42"}', 1, ((13, 43),), 0.6),
+        ("<a href='https://example.com/profile/42'>profile</a>", 1, ((9, 39),), 0.6),
         # Email domains are not URLs
         ("user@example.com", 0, (), 0),
         ("mailto:user@example.com", 0, (), 0),
@@ -50,13 +54,13 @@ def entities():
         ("a_b.example.com", 1, ((2, 15),), 0.5),
         # Scheme userinfo is part of the URL, credentials included
         ("https://user:pass@example.com/path", 1, ((0, 34),), 0.6),
-        ('"https://user:pass@example.com/path"', 1, ((0, 36),), 0.6),
+        ('"https://user:pass@example.com/path"', 1, ((1, 35),), 0.6),
         ("ftp://user@example.com", 1, ((11, 22),), 0.5),
         ("https://example.com/@user", 1, ((0, 25),), 0.6),
         # Domain-like userinfo is part of the URL, not left behind
         ("http://example.com@evil.com", 1, ((0, 27),), 0.6),
         ("https://example.com@evil.com/path", 1, ((0, 33),), 0.6),
-        ('"http://example.com@evil.com"', 1, ((0, 29),), 0.6),
+        ('"http://example.com@evil.com"', 1, ((1, 28),), 0.6),
         # Bare domains, ports, trailing punctuation
         ("example.com:8080", 1, ((0, 11),), 0.5),
         ("Visit example.com.", 1, ((6, 17),), 0.5),
