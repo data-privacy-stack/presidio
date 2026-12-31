@@ -35,6 +35,7 @@ class AnonymizerEngine(EngineBase):
             ConflictResolutionStrategy.MERGE_SIMILAR_OR_CONTAINED
         ),
         merge_entities_with_spaces: bool = True,
+        bidi_isolate: bool = False,
     ) -> EngineResult:
         """Anonymize method to anonymize the given text.
 
@@ -46,6 +47,11 @@ class AnonymizerEngine(EngineBase):
         received from the analyzer
         :param conflict_resolution: The configuration designed to handle conflicts
         among entities
+        :param bidi_isolate: When True, wrap each replacement in U+2068 and U+2069
+        so a token keeps its own direction inside right-to-left text. The default
+        is False, which leaves the output unchanged. The keep operator and
+        empty replacements, such as redact, are not wrapped.
+        Result spans include the isolates.
         :return: the anonymized text and a list of information about the
         anonymized entities.
 
@@ -110,6 +116,7 @@ class AnonymizerEngine(EngineBase):
             pii_entities=merged_results,
             operators_metadata=operators,
             operator_type=OperatorType.Anonymize,
+            bidi_isolate=bidi_isolate,
         )
 
     def add_anonymizer(self, anonymizer_cls: Type[Operator]) -> None:
