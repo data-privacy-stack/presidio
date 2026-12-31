@@ -47,6 +47,7 @@ from .country_specific.india import (
 
 # India recognizers
 from .country_specific.india.in_aadhaar_recognizer import InAadhaarRecognizer
+from .country_specific.india.in_abha_recognizer import InAbhaRecognizer
 from .country_specific.india.in_gstin_recognizer import InGstinRecognizer
 from .country_specific.india.in_pan_recognizer import InPanRecognizer
 from .country_specific.india.in_passport_recognizer import InPassportRecognizer
@@ -275,6 +276,7 @@ __all__ = [
     "PhUmidRecognizer",
     "AzureAILanguageRecognizer",
     "InAadhaarRecognizer",
+    "InAbhaRecognizer",
     "InGstinRecognizer",
     "InVehicleRegistrationRecognizer",
     "SgUenRecognizer",
