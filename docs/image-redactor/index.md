@@ -149,6 +149,12 @@ Python script example can be found under:
     engine.redact_from_directory("path/to/your/dicom", output_dir, fill="background", save_bboxes=True, ocr_kwargs=ocr_kwargs)
     ```
 
+The redactor normally saves compressed images using RLE Lossless. It removes the original compressed length and lets the encoder rebuild frame offsets as needed.
+
+One-bit images are saved as packed, uncompressed pixels because pydicom's RLE encoder does not support them. This can increase the size of a previously compressed file.
+
+The redactor expands `YBR_FULL_422` to `YBR_FULL` so masking one pixel leaves its neighbor's color unchanged. For uncompressed 8-bit images, this increases the pixel data from two to three bytes per pixel.
+
 ## Getting started using the document intelligence OCR engine
 
 Presidio offers two engines for OCR based PII removal. The first is the default engine which uses Tesseract OCR. The second is the Document Intelligence OCR engine which uses Azure's Document Intelligence service, which requires an Azure subscription. The following sections describe how to setup and use the Document Intelligence OCR engine.
