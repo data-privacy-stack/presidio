@@ -108,9 +108,10 @@ The recognizer list comprises of both the predefined and custom recognizers, for
   - `patterns`: a list of objects of type `Pattern` that contains a name, score and regex that define matching patterns.
   - `enabled`: enables or disables the recognizer.
   - `supported_entity`: the detected entity associated by the recognizer.
+  - `context`: context words. If `supported_languages` lists several languages, set the words for each language there instead.
   - `deny_list`: A list of words to detect, in case the recognizer uses a predefined list of words.
   - `deny_list_score`: confidence score for a term identified using a deny-list. If omitted, defaults to `1.0` (previously this silently defaulted to `0.0` when loaded through `RecognizerRegistryProvider`, which caused deny-list matches to be filtered out by any positive `score_threshold`).
-  - `score_thresholds`: optional score thresholds for this recognizer. Use `default` as the recognizer-wide threshold and entity names for overrides. Note that supplying `analyzer_engine.analyze(score_threshold=...)` bypasses recognizer-level thresholds for that request. The precedence is: Presidio Analyzer analyzer.analyze(score_threshold=...) > an entity specific threshold > a recognizer default threshold (`default`) > the Presidio Analyzer `default_score_threshold`.
+  - `score_thresholds`: optional score thresholds for this recognizer. Use `default` as the recognizer-wide threshold and entity names for overrides. If omitted, the recognizer keeps the thresholds it defines itself; `{}` clears them. Note that supplying `analyzer_engine.analyze(score_threshold=...)` bypasses recognizer-level thresholds for that request. The precedence is: Presidio Analyzer analyzer.analyze(score_threshold=...) > an entity specific threshold > a recognizer default threshold (`default`) > the Presidio Analyzer `default_score_threshold`.
   - `text_chunker`: configures how long texts are split for NER recognizers (`GLiNERRecognizer`, `HuggingFaceNerRecognizer`). Accepts a dict with `chunker_type` and params. Available types: `character` (default) and `tokenizer` (uses the model's tokenizer for accurate token-based splitting). Example:
 
     ```yaml
@@ -124,6 +125,10 @@ The recognizer list comprises of both the predefined and custom recognizers, for
         # explicitly only if you account for those special tokens yourself.
         overlap_tokens: 32
     ```
+
+!!! note "A configuration that loads no recognizers"
+
+    If none of the configured recognizers is loaded, for example because they are all disabled, `AnalyzerEngine` loads its default recognizers instead, and a deprecation warning says so. A future version will raise an error.
 
 !!! tip "Configuration Tip: Agglutinative languages (e.g., Korean)"
 

@@ -5,6 +5,8 @@ import re
 from pathlib import Path
 from typing import List
 from inspect import signature
+from presidio_analyzer import PatternRecognizer
+from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import RecognizerConfigurationLoader
@@ -562,3 +564,147 @@ def test_recognizer_registry_config_rejects_invalid_supported_countries():
             recognizers=COUNTRY_FILTER_RECOGNIZERS,
             supported_countries=["  "],
         )
+
+
+class ThresholdDefaultsRecognizer(PatternRecognizer):
+    """Sets its own score threshold, which YAML can keep, replace or clear."""
+
+    def __init__(self, name=None, supported_language="en", context=None):
+        super().__init__(
+            supported_entity="TICKET",
+            name=name,
+            supported_language=supported_language,
+            context=context,
+            deny_list=["TCK-1"],
+        )
+        self.score_thresholds = {"TICKET": 0.7}
+
+
+@pytest.mark.parametrize(
+    "overrides, expected",
+    [
+        ({}, {"TICKET": 0.7}),
+        ({"score_thresholds": {"TICKET": 0.4}}, {"TICKET": 0.4}),
+        ({"score_thresholds": {}}, {}),
+        ({"score_thresholds": None}, {}),
+    ],
+    ids=["omitted", "mapping", "empty", "null"],
+)
+def test_omitted_score_thresholds_keep_the_recognizers_own(overrides, expected):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [{"name": "ThresholdDefaultsRecognizer", **overrides}],
+        }
+    ).create_recognizer_registry()
+
+    assert [r.score_thresholds for r in registry.recognizers] == [expected]
+
+
+@pytest.mark.parametrize(
+    "languages",
+    [["en"], [{"language": "en"}]],
+    ids=["language_codes", "language_mappings"],
+)
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"name": "CreditCardRecognizer"},
+        {
+            "name": "Zip",
+            "supported_entity": "ZIP",
+            "patterns": [{"name": "zip", "regex": r"\d{5}", "score": 0.3}],
+        },
+    ],
+    ids=["predefined", "custom"],
+)
+def test_entry_context_reaches_a_recognizer_that_lists_its_language(entry, languages):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [
+                {**entry, "supported_languages": languages, "context": ["zeta"]}
+            ],
+        }
+    ).create_recognizer_registry()
+
+    assert [r.context for r in registry.recognizers] == [["zeta"]]
+
+
+def test_empty_context_of_a_language_turns_off_the_context_words():
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [
+                {
+                    "name": "Titles",
+                    "supported_entity": "TITLE",
+                    "deny_list": ["Dr."],
+                    "supported_languages": [{"language": "en", "context": []}],
+                    "context": ["zeta"],
+                }
+            ],
+        }
+    ).create_recognizer_registry()
+
+    assert registry.recognizers[0].context == []
+
+
+@pytest.mark.parametrize(
+    "recognizers, expected_entities",
+    [
+        (["SpacyRecognizer"], ["LOCATION", "PATIENT_NAME"]),
+        (
+            ["SpacyRecognizer", {"name": "SpacyRecognizer", "type": "predefined"}],
+            SpacyRecognizer().supported_entities,
+        ),
+    ],
+    ids=["bare_name", "bare_name_and_mapping"],
+)
+def test_bare_nlp_recognizer_name_stands_for_the_nlp_engines_recognizer(
+    recognizers, expected_entities
+):
+    """The bare name isn't a second recognizer, and keeps the engine's entities."""
+    nlp_engine = NlpEngineProvider(
+        nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+            "ner_model_configuration": {
+                "model_to_presidio_entity_mapping": {
+                    "PERSON": "PATIENT_NAME",
+                    "GPE": "LOCATION",
+                }
+            },
+        }
+    ).create_engine()
+
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": recognizers,
+        },
+        nlp_engine=nlp_engine,
+    ).create_recognizer_registry()
+
+    assert [sorted(r.supported_entities) for r in registry.recognizers] == [
+        sorted(expected_entities)
+    ]
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [
+        {"recognizers": [{"name": "CreditCardRecognizer", "enabled": False}]},
+        {"recognizers": ["UsSsnRecognizer"], "supported_countries": ["uk"]},
+    ],
+    ids=["all_disabled", "country_filtered"],
+)
+def test_configuration_that_loads_no_recognizers_warns(configuration):
+    provider = RecognizerRegistryProvider(
+        registry_configuration={"supported_languages": ["en"], **configuration}
+    )
+
+    with pytest.warns(DeprecationWarning, match="loads no recognizers"):
+        registry = provider.create_recognizer_registry()
+
+    assert registry.recognizers == []

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from collections.abc import ItemsView
 from pathlib import Path
 from typing import (
@@ -124,31 +125,31 @@ class RecognizerListLoader:
         :param recognizer_conf: The aforementioned recognizer.
         :return: The list of recognizers in the supported languages.
         """
+        context = RecognizerListLoader._get_recognizer_context(
+            recognizer=recognizer_conf
+        )
         if (
             isinstance(recognizer_conf, str)
             or "supported_languages" not in recognizer_conf
             or recognizer_conf["supported_languages"] is None
         ):
             return [
-                {
-                    "supported_language": language,
-                    "context": RecognizerListLoader._get_recognizer_context(
-                        recognizer=recognizer_conf
-                    ),
-                }
+                {"supported_language": language, "context": context}
                 for language in supported_languages
             ]
 
         if isinstance(recognizer_conf["supported_languages"][0], str):
             return [
-                {"supported_language": language, "context": None}
+                {"supported_language": language, "context": context}
                 for language in recognizer_conf["supported_languages"]
             ]
 
         return [
             {
                 "supported_language": language["language"],
-                "context": language.get("context", None),
+                "context": context
+                if language.get("context") is None
+                else language["context"],
             }
             for language in recognizer_conf["supported_languages"]
         ]
@@ -403,8 +404,15 @@ class RecognizerListLoader:
                     recognizer_cls.__name__,
                 )
 
-        # 1. Normalize: convert plural -> singular when only singular is reachable.
-        if entity_singular_reachable and not entity_plural_reachable:
+        # 1. Normalize: convert plural -> singular for a class that takes one entity.
+        # Its own signature decides, even when a parent it forwards to takes a list.
+        declares_one_entity = (
+            RecognizerListLoader.SUPPORTED_ENTITY in params
+            and not accepts_supported_entities
+        )
+        if entity_singular_reachable and (
+            declares_one_entity or not entity_plural_reachable
+        ):
             if RecognizerListLoader.SUPPORTED_ENTITIES in kwargs:
                 supported_entities = kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITIES)
 
@@ -439,6 +447,30 @@ class RecognizerListLoader:
             kwargs.pop(RecognizerListLoader.SUPPORTED_ENTITY, None)
 
         return kwargs
+
+    @staticmethod
+    def _create_recognizer(
+        recognizer_cls: Type[EntityRecognizer], kwargs: Dict[str, Any]
+    ) -> EntityRecognizer:
+        """Create a recognizer, whose class can set its entity itself.
+
+        The signature of a class that forwards ``**kwargs`` doesn't show whether it
+        passes a ``supported_entity`` of its own to its parent. If it does, Python
+        rejects a second one, so the class's own entity is kept.
+        """
+        key = RecognizerListLoader.SUPPORTED_ENTITY
+        try:
+            return recognizer_cls(**kwargs)
+        except TypeError as error:
+            declared = key in inspect.signature(recognizer_cls).parameters
+            if declared or not re.search(f"multiple values for .*'{key}'", str(error)):
+                raise
+        logger.warning(
+            "%s sets '%s' itself; ignoring the value from its configuration.",
+            recognizer_cls.__name__,
+            key,
+        )
+        return recognizer_cls(**{k: v for k, v in kwargs.items() if k != key})
 
     @staticmethod
     def get(
@@ -521,7 +553,9 @@ class RecognizerListLoader:
                         new_conf, language_conf, recognizer_cls
                     )
 
-                    recognizer = recognizer_cls(**kwargs)
+                    recognizer = RecognizerListLoader._create_recognizer(
+                        recognizer_cls, kwargs
+                    )
                     if has_score_thresholds:
                         recognizer.score_thresholds = score_thresholds
                     recognizer_instances.append(recognizer)

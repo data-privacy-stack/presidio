@@ -85,6 +85,18 @@ class RecognizerRegistryProvider:
         supported_countries = self.configuration.get("supported_countries")
         global_regex_flags = self.configuration.get("global_regex_flags")
         recognizers_conf = self.configuration.get("recognizers")
+        if self.nlp_engine is not None:
+            # A bare NLP recognizer name (``- SpacyRecognizer``) stands for the NLP
+            # engine's own recognizer, which is added below with its entities.
+            recognizers_conf = [
+                conf
+                for conf in recognizers_conf
+                if not isinstance(conf, str)
+                or not issubclass(
+                    RecognizerListLoader.get_existing_recognizer_cls(conf),
+                    SpacyRecognizer,
+                )
+            ]
         recognizers = RecognizerListLoader.get(
             recognizers_conf,
             supported_languages,
@@ -104,6 +116,16 @@ class RecognizerRegistryProvider:
             global_regex_flags=global_regex_flags,
         )
         registry.validate_nlp_engine_compatibility(self.nlp_engine)
+        if not registry.recognizers:
+            message = (
+                "The recognizer registry configuration loads no recognizers. "
+                "AnalyzerEngine fills an empty registry with its default "
+                "recognizers, so the configuration's 'recognizers', "
+                "'supported_countries' and 'enabled' settings won't apply. A future "
+                "version will raise an error instead."
+            )
+            warnings.warn(message, DeprecationWarning, stacklevel=2)
+            logger.warning(message)
 
         return registry
 
