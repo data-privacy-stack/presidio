@@ -4,7 +4,8 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Dict, Iterator, List, Optional, Union
 
-from pandas import DataFrame
+from pandas import DataFrame, isna
+from pandas.api.types import is_scalar
 from presidio_analyzer import (
     AnalyzerEngine,
     BatchAnalyzerEngine,
@@ -27,12 +28,13 @@ class AnalysisBuilder(ABC):
         analyzer: Optional[AnalyzerEngine] = None,
         analyzer_score_threshold: Optional[float] = None,
         n_process: int = 1,
-        batch_size: int = 1
+        batch_size: int = 1,
     ) -> None:
         """Initialize the configuration generator.
 
         :param analyzer: AnalyzerEngine instance
-        :param analyzer_score_threshold: threshold for filtering out results
+        :param analyzer_score_threshold: threshold for filtering out results.
+        If set, it also overrides the thresholds of a given analyzer
         :param batch_size: Batch size to process in a single iteration
         :param n_process: Number of processors to use. Defaults to `1`
         """
@@ -45,6 +47,9 @@ class AnalysisBuilder(ABC):
             else analyzer
         )
         self.batch_analyzer = BatchAnalyzerEngine(analyzer_engine=self.analyzer)
+        # An engine created here already has the threshold as its default. An
+        # explicit value per call would bypass recognizer-level thresholds.
+        self._score_threshold = None if analyzer is None else analyzer_score_threshold
         self.n_process = n_process
         self.batch_size = batch_size
 
@@ -105,7 +110,8 @@ class JsonAnalysisBuilder(AnalysisBuilder):
             input_dict=data,
             language=language,
             n_process=self.n_process,
-            batch_size=self.batch_size
+            batch_size=self.batch_size,
+            score_threshold=self._score_threshold,
         )
 
         key_recognizer_result_map = self._generate_analysis_from_results_json(
@@ -253,14 +259,30 @@ class PandasAnalysisBuilder(TabularAnalysisBuilder):
         for column in df.columns:
             logger.debug(f"Finding most common PII entity for column {column}")
             analyzer_results = self.batch_analyzer.analyze_iterator(
-                [val for val in df[column]],
+                [self._to_analyzable(val) for val in df[column]],
                 language=language,
                 n_process=self.n_process,
-                batch_size=self.batch_size
+                batch_size=self.batch_size,
+                score_threshold=self._score_threshold,
             )
             column_analyzer_results_map[column] = analyzer_results
 
         return column_analyzer_results_map
+
+    @staticmethod
+    def _to_analyzable(value):
+        """
+        Convert a scalar cell to a type that the batch analyzer accepts.
+
+        :param value: A dataframe cell.
+        :return: None for a missing value, a string for any other non-primitive
+        scalar, and the value itself otherwise.
+        """
+        if value is None or type(value) in (int, float, bool, str):
+            return value
+        if not is_scalar(value):
+            return value
+        return None if isna(value) else str(value)
 
     def _find_entity_based_on_strategy(
         self,
