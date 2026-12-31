@@ -1,6 +1,7 @@
 import pytest
 
 from presidio_analyzer.predefined_recognizers.generic.phone_recognizer import PhoneRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from tests import assert_result, assert_result_with_textual_explanation
 
 
@@ -157,3 +158,85 @@ def test_get_supported_entities():
     configured_phone_recognizer = PhoneRecognizer(supported_entity=entity_name)
     configured_supported_entities = configured_phone_recognizer.get_supported_entities()
     assert configured_supported_entities == [entity_name]
+
+
+@pytest.mark.parametrize(
+    "settings, expected",
+    [
+        ({}, []),
+        ({"supported_regions": ["ES"]}, ["912 345 678"]),
+        ({"supported_regions": ["es"]}, ["912 345 678"]),
+    ],
+    ids=["default_regions", "spain", "lower_case"],
+)
+def test_configured_regions_find_their_national_numbers(settings, expected):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [{"name": "PhoneRecognizer", **settings}],
+        }
+    ).create_recognizer_registry()
+    text = "Call 912 345 678"
+
+    results = registry.recognizers[0].analyze(text, ["PHONE_NUMBER"])
+
+    assert [text[result.start : result.end] for result in results] == expected
+
+
+@pytest.mark.parametrize(
+    "name, leniency, text, expected",
+    [
+        ("PhoneRecognizer", 1, "Call 212-055-1234", [("PHONE_NUMBER", 5, 17, 0.4)]),
+        ("PhoneRecognizer", 2, "Call 212-055-1234", []),
+        ("ZaMobileNumberRecognizer", 1, "Call 089 123 4567", []),
+        (
+            "ZaMobileNumberRecognizer",
+            0,
+            "Call 089 123 4567",
+            [("ZA_MOBILE_NUMBER", 5, 17, 0.4)],
+        ),
+        ("ZaTelephoneNumberRecognizer", 1, "Call 11 123 4567", []),
+        (
+            "ZaTelephoneNumberRecognizer",
+            0,
+            "Call 11 123 4567",
+            [("ZA_TELEPHONE_NUMBER", 5, 16, 0.4)],
+        ),
+    ],
+)
+def test_leniency_from_yaml_applies(name, leniency, text, expected):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [{"name": name, "leniency": leniency}],
+        }
+    ).create_recognizer_registry()
+    recognizer = registry.recognizers[0]
+
+    results = recognizer.analyze(text, recognizer.supported_entities)
+
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == expected
+
+
+@pytest.mark.parametrize(
+    "settings, problem",
+    [
+        ({"supported_regions": ["SP"]}, "['SP'] aren't phone regions"),
+        ({"supported_regions": []}, "should have at least 1 item"),
+        ({"leniency": 4}, "leniency: Input should be less than or equal to 3"),
+    ],
+    ids=["unknown_region", "no_regions", "leniency"],
+)
+def test_invalid_phone_settings_warn_and_keep_the_defaults(settings, problem):
+    with pytest.warns(DeprecationWarning) as warnings:
+        registry = RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "recognizers": [{"name": "PhoneRecognizer", **settings}],
+            }
+        ).create_recognizer_registry()
+
+    assert problem in str(warnings[0].message)
+    recognizer = registry.recognizers[0]
+    assert recognizer.supported_regions == PhoneRecognizer.DEFAULT_SUPPORTED_REGIONS
+    assert recognizer.leniency == 1

@@ -7,6 +7,9 @@ from typing import Any, Dict, List, Optional, Union
 
 from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.input_validation import ConfigurationValidator
+from presidio_analyzer.input_validation.yaml_recognizer_models import (
+    report_configuration_problem,
+)
 from presidio_analyzer.nlp_engine import NlpEngine, NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistry
@@ -117,15 +120,13 @@ class RecognizerRegistryProvider:
         )
         registry.validate_nlp_engine_compatibility(self.nlp_engine)
         if not registry.recognizers:
-            message = (
+            report_configuration_problem(
                 "The recognizer registry configuration loads no recognizers. "
                 "AnalyzerEngine fills an empty registry with its default "
                 "recognizers, so the configuration's 'recognizers', "
-                "'supported_countries' and 'enabled' settings won't apply. A future "
-                "version will raise an error instead."
+                "'supported_countries' and 'enabled' settings won't apply.",
+                strict=self.configuration.get("strict", False),
             )
-            warnings.warn(message, DeprecationWarning, stacklevel=2)
-            logger.warning(message)
 
         return registry
 

@@ -2,15 +2,20 @@
 
 import pytest
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List
+from typing import TYPE_CHECKING, Iterable, List, Optional
 from inspect import signature
-from presidio_analyzer import PatternRecognizer
+from presidio_analyzer import LocalRecognizer, PatternRecognizer
+from presidio_analyzer.input_validation import RecognizerRegistryConfig
 from presidio_analyzer.nlp_engine import NlpEngineProvider
 from presidio_analyzer.predefined_recognizers import SpacyRecognizer
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import RecognizerConfigurationLoader
 from presidio_analyzer import RecognizerRegistry
+
+if TYPE_CHECKING:
+    from decimal import Decimal
 
 
 def assert_default_configuration(
@@ -708,3 +713,248 @@ def test_configuration_that_loads_no_recognizers_warns(configuration):
         registry = provider.create_recognizer_registry()
 
     assert registry.recognizers == []
+
+    strict_provider = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "strict": True,
+            **configuration,
+        }
+    )
+    with pytest.raises(ValueError, match="loads no recognizers"):
+        strict_provider.create_recognizer_registry()
+
+
+LIMIT = "date_time_digit_length_limit"
+
+
+class Client:
+    """Something that a YAML file can't create."""
+
+
+@dataclass
+class Options:
+    """Something that a YAML file can express as a mapping."""
+
+    size: int = 1
+
+
+@dataclass
+class BrokenOptions:
+    """Its type hint can't be resolved."""
+
+    size: "Missing" = 1  # noqa: F821
+
+
+class SettingsRecognizer(PatternRecognizer):
+    """Stands for any recognizer whose constructor has parameters of its own."""
+
+    def __init__(
+        self,
+        limit: int = 3,
+        words: Iterable[str] = (),
+        options: Optional[Options] = None,
+        # A YAML file can't set these, and they mustn't affect the others.
+        client: Optional[Client] = None,
+        broken: Optional[BrokenOptions] = None,
+        model_config: Optional[str] = None,
+        _private: Optional[str] = None,
+        **kwargs,
+    ):
+        super().__init__(supported_entity="TICKET", deny_list=["TCK-1"], **kwargs)
+        self.limit = limit
+        self.words = words
+        self.options = options
+
+
+class UnresolvedHintRecognizer(PatternRecognizer):
+    """A type hint of its names a class that is imported for type checkers only."""
+
+    def __init__(self, limit: "int" = 3, scale: "Decimal" = 1, **kwargs):  # noqa: F821
+        super().__init__(supported_entity="TICKET", deny_list=["TCK-1"], **kwargs)
+        self.limit = limit
+        self.scale = scale
+
+
+class FixedRecognizer(LocalRecognizer):
+    """Takes neither entities nor context words, like the LangExtract recognizers."""
+
+    def __init__(self, supported_language="en", name=None):
+        super().__init__(["TICKET"], name=name, supported_language=supported_language)
+
+    def load(self):
+        pass
+
+    def analyze(self, text, entities, nlp_artifacts=None):
+        return []
+
+
+def _load_recognizer(entry, **configuration):
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [entry],
+            **configuration,
+        }
+    ).create_recognizer_registry()
+    return registry.recognizers[0]
+
+
+def test_entry_sets_the_parameters_of_the_recognizers_constructor():
+    """Its own ones, and those of the parent that it forwards **kwargs to."""
+    registry = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en", "es"],
+            "recognizers": [
+                {
+                    "name": "SettingsRecognizer",
+                    "limit": 5,
+                    "words": ["a"],
+                    "options": {"size": 2},
+                    "version": "2.0",
+                }
+            ],
+        }
+    ).create_recognizer_registry()
+
+    assert [
+        (r.limit, r.words, r.options, r.version) for r in registry.recognizers
+    ] == [(5, ["a"], Options(size=2), "2.0")] * 2
+
+
+@pytest.mark.parametrize("settings, limit", [({}, 8), ({LIMIT: None}, None)])
+def test_dumped_configuration_loads_the_same_recognizer(settings, limit):
+    """An omitted setting isn't dumped as null, which would replace its default."""
+    entry = {"name": "SpacyRecognizer", "supported_language": "en", **settings}
+    configuration = RecognizerRegistryConfig(recognizers=[entry])
+
+    dumped = configuration.model_dump()["recognizers"][0]
+    recognizer = _load_recognizer(dumped, strict=True)
+
+    assert recognizer.date_time_digit_length_limit == limit
+
+
+def test_null_reaches_a_setting_that_accepts_it():
+    recognizer = _load_recognizer({"name": "SpacyRecognizer", LIMIT: None})
+
+    assert recognizer.date_time_digit_length_limit is None
+
+
+@pytest.mark.parametrize("value, scale", [(2, 2), (None, 1)])
+def test_setting_with_an_unresolved_type_hint_reaches_the_recognizer(value, scale):
+    """Except for a null, since the constructor may not expect it."""
+    recognizer = _load_recognizer({"name": "UnresolvedHintRecognizer", "scale": value})
+
+    assert recognizer.scale == scale
+
+
+@pytest.mark.parametrize(
+    "entry, problem",
+    [
+        (
+            {"name": "SettingsRecognizer", "limitt": 5},
+            "SettingsRecognizer entry 'SettingsRecognizer' doesn't take 'limitt' (did "
+            "you mean 'limit'?). Accepted keys: class_name, context,",
+        ),
+        ({"name": "SettingsRecognizer", "client": "x"}, "doesn't take 'client'"),
+        ({"name": "SettingsRecognizer", "limit": "many"}, "limit: Input should be a"),
+        ({"name": "SettingsRecognizer", "limit": None}, "limit: Input should be a"),
+        (
+            {"name": "UnresolvedHintRecognizer", "limit": "many"},
+            "limit: Input should be a",
+        ),
+        (
+            # YAML reads NO, the code of Norway, as false.
+            {"name": "PhoneRecognizer", "supported_regions": ["SE", False]},
+            "supported_regions.1: Input should be a valid string",
+        ),
+        ({"name": "UsSsnRecognizer", "country_code": "uk"}, "Input should be 'us'"),
+        (
+            {"name": "SpacyRecognizer", "supported_entity": "PERSON"},
+            "doesn't take 'supported_entity' (did you mean 'supported_entities'?)",
+        ),
+        (
+            {"name": "SpacyRecognizer", "suported_entity": "PERSON"},
+            "doesn't take 'suported_entity' (did you mean 'supported_entities'?)",
+        ),
+        (
+            {
+                "name": "FixedRecognizer",
+                "supported_languages": [{"language": "en", "context": ["ticket"]}],
+            },
+            "doesn't take 'context'",
+        ),
+        (
+            {"name": "FixedRecognizer", "supported_entities": ["OTHER"]},
+            "doesn't take 'supported_entities'",
+        ),
+        (
+            # Without the default pairs, the checksum would fail on "4111 1111 …".
+            {"name": "CreditCardRecognizer", "replacement_pairs": [["-", ""]]},
+            "doesn't take 'replacement_pairs'",
+        ),
+        (
+            {
+                "name": "Cards",
+                "class_name": "CreditCardRecognizer",
+                "supported_entity": "CARD",
+                "deny_list": ["1"],
+            },
+            "Custom recognizer entry 'Cards' doesn't take 'class_name'",
+        ),
+    ],
+    ids=[
+        "typo",
+        "object",
+        "invalid_value",
+        "null",
+        "beside_an_unresolved_hint",
+        "invalid_item",
+        "other_country",
+        "one_entity",
+        "typo_of_one_entity",
+        "context_of_a_language",
+        "own_entities",
+        "pattern",
+        "custom",
+    ],
+)
+def test_entry_problem_warns_and_is_rejected_in_a_strict_configuration(entry, problem):
+    with pytest.warns(DeprecationWarning, match=re.escape(problem)):
+        recognizer = _load_recognizer(entry)
+    assert getattr(recognizer, "limit", 3) == 3
+
+    with pytest.raises(ValueError) as error:
+        _load_recognizer(entry, strict=True)
+    assert problem in str(error.value.__cause__)
+
+
+def test_invalid_setting_of_a_remote_recognizer_is_always_rejected():
+    """Its key would otherwise go to the endpoint of the environment variables."""
+    entry = {
+        "name": "AzureAILanguageRecognizer",
+        "azure_ai_key": "key",
+        "azure_ai_endpoint": 5,
+    }
+
+    with pytest.raises(ValueError) as error:
+        _load_recognizer(entry)
+
+    assert "azure_ai_endpoint: Input should be a" in str(error.value.__cause__)
+
+
+def test_strict_configuration_rejects_options_outside_the_blocks():
+    """Without strict, GLiNERRecognizer passes them on and warns about them."""
+    with pytest.raises(ValueError) as error:
+        _load_recognizer({"name": "GLiNERRecognizer", "revision": "a"}, strict=True)
+
+    assert "doesn't take 'revision'" in str(error.value.__cause__)
+
+
+def test_misspelled_recognizer_class_is_rejected():
+    with pytest.raises(ValueError) as error:
+        _load_recognizer({"name": "PhoneRecogniser"})
+
+    assert "Predefined recognizer 'PhoneRecogniser' not found" in str(
+        error.value.__cause__
+    )

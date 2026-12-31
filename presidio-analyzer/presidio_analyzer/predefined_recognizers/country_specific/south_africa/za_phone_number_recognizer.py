@@ -6,6 +6,7 @@ from phonenumbers import PhoneNumberType
 from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.nlp_engine import NlpArtifacts
 from presidio_analyzer.predefined_recognizers.generic.phone_recognizer import (
+    Leniency,
     PhoneRecognizer,
 )
 
@@ -71,7 +72,7 @@ class ZaPhoneNumberRecognizer(PhoneRecognizer):
         target_classification: LineClassification,
         context: Optional[List[str]] = None,
         supported_language: str = "en",
-        leniency: Optional[int] = 1,
+        leniency: Leniency = 1,
         name: Optional[str] = None,
     ):
         self.target_classification = target_classification
@@ -152,7 +153,7 @@ class ZaMobileNumberRecognizer(ZaPhoneNumberRecognizer):
         context: Optional[List[str]] = None,
         supported_language: str = "en",
         supported_entity: str = "ZA_MOBILE_NUMBER",
-        leniency: Optional[int] = 1,
+        leniency: Leniency = 1,
         name: Optional[str] = None,
     ):
         super().__init__(
@@ -184,7 +185,7 @@ class ZaTelephoneNumberRecognizer(ZaPhoneNumberRecognizer):
         context: Optional[List[str]] = None,
         supported_language: str = "en",
         supported_entity: str = "ZA_TELEPHONE_NUMBER",
-        leniency: Optional[int] = 1,
+        leniency: Leniency = 1,
         name: Optional[str] = None,
     ):
         super().__init__(
