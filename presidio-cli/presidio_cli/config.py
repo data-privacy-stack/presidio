@@ -127,6 +127,8 @@ class PresidioCLIConfig(object):
                 self.extend(base)
             except Exception as e:
                 raise PresidioCLIConfigError("invalid config: %s" % e)
+            if "threshold" not in conf:
+                self.threshold = base.threshold
 
         if "ignore" in conf:
             if not isinstance(conf["ignore"], str):

@@ -288,6 +288,27 @@ def test_run_accepts_explicit_zero_threshold(mocker):
     ec.assert_called_once_with(0)
 
 
+@pytest.mark.parametrize(
+    ("threshold_config", "expected_exit_code", "expected_output"),
+    [("", 0, ""), ("threshold: 0.0\n", 1, "stdin 1:1 0.5 URL")],
+    ids=["inherited", "explicit-zero"],
+)
+def test_run_uses_threshold_from_extended_config_unless_overridden(
+    threshold_config, expected_exit_code, expected_output, monkeypatch, capsys
+):
+    config_data = f"extends: limited\nentities: [URL]\n{threshold_config}"
+    monkeypatch.setattr(
+        "sys.argv", ["presidio", "-d", config_data, "-f", "standard", "-"]
+    )
+    monkeypatch.setattr("sys.stdin", StringIO("example.com\n"))
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.run()
+
+    assert exc_info.value.code == expected_exit_code
+    assert capsys.readouterr().out.split() == expected_output.split()
+
+
 @pytest.mark.parametrize("value", ["-0.1", "1.1", "not-a-number"])
 def test_threshold_value_rejects_invalid_values(value):
     with pytest.raises(argparse.ArgumentTypeError):
