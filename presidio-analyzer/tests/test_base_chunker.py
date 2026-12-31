@@ -1,4 +1,6 @@
 """Tests for BaseTextChunker methods."""
+import re
+
 import pytest
 
 from presidio_analyzer import RecognizerResult
@@ -124,6 +126,25 @@ class TestDeduplicateOverlappingEntities:
         assert text[result[0].start : result[0].end] == "John Smith"
         assert result[0].score == 0.8
 
+    def test_entity_cut_by_two_chunk_edges_is_kept_whole(self):
+        """Pieces cut by a trailing and a leading edge yield to the whole span."""
+        chunker = CharacterBasedTextChunker()
+        text = "sent to Mary Ann Lee on Monday"
+        predictions = [
+            RecognizerResult(entity_type="PERSON", start=8, end=12, score=0.96),
+            RecognizerResult(entity_type="PERSON", start=17, end=20, score=0.97),
+            RecognizerResult(entity_type="PERSON", start=8, end=20, score=0.88),
+        ]
+
+        result = chunker.deduplicate_overlapping_entities(
+            predictions,
+            at_chunk_edge=[(False, True), (True, False), (False, False)],
+        )
+
+        assert [(text[r.start : r.end], r.score) for r in result] == [
+            ("Mary Ann Lee", 0.88)
+        ]
+
     def test_lower_score_containing_span_does_not_replace_kept(self):
         """A low-score span containing the kept one must not take its place."""
         chunker = CharacterBasedTextChunker()
@@ -230,3 +251,38 @@ class TestPredictWithChunkingEdgeCases:
 
         assert result == []
         assert call_count == 0, "predict_func should not be called for empty text"
+
+
+class TestChunkingMatchesWholeText:
+    """Chunked prediction must match a single pass over the whole text."""
+
+    @pytest.mark.parametrize("chunk_size", range(30, 75))
+    def test_every_chunk_size_finds_the_same_entities(self, chunk_size):
+        """Entities shorter than the overlap are found whole at any chunk size.
+
+        Shorter matches get a higher score, so a name cut by a chunk edge
+        would win the score-based deduplication if edges were not handled.
+        """
+        chunker = CharacterBasedTextChunker(chunk_size=chunk_size, chunk_overlap=25)
+        text = (
+            "The report from John Smith was sent to Mary Ann Lee on Monday and "
+            "the reply from Alice Wong arrived after the call with Bob Stone, "
+            "then John Smith asked Mary Ann Lee to forward it to Alice Wong."
+        )
+        name = re.compile(r"[A-Z][a-z]+(?: [A-Z][a-z]+)*")
+
+        def predict_func(chunk):
+            return [
+                RecognizerResult(
+                    entity_type="PERSON",
+                    start=m.start(),
+                    end=m.end(),
+                    score=1.0 - 0.01 * len(m.group()),
+                )
+                for m in name.finditer(chunk)
+            ]
+
+        expected = [text[r.start : r.end] for r in predict_func(text)]
+        result = chunker.predict_with_chunking(text, predict_func)
+
+        assert [text[r.start : r.end] for r in result] == expected
