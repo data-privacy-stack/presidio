@@ -1,7 +1,7 @@
 import argparse
 import os
 import pytest
-from io import StringIO
+from io import BytesIO, TextIOWrapper
 from presidio_analyzer import RecognizerResult
 from presidio_cli import cli
 from presidio_cli.analyzer import PIIProblem
@@ -309,7 +309,7 @@ def test_run_with_stdin(mocker):
     mocker.patch("presidio_cli.cli.find_files_recursively", return_value=[])
     mocker.patch("presidio_cli.cli.analyze", return_value=[])
     mocker.patch("argparse.ArgumentParser.parse_args", return_value=mocked_args)
-    mocker.patch("sys.stdin", StringIO("Example input"))
+    mocker.patch("sys.stdin", TextIOWrapper(BytesIO(b"Example input")))
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(0)
@@ -321,7 +321,36 @@ def test_run_with_stdin_exits_with_one_when_problems_are_found(mocker, problems)
     mocker.patch("presidio_cli.cli.find_files_recursively", return_value=[])
     mocker.patch("presidio_cli.cli.analyze", return_value=problems)
     mocker.patch("argparse.ArgumentParser.parse_args", return_value=mocked_args)
-    mocker.patch("sys.stdin", StringIO("Example input"))
+    mocker.patch("sys.stdin", TextIOWrapper(BytesIO(b"Example input")))
     ec = mocker.patch("sys.exit")
     cli.run()
     ec.assert_called_once_with(1)
+
+
+@pytest.mark.parametrize(
+    ("content", "position"),
+    [
+        ("José john@example.com".encode("utf-8"), "1:6"),
+        ("Ángel john@example.com".encode("utf-8"), "1:7"),
+        ("हिन्दी john@example.com".encode("utf-8"), "1:8"),
+        ("日本 john@example.com".encode("utf-8"), "1:4"),
+        # Not valid UTF-8: the scan continues and positions are kept
+        ("José john@example.com".encode("cp1252"), "1:6"),
+    ],
+)
+def test_run_reads_stdin_as_utf8(monkeypatch, capsys, content, position):
+    monkeypatch.setattr("sys.argv", ["presidio", "-f", "standard", "-"])
+    # Windows uses a legacy encoding such as cp1252 for piped input
+    stdin = TextIOWrapper(BytesIO(content), encoding="cp1252", errors="surrogateescape")
+    monkeypatch.setattr("sys.stdin", stdin)
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.run()
+
+    emails = [
+        line.split()[0]
+        for line in capsys.readouterr().out.splitlines()
+        if line.endswith("EMAIL_ADDRESS")
+    ]
+    assert exit_info.value.code == 1
+    assert emails == [position]
