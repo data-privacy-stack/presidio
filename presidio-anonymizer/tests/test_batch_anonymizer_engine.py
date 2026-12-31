@@ -126,6 +126,18 @@ def test_anonymize_dict_with_other_value(engine):
     assert anonymize_results == {"id": 123}
 
 
+def test_anonymize_dict_with_scalar_value_holding_an_entity(engine):
+    analyzer_results = [
+        DictRecognizerResult(
+            key="card",
+            value=4111111111111111,
+            recognizer_results=[RecognizerResult("CREDIT_CARD", 0, 16, 1.0)],
+        )
+    ]
+    anonymize_results = engine.anonymize_dict(analyzer_results)
+    assert anonymize_results == {"card": "<CREDIT_CARD>"}
+
+
 def test_given_custom_anonymizer_we_anonymize_dict_correctly(engine, analyzer_results):
     anonymizer_config = OperatorConfig("custom", {"lambda": lambda x: f"<ENTITY: {x}>"})
     anonymize_results = engine.anonymize_dict(

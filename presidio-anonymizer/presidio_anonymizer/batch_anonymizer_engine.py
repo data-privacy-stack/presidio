@@ -51,6 +51,9 @@ class BatchAnonymizerEngine:
         """
         Anonymize values in a dictionary.
 
+        A `bool`, `int` or `float` value keeps its own type unless an entity
+        was found in it, in which case it becomes the anonymized text.
+
         :param analyzer_results: Iterator of `DictRecognizerResult`
         containing the output of the AnalyzerEngine.analyze_dict on the input text.
         :param kwargs: Additional kwargs for the `AnonymizerEngine.anonymize` method
@@ -67,6 +70,17 @@ class BatchAnonymizerEngine:
             elif isinstance(result.value, str):
                 resp = self.anonymizer_engine.anonymize(
                     text=result.value,
+                    analyzer_results=result.recognizer_results,
+                    **kwargs,
+                )
+                return_dict[result.key] = resp.text
+
+            elif type(result.value) in (bool, int, float) and result.recognizer_results:
+                # analyze_dict() runs the analyzer on str(value) for these types,
+                # so a number can carry entities. Values without one are left
+                # alone so that a number holding no PII stays a number.
+                resp = self.anonymizer_engine.anonymize(
+                    text=str(result.value),
                     analyzer_results=result.recognizer_results,
                     **kwargs,
                 )
