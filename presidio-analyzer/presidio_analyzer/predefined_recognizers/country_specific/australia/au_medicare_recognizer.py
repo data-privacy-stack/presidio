@@ -11,7 +11,10 @@ class AuMedicareRecognizer(PatternRecognizer):
     that enables the cardholder to receive a rebates of medical expenses
     under Australia's Medicare system.
     It uses a modulus 10 checksum scheme to validate the number.
+    The 10 digit card number can be followed by the individual reference number
+    (1-9), which tells apart the people on one card. The checksum doesn't cover it.
     Reference: https://en.wikipedia.org/wiki/Medicare_card_(Australia)
+    https://hl7.org.au/fhir/5.0.0/StructureDefinition-au-medicarecardnumber.html
 
 
     :param patterns: List of patterns to be used by this recognizer
@@ -28,12 +31,12 @@ class AuMedicareRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Australian Medicare Number (Medium)",
-            r"\b[2-6]\d{3}\s\d{5}\s\d\b",
+            r"\b[2-6]\d{3}\s\d{5}\s\d[1-9]?\b",
             0.1,
         ),
         Pattern(
             "Australian Medicare Number (Low)",
-            r"\b[2-6]\d{9}\b",
+            r"\b[2-6]\d{9}[1-9]?\b",
             0.01,
         ),
     ]
@@ -64,13 +67,14 @@ class AuMedicareRecognizer(PatternRecognizer):
             name=name,
         )
 
-    def validate_result(self, pattern_text: str) -> bool:
+    def validate_result(self, pattern_text: str) -> Optional[bool]:
         """
         Validate the pattern logic e.g., by running checksum on a detected pattern.
 
         :param pattern_text: the text to validated.
         Only the part in text that was detected by the regex engine
-        :return: A bool indicating whether the validation was successful.
+        :return: False if the checksum fails, True if it passes on 10 digits, None if
+        it passes on 11, so the match keeps its pattern score.
         """
         # Pre-processing before validation checks
         text = EntityRecognizer.sanitize_value(pattern_text, self.replacement_pairs)
@@ -84,4 +88,7 @@ class AuMedicareRecognizer(PatternRecognizer):
         for i in range(8):
             sum_product += medicare_list[i] * weight[i]
         remainder = sum_product % 10
-        return remainder == medicare_list[8]
+        if remainder != medicare_list[8]:
+            return False
+        # ABNs also have 11 digits and some pass this checksum.
+        return True if len(medicare_list) == 10 else None
