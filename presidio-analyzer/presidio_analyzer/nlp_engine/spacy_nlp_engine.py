@@ -32,6 +32,7 @@ class SpacyNlpEngine(NlpEngine):
         self,
         models: Optional[List[Dict[str, str]]] = None,
         ner_model_configuration: Optional[NerModelConfiguration] = None,
+        download_if_missing: bool = True,
     ):
         """
         Initialize a wrapper on spaCy functionality.
@@ -40,10 +41,15 @@ class SpacyNlpEngine(NlpEngine):
         For example: models = [{"lang_code": "en", "model_name": "en_core_web_lg"}]
         :param ner_model_configuration: Parameters for the NER model.
         See conf/spacy.yaml for an example
+        :param download_if_missing: Download missing models at load time. Set to
+            False to require preinstalled packages or local model paths.
         """
         if not models:
             models = [{"lang_code": "en", "model_name": "en_core_web_lg"}]
         self.models = models
+        if not isinstance(download_if_missing, bool):
+            raise ValueError("download_if_missing must be a boolean")
+        self.download_if_missing = download_if_missing
 
         if not ner_model_configuration:
             ner_model_configuration = NerModelConfiguration()
@@ -68,15 +74,20 @@ class SpacyNlpEngine(NlpEngine):
 
         self._enable_gpu()
 
-        self.nlp = {}
+        pipelines = {}
         for model in self.models:
             self._validate_model_params(model)
             self._download_spacy_model_if_needed(model["model_name"])
-            self.nlp[model["lang_code"]] = spacy.load(model["model_name"])
+            pipelines[model["lang_code"]] = spacy.load(model["model_name"])
+        self.nlp = pipelines
 
-    @staticmethod
-    def _download_spacy_model_if_needed(model_name: str) -> None:
+    def _download_spacy_model_if_needed(self, model_name: str) -> None:
         if not (spacy.util.is_package(model_name) or Path(model_name).exists()):
+            if not self.download_if_missing:
+                raise OSError(
+                    f"spaCy model '{model_name}' is missing. Downloads are disabled. "
+                    "Install the model first or configure a local model path."
+                )
             logger.warning(f"Model {model_name} is not installed. Downloading...")
             spacy.cli.download(model_name)
             logger.info(f"Finished downloading model {model_name}")
