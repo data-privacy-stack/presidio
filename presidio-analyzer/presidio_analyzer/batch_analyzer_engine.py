@@ -132,6 +132,8 @@ class BatchAnalyzerEngine:
                     language=language,
                     context=specific_context,
                     keys_to_skip=new_keys_to_skip,
+                    n_process=n_process,
+                    batch_size=batch_size,
                     **kwargs,
                 )
             elif isinstance(value, Iterable):

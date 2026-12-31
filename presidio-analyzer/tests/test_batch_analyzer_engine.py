@@ -326,3 +326,39 @@ def test_batch_analyze_iterator_returns_list_of_recognizer_results(
     assert len(results) == len(expected_output)
     for result, expected_result in zip(results, expected_output):
         assert result == expected_result
+
+
+@pytest.mark.parametrize("n_process, batch_size", [(2, 4), (4, 2)])
+def test_analyze_dict_nested_forwards_n_process_and_batch_size(
+    batch_analyzer_engine_simple, n_process, batch_size, mocker
+):
+    """Verify nested dicts forward n_process and batch_size to analyze_iterator."""
+    nested_dict = {
+        "outer": {
+            "inner": {
+                "phones": ["Call me at 212-555-1234", "No PII here"],
+            }
+        }
+    }
+    spy = mocker.spy(batch_analyzer_engine_simple, "analyze_iterator")
+
+    outer_results = list(
+        batch_analyzer_engine_simple.analyze_dict(
+            input_dict=nested_dict,
+            language="en",
+            n_process=n_process,
+            batch_size=batch_size,
+        )
+    )
+    inner_results = list(outer_results[0].recognizer_results)
+    leaf_results = list(inner_results[0].recognizer_results)
+
+    assert len(leaf_results) == 1
+    assert leaf_results[0].key == "phones"
+    assert len(leaf_results[0].recognizer_results) == 2
+    assert len(leaf_results[0].recognizer_results[0]) == 1
+    assert leaf_results[0].recognizer_results[0][0].entity_type == "PHONE_NUMBER"
+    assert leaf_results[0].recognizer_results[1] == []
+    assert spy.call_count == 1
+    assert spy.call_args.kwargs["n_process"] == n_process
+    assert spy.call_args.kwargs["batch_size"] == batch_size
