@@ -86,7 +86,9 @@ class BatchAnalyzerEngine:
         """
         Analyze a dictionary of keys (strings) and values/iterable of values.
 
-        Non-string values are returned as is.
+        Plain lists, tuples and ranges are reused. Other analyzed iterable
+        columns are returned as lists so their values remain available for
+        anonymization. Skipped columns are left untouched.
 
         :param input_dict: The input dictionary for analysis
         :param language: Input language
@@ -99,6 +101,7 @@ class BatchAnalyzerEngine:
         Use this to pass arguments to the analyze method,
         such as `ad_hoc_recognizers`, `context`, `return_decision_process`.
         See `AnalyzerEngine.analyze` for the full list.
+        :return: An iterator of analysis results, one per dictionary key.
         """
 
         context = []
@@ -110,7 +113,7 @@ class BatchAnalyzerEngine:
             keys_to_skip = []
 
         for key, value in input_dict.items():
-            if not value or key in keys_to_skip:
+            if key in keys_to_skip or not value:
                 yield DictAnalyzerResult(key=key, value=value, recognizer_results=[])
                 continue  # skip this key as requested
 
@@ -135,10 +138,15 @@ class BatchAnalyzerEngine:
                     **kwargs,
                 )
             elif isinstance(value, Iterable):
-                # Recursively iterate nested dicts
+                # Even an iterable that returns a new iterator each time can
+                # read from a single stream. Save rows as analysis consumes them.
+                texts = value
+                if type(value) not in (list, tuple, range):
+                    value = []
+                    texts = self._retain_values(texts, value)
 
                 results: List[List[RecognizerResult]] = self.analyze_iterator(
-                    texts=value,
+                    texts=texts,
                     language=language,
                     context=specific_context,
                     n_process=n_process,
@@ -149,6 +157,12 @@ class BatchAnalyzerEngine:
                 raise ValueError(f"type {type(value)} is unsupported.")
 
             yield DictAnalyzerResult(key=key, value=value, recognizer_results=results)
+
+    @staticmethod
+    def _retain_values(texts: Iterable[Any], values: List[Any]) -> Iterator[Any]:
+        for text in texts:
+            values.append(text)
+            yield text
 
     def _normalize_texts(
         self, texts: Iterable[Any], original_texts: Deque[Any], language: str

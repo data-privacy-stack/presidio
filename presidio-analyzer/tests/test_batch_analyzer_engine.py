@@ -82,6 +82,60 @@ def test_analyze_dict_one_value_per_key(batch_analyzer_engine_simple,
     assert len(results[3].recognizer_results) == 2
 
 
+class StreamingColumn:
+    def __init__(self, rows):
+        self._rows = iter(rows)
+
+    def __iter__(self):
+        # Each call creates a new generator over the same underlying stream.
+        yield from self._rows
+
+
+@pytest.mark.parametrize("make_column", [iter, StreamingColumn])
+@pytest.mark.parametrize("rows", [[], ["Call me at 2352351232", "Hello", ""]])
+def test_when_column_is_single_use_then_values_and_results_match_a_list(
+    batch_analyzer_engine_simple, rows, make_column
+):
+    analyzer = batch_analyzer_engine_simple
+    [expected] = analyzer.analyze_dict({"notes": rows}, language="en")
+    [actual] = analyzer.analyze_dict({"notes": make_column(rows)}, language="en")
+
+    assert actual.value == rows
+    assert actual.recognizer_results == expected.recognizer_results
+
+
+@pytest.mark.parametrize("make_column", [iter, StreamingColumn])
+def test_when_column_is_skipped_then_it_remains_unconsumed(
+    batch_analyzer_engine_simple, make_column
+):
+    rows = make_column(["first", "second"])
+    [result] = batch_analyzer_engine_simple.analyze_dict(
+        {"notes": rows}, language="en", keys_to_skip=["notes"]
+    )
+
+    assert result.value is rows
+    assert list(rows) == ["first", "second"]
+
+
+@pytest.mark.parametrize("rows", [["a", "b"], ("a", "b"), range(2)])
+def test_when_column_is_a_builtin_sequence_then_it_is_reused(
+    batch_analyzer_engine_simple, rows
+):
+    [result] = batch_analyzer_engine_simple.analyze_dict({"notes": rows}, language="en")
+    assert result.value is rows
+
+
+def test_when_a_row_is_invalid_then_analysis_stops_before_reading_the_next_row(
+    batch_analyzer_engine_simple,
+):
+    def rows():
+        yield {"unsupported": "object"}
+        pytest.fail("Read past the invalid row")
+
+    with pytest.raises(ValueError, match="only works on primitive types"):
+        list(batch_analyzer_engine_simple.analyze_dict({"notes": rows()}, language="en"))
+
+
 def test_analyze_dict_on_simple_dict_with_skipping(batch_analyzer_engine_simple):
     batch = {
         "PHONE_NUMBER": [
