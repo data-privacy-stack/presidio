@@ -891,6 +891,9 @@ class DicomImageRedactorEngine(ImageRedactorEngine):
             )
 
         redacted_instance.PixelData = redacted_instance.pixel_array.tobytes()
+        # pixel_array is always color-by-pixel, even if the original was color-by-plane
+        if redacted_instance.SamplesPerPixel > 1:
+            redacted_instance.PlanarConfiguration = 0
 
         # If original pixel data is compressed, recompress after redaction
         if is_compressed or has_image_icon_sequence:
