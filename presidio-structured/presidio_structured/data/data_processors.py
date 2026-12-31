@@ -1,5 +1,6 @@
 import logging
 from abc import ABC, abstractmethod
+from copy import deepcopy
 from typing import Any, Callable, Dict, List, Union
 
 from pandas import DataFrame
@@ -79,9 +80,17 @@ class DataProcessorBase(ABC):
             operator = operators_factory.create_operator_class(
                 operator_config.operator_name, OperatorType.Anonymize
             )
-            operator_callable = self._create_operator_callable(
-                operator, operator_config.params
+            # Isolate validator changes, but keep stateful custom callables intact.
+            params = deepcopy(
+                operator_config.params,
+                {
+                    id(value): value
+                    for value in operator_config.params.values()
+                    if callable(value)
+                },
             )
+            operator.validate(params=params)
+            operator_callable = self._create_operator_callable(operator, params)
             key_to_operator_mapping[key] = operator_callable
 
         return key_to_operator_mapping
