@@ -26,7 +26,16 @@ class InAadhaarRecognizer(PatternRecognizer):
             r"\b[0-9]{12}\b",
             0.01,
         ),
-        Pattern("AADHAR (Very Weak)", r"\b[0-9]{4}[- :][0-9]{4}[- :][0-9]{4}\b", 0.01),
+        # Not three groups of a longer run of 4-digit groups, such as a
+        # 16-digit card number written as 4-4-4-4: its first 12 digits pass
+        # the Verhoeff check about one time in ten
+        Pattern(
+            "AADHAR (Very Weak)",
+            r"(?<!\b[0-9]{4}[- :])"
+            r"\b[0-9]{4}[- :][0-9]{4}[- :][0-9]{4}\b"
+            r"(?![- :][0-9]{4}\b)",
+            0.01,
+        ),
     ]
 
     CONTEXT = [
