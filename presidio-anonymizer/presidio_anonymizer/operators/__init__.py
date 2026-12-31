@@ -4,6 +4,7 @@ from .operator import OperatorType, Operator  # isort:skip
 from .aes_cipher import AESCipher
 from .custom import Custom
 from .deanonymize_keep import DeanonymizeKeep
+from .date_shift import DateShift
 from .encrypt import Encrypt
 
 from .decrypt import Decrypt  # isort:skip
@@ -32,6 +33,7 @@ __all__ = [
     "DeanonymizeKeep",
     "Replace",
     "Custom",
+    "DateShift",
     "Encrypt",
     "Decrypt",
     "AESCipher",

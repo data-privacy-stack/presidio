@@ -455,6 +455,7 @@ components:
               - $ref: "#/components/schemas/Mask"
               - $ref: "#/components/schemas/Hash"
               - $ref: "#/components/schemas/Encrypt"
+              - $ref: "#/components/schemas/DateShift"
           default:
             { "DEFAULT": { "type": "replace", "new_value": "<ENTITY_TYPE>" } }
 
@@ -688,6 +689,46 @@ components:
             - sha512
           example: sha256
           default: sha256
+
+    DateShift:
+      type: object
+      description: Shift dates by a fixed or subject-specific number of days.
+      required: [type]
+      oneOf:
+        - required: [shift_days]
+          not:
+            anyOf:
+              - required: [key]
+              - required: [subject_id]
+        - required: [key, subject_id]
+          not:
+            required: [shift_days]
+      properties:
+        type:
+          type: string
+          enum: [date_shift]
+        shift_days:
+          type: integer
+          not:
+            enum: [0]
+        key:
+          type: string
+          minLength: 1
+          writeOnly: true
+        subject_id:
+          type: string
+          minLength: 1
+        max_days:
+          type: integer
+          minimum: 1
+          default: 365
+        day_first:
+          type: boolean
+          default: false
+        on_unparsed:
+          type: string
+          enum: [replace, redact, keep]
+          default: replace
 
     Encrypt:
       title: Encrypt

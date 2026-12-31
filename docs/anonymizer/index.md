@@ -242,6 +242,7 @@ of the AnalyzerEngine"
 | Anonymize     | redact        | Remove the PII completely from text                                 | None                                                                                                                                                                                              |
 | Anonymize     | hash          | Hashes the PII text using salted hashing for security              | `hash_type`: sets the type of hashing. Can be either `sha256` or `sha512`. The default is `sha256`.<br>`salt`: Optional salt for reproducible hashing. If not provided, a random salt is generated per entity to prevent brute-force attacks. To maintain referential integrity across records/calls, provide a consistent salt (see example below). |
 | Anonymize     | mask          | Replace the PII with a given character                              | `chars_to_mask`: the amount of characters out of the PII that should be replaced. <br> `masking_char`: the character to be replaced with. <br> `from_end`: Whether to mask the PII from it's end. |
+| Anonymize     | date_shift    | Shift dates by a consistent number of days | Use `shift_days` or provide both `key` and `subject_id`. |
 | Anonymize     | encrypt       | Encrypt the PII using a given key                                   | `key`: a cryptographic key used for the encryption.                                                                                                                                               |
 | Anonymize     | custom        | Replace the PII with the result of the function executed on the PII | `lambda`: lambda to execute on the PII data. The lambda return type must be a string.                                                                                                             |
 | Anonymize     | surrogate_ahds | Generate realistic, medically-appropriate surrogates using Azure Health Data Services de-identification service surrogation | `endpoint`: AHDS endpoint (optional, uses AHDS_ENDPOINT env var)<br>`entities`: List of entities detected by analyzer<br>`input_locale`: Input locale (default: "en-US")<br>`surrogate_locale`: Surrogate locale (default: "en-US")<br>Requires: `pip install presidio-anonymizer[ahds]` |
@@ -252,6 +253,41 @@ of the AnalyzerEngine"
     When performing anonymization, if anonymizers map is empty or "DEFAULT" key is not stated, the default
     anonymization operator is "replace" for all entities. The replacing value will be the entity type
     e.g.: <PHONE_NUMBER\>
+
+### Shifting dates for one subject
+
+To preserve the interval between visits, use the same secret key and subject
+identifier across a person's documents. For example, shifting 2024-03-02 and
+2024-03-09 by ten days gives 2024-03-12 and 2024-03-19.
+
+```python
+import os
+from presidio_anonymizer.entities import OperatorConfig
+
+operators = {
+    "DATE_TIME": OperatorConfig("date_shift", {
+        "key": os.environ["DATE_SHIFT_KEY"],
+        "subject_id": "example-123",
+        "max_days": 90,
+    })
+}
+```
+
+The operator uses HMAC-SHA256 to select a nonzero offset within the limit
+(default 365 days in either direction). Different subjects can share an offset.
+For a fixed offset, use `{"shift_days": 10}` instead. Pass
+`merge_entities_with_spaces=False` when neighboring dates need separate shifts.
+
+ISO dates and timestamps retain their time and zone. Slash dates use month
+first unless `day_first=True`. Month names follow the process locale, as in
+`Mar 2, 2024` or `2 March 2024` in English. A year-month starts on day one
+and is returned at month precision, so its displayed value can stay unchanged.
+Unrecognized or out-of-range dates become `<DATE_TIME>`. Set `on_unparsed` to
+`redact` to remove them or `keep` to retain the original, which can expose PII.
+
+Keep the key private. Anyone who knows an original date and its shifted value
+can infer the offset for that subject. Date shifting alone does not establish
+HIPAA Safe Harbor compliance.
 
 ### Hash operator with salt for referential integrity
 
