@@ -61,6 +61,9 @@ from .country_specific.italy.it_identity_card_recognizer import ItIdentityCardRe
 from .country_specific.italy.it_passport_recognizer import ItPassportRecognizer
 from .country_specific.italy.it_vat_code import ItVatCodeRecognizer
 
+# Kenya recognizers
+from .country_specific.kenya.ke_kra_pin_recognizer import KeKraPinRecognizer
+
 # Korea recognizers
 from .country_specific.korea.kr_brn_recognizer import KrBrnRecognizer
 from .country_specific.korea.kr_driver_license_recognizer import (
@@ -312,6 +315,7 @@ __all__ = [
     "AzureOpenAILangExtractRecognizer",
     "BasicLangExtractRecognizer",
     "KrPassportRecognizer",
+    "KeKraPinRecognizer",
     "NgNinRecognizer",
     "NgVehicleRegistrationRecognizer",
     "PhPassportRecognizer",
