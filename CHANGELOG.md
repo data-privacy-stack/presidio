@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ## [unreleased]
+### Analyzer
+#### Changed
+- `InGstinRecognizer` now verifies the GSTIN check character (the 15th character, mod 36 over the first 14), so a GSTIN with a wrong check character is no longer detected. Made-up GSTINs in test data may need a valid check character (#2651) (Thanks @ma7bor)
 
 ## [2.2.366] - 2026-10-27
 ### General

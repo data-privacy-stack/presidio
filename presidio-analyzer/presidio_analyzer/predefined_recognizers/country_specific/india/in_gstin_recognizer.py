@@ -2,6 +2,8 @@ from typing import List, Optional, Tuple
 
 from presidio_analyzer import Pattern, PatternRecognizer
 
+_BASE36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
 
 class InGstinRecognizer(PatternRecognizer):
     """
@@ -12,7 +14,7 @@ class InGstinRecognizer(PatternRecognizer):
     - Next 10 digits: PAN of the entity
     - 13th digit: Registration number for same PAN in the state
     - 14th digit: 'Z'
-    - 15th digit: Checksum
+    - 15th digit: Check character (mod 36 over the first 14 characters)
 
     Reference: https://www.gst.gov.in/
     This recognizer identifies GSTIN using regex and context words.
@@ -137,11 +139,28 @@ class InGstinRecognizer(PatternRecognizer):
             return False
 
         # Check 15th character (checksum)
-        checksum = gstin[14]
-        if not checksum.isalnum():
-            return False
+        return gstin[14] == self._checksum_character(gstin[:14])
 
-        return True
+    @staticmethod
+    def _checksum_character(body: str) -> Optional[str]:
+        """
+        Compute the GSTIN check character of the first 14 characters.
+
+        Characters are base-36 values (0-9, then A-Z). Each value is weighted 1 and 2
+        alternately, the base-36 digits of each product are added, and the check
+        character is the one that brings the sum to a multiple of 36.
+
+        :param body: The first 14 characters of the GSTIN
+        :return: The expected 15th character, or None if a character is not 0-9 or A-Z
+        """
+        total = 0
+        for index, char in enumerate(body):
+            value = _BASE36.find(char)
+            if value < 0:
+                return None
+            product = value * (2 if index % 2 else 1)
+            total += product // 36 + product % 36
+        return _BASE36[(36 - total % 36) % 36]
 
     def _validate_pan_format(self, pan: str) -> bool:
         """
