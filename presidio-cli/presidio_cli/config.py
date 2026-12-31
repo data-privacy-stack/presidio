@@ -64,7 +64,7 @@ class PresidioCLIConfig(object):
 
     def extend(self, base_config: "PresidioCLIConfig") -> None:
         """
-        In case the configuration file is based on another file, append detected entities from base config to current config and overwrite language and ignored files with contents of base config.
+        In case the configuration file is based on another file, append detected entities from base config to current config and overwrite language, ignored files and allow list with contents of base config.
 
         :param base_config: PresidioCLIConfig object
         """  # noqa: E501
@@ -79,6 +79,8 @@ class PresidioCLIConfig(object):
 
         if base_config.language is not None:
             self.language = base_config.language
+
+        self.allow_list = base_config.allow_list
 
     def parse(self, raw_content: str) -> None:
         """
@@ -116,8 +118,6 @@ class PresidioCLIConfig(object):
                     f"Threshold must be between 0 and 1"
                 )
             self.threshold = threshold
-        if "allow" in conf:
-            self.allow_list = conf["allow"]
         if "language" in conf:
             self.language = conf["language"]
         if "extends" in conf:
@@ -127,6 +127,10 @@ class PresidioCLIConfig(object):
                 self.extend(base)
             except Exception as e:
                 raise PresidioCLIConfigError("invalid config: %s" % e)
+
+        # An allow list set in this file replaces the one from the base config.
+        if "allow" in conf:
+            self.allow_list = conf["allow"]
 
         if "ignore" in conf:
             if not isinstance(conf["ignore"], str):

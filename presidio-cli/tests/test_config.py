@@ -88,3 +88,36 @@ def test_invalid_threshold_raises_config_error(value, message):
 @pytest.mark.parametrize(("value", "expected"), [("0", 0.0), ("0.7", 0.7), ("1", 1.0)])
 def test_threshold_is_read_from_config(value, expected):
     assert config.PresidioCLIConfig(f"threshold: {value}\n").threshold == expected
+
+
+@pytest.fixture()
+def base_config_with_allow_list(tmp_path):
+    path = tmp_path / "base.yaml"
+    path.write_text("allow:\n  - John Sample\n")
+    return path
+
+
+def test_extended_config_inherits_allow_list_when_omitted(
+    base_config_with_allow_list, tmp_path
+):
+    middle = tmp_path / "middle.yaml"
+    middle.write_text(f"extends: {base_config_with_allow_list}\n")
+
+    direct = config.PresidioCLIConfig(f"extends: {base_config_with_allow_list}\n")
+    chained = config.PresidioCLIConfig(f"extends: {middle}\n")
+
+    assert direct.allow_list == ["John Sample"]
+    assert chained.allow_list == ["John Sample"]
+
+
+@pytest.mark.parametrize(
+    ("allow", "expected"), [("[Jane Sample]", ["Jane Sample"]), ("[]", [])]
+)
+def test_child_allow_list_overrides_extended_config(
+    allow, expected, base_config_with_allow_list
+):
+    child = config.PresidioCLIConfig(
+        f"extends: {base_config_with_allow_list}\nallow: {allow}\n"
+    )
+
+    assert child.allow_list == expected
