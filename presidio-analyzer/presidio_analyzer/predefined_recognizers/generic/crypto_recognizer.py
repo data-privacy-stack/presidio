@@ -1,4 +1,4 @@
-from hashlib import sha256
+from hashlib import blake2b, sha256
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
@@ -9,12 +9,15 @@ from presidio_analyzer import Pattern, PatternRecognizer
 # http://rosettacode.org/wiki/Bitcoin/address_validation#Python
 # The Bech32/Bech32m address validation algorithm by Pieter Wuille can be found
 # at: https://github.com/sipa/bech32/blob/master/ref/python/segwit_addr.py
+# The Nano (XNO) address format and its Blake2b checksum are described at:
+# https://docs.nano.org/integration-guides/the-basics/#account-public-address
 
 # Constants for encoding types
 BECH32 = 1
 BECH32M = 2
 
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+NANO_ALPHABET = "13456789abcdefghijkmnopqrstuwxyz"
 BECH32M_CONST = 0x2BC830A3
 
 
@@ -29,6 +32,11 @@ class CryptoRecognizer(PatternRecognizer):
 
     PATTERNS = [
         Pattern("Crypto (Medium)", r"(bc1|[13])[a-zA-HJ-NP-Z0-9]{25,59}", 0.5),
+        Pattern(
+            "Crypto Nano (Medium)",
+            r"\b(?:nano|xrb)_[13][13-9a-km-uw-z]{59}\b",
+            0.5,
+        ),
     ]
 
     CONTEXT = ["wallet", "btc", "bitcoin", "crypto"]
@@ -52,7 +60,7 @@ class CryptoRecognizer(PatternRecognizer):
         )
 
     def validate_result(self, pattern_text: str) -> bool:
-        """Validate the Bitcoin address using checksum.
+        """Validate a Bitcoin or Nano address using its checksum.
 
         :param pattern_text: The cryptocurrency address to validate.
         :return: True if the address is valid according to its respective
@@ -70,7 +78,34 @@ class CryptoRecognizer(PatternRecognizer):
             # Bech32 or Bech32m address validation
             if CryptoRecognizer.validate_bech32_address(pattern_text)[0]:
                 return True
+        elif pattern_text.startswith(("nano_", "xrb_")):
+            return CryptoRecognizer.validate_nano_address(pattern_text)
         return False
+
+    @staticmethod
+    def validate_nano_address(address: str) -> bool:
+        """Validate a Nano (XNO) address with its Blake2b checksum.
+
+        The 60 base32 characters after the prefix hold 4 padding bits, a 256-bit
+        public key and a 40-bit checksum: the 5-byte Blake2b digest of the key in
+        reverse byte order.
+        """
+        for prefix in ("nano_", "xrb_"):
+            if address.startswith(prefix):
+                body = address[len(prefix) :]
+                break
+        else:
+            return False
+        if len(body) != 60 or any(c not in NANO_ALPHABET for c in body):
+            return False
+        value = 0
+        for char in body:
+            value = value * 32 + NANO_ALPHABET.index(char)
+        if value >> 296:
+            return False
+        public_key = (value >> 40).to_bytes(32, "big")
+        checksum = (value & (2**40 - 1)).to_bytes(5, "big")
+        return blake2b(public_key, digest_size=5).digest()[::-1] == checksum
 
     @staticmethod
     def __decode_base58(bc: bytes) -> bytes:
