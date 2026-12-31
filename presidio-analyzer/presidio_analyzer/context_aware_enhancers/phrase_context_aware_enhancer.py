@@ -178,8 +178,9 @@ class PhraseContextAwareEnhancer(ContextAwareEnhancer):
                 result.score += self.context_similarity_factor
                 result.score = max(result.score, self.min_score_with_context_similarity)
                 result.score = min(result.score, ContextAwareEnhancer.MAX_SCORE)
-                result.analysis_explanation.set_supportive_context_word(phrase)
-                result.analysis_explanation.set_improved_score(result.score)
+                if result.analysis_explanation:
+                    result.analysis_explanation.set_supportive_context_word(phrase)
+                    result.analysis_explanation.set_improved_score(result.score)
                 matched.add(i)
         return matched
 
