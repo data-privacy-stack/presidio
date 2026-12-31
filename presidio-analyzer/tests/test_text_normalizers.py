@@ -97,6 +97,33 @@ def test_invisible_characters_are_removed():
     assert list(normalized.ends) == [i + 1 for i in kept]
 
 
+BIDI_CONTROLS = [
+    "\u061c",  # Arabic letter mark
+    "\u200e",  # left-to-right mark
+    "\u200f",  # right-to-left mark
+    "\u202a",  # left-to-right embedding
+    "\u202b",  # right-to-left embedding
+    "\u202c",  # pop directional formatting
+    "\u202d",  # left-to-right override
+    "\u202e",  # right-to-left override
+    "\u2066",  # left-to-right isolate
+    "\u2067",  # right-to-left isolate
+    "\u2068",  # first strong isolate
+    "\u2069",  # pop directional isolate
+]
+
+
+@pytest.mark.parametrize("control", BIDI_CONTROLS)
+def test_bidi_formatting_controls_are_removed(control):
+    text = "ID 110101" + control + "199003077512"
+    normalized = normalize(text)
+    assert normalized.text == "ID 110101199003077512"
+    # Original index 9 is the removed character.
+    kept = [i for i in range(len(text)) if i != 9]
+    assert list(normalized.starts) == kept
+    assert list(normalized.ends) == [i + 1 for i in kept]
+
+
 def test_symbols_next_to_removed_characters_are_still_folded():
     normalized = normalize("２３４\u200b－５６－\u200b７８９０")
     assert normalized.text == "234-56-7890"

@@ -19,7 +19,7 @@ The text is not normalized unless a text normalizer is given.
 `FullWidthAndInvisibleCharsNormalizer`:
 
 - Folds full-width letters and digits to ASCII, and full-width symbols too when they sit between letters or digits, as in an email address or an ID number. Full-width punctuation in running text, such as `，` after a Han character, is kept as written.
-- Removes zero-width spaces and a few other invisible characters (soft hyphen, word joiner, invisible math operators, byte order mark). Zero-width joiners and non-joiners are kept, since they are part of ordinary spelling in some scripts.
+- Removes zero-width spaces and a few other invisible characters (soft hyphen, word joiner, invisible math operators, byte order mark), and the twelve Unicode bidirectional formatting controls (`U+061C`, `U+200E`, `U+200F`, `U+202A`-`U+202E`, `U+2066`-`U+2069`), which also render as nothing. Zero-width joiners and non-joiners are kept, since they are part of ordinary spelling in some scripts.
 
 Nothing else changes. In particular there is no Unicode compatibility (NFKC) normalization, which would rewrite characters such as `①`, `²` or half-width katakana.
 

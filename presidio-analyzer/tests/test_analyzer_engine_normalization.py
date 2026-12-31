@@ -245,6 +245,18 @@ def test_zero_width_separated_iban_is_detected():
     ]
 
 
+def test_bidi_control_separated_iban_is_detected():
+    # A right-to-left override renders as nothing, so the IBAN still reads the
+    # same to a person but splits the pattern for the matcher.
+    text = "DE89\u202e370400440532013000"
+
+    results = make_engine([IbanRecognizer()]).analyze(text, language="en")
+
+    assert [(r.entity_type, r.start, r.end) for r in results] == [
+        ("IBAN_CODE", 0, len(text))
+    ]
+
+
 def test_other_recognizers_get_only_the_normalized_text():
     recognizer = RecordingRecognizer("John")
     text = "Name: Ｊｏｈｎ\u200b."
