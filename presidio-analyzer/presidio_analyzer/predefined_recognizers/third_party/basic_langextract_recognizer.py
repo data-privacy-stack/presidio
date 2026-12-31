@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from presidio_analyzer._model_options import warn_options_outside_blocks
 from presidio_analyzer.llm_utils import lx_factory
 from presidio_analyzer.predefined_recognizers.third_party.\
     langextract_recognizer import LangExtractRecognizer
@@ -42,7 +43,17 @@ class BasicLangExtractRecognizer(LangExtractRecognizer):
             (optional, default: "en").
         :param context: List of context words
             (optional, currently not used by LLM recognizers).
+        :param name: Name of the recognizer.
+        :param kwargs: Deprecated. Ignored with a warning; set model options in the
+            file at ``config_path`` instead.
         """
+        warn_options_outside_blocks(
+            BasicLangExtractRecognizer,
+            # The registry passes these too, and warns about them itself.
+            kwargs.keys() - {"supported_entity", "supported_entities"},
+            "They are ignored; set model options in the LangExtract config file "
+            "(config_path).",
+        )
         actual_config_path = (
             config_path if config_path else str(self.DEFAULT_CONFIG_PATH)
         )

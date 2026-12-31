@@ -15,12 +15,18 @@ own tokenizer and returning results directly without spaCy alignment.
 """
 
 import logging
+from copy import deepcopy
 from typing import Any, Dict, List, Optional, Union
 
 from presidio_analyzer import (
     AnalysisExplanation,
     LocalRecognizer,
     RecognizerResult,
+)
+from presidio_analyzer._model_options import (
+    check_option_blocks,
+    explain_rejected_options,
+    warn_options_outside_blocks,
 )
 from presidio_analyzer.chunkers import (
     BaseTextChunker,
@@ -125,6 +131,8 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         tokenizer_name: Optional[str] = None,
         text_chunker: Optional[BaseTextChunker] = None,
         label_prefixes: Optional[List[str]] = None,
+        model_kwargs: Optional[Dict[str, Any]] = None,
+        predict_kwargs: Optional[Dict[str, Any]] = None,
         **kwargs,
     ):
         """Initialize the HuggingFace NER Recognizer.
@@ -158,8 +166,24 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
             loader converts the ``text_chunker`` dict to a chunker instance
             automatically.
         :param label_prefixes: List of label prefixes to strip (e.g., B-, I-).
+        :param model_kwargs: Options for ``transformers.pipeline()``, such as
+            ``revision``.
+        :param predict_kwargs: Options for each call of the pipeline.
+        :param kwargs: Deprecated. Ignored with a warning; use ``model_kwargs`` or
+            ``predict_kwargs`` instead.
         :raises ImportError: If transformers or torch libraries are not installed.
         """
+        check_option_blocks(
+            HuggingFaceNerRecognizer,
+            model_kwargs=model_kwargs,
+            predict_kwargs=predict_kwargs,
+        )
+        warn_options_outside_blocks(
+            HuggingFaceNerRecognizer,
+            kwargs,
+            "They are ignored; set options of transformers.pipeline in model_kwargs, "
+            "and options of the pipeline call in predict_kwargs.",
+        )
         # Early check for required dependencies
         if hf_pipeline is None:
             raise ImportError(
@@ -187,13 +211,9 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         self.device = self._parse_device(device)
         self.label_prefixes = label_prefixes or ["B-", "I-", "U-", "L-"]
         self.ner_pipeline = None
-
-        if kwargs:
-            logger.warning(
-                "Ignoring unsupported kwargs in %s: %s",
-                name,
-                sorted(kwargs.keys()),
-            )
+        # Copied, since transformers changes the dictionaries inside it.
+        self.model_kwargs = deepcopy(model_kwargs or {})
+        self.predict_kwargs = predict_kwargs or {}
 
         # Derive supported entities from label mapping
         if supported_entities:
@@ -290,13 +310,15 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         logger.info(f"Loading HuggingFace model: {self.model_name}, device={device}")
 
         try:
-            self.ner_pipeline = hf_pipeline(
-                self.DEFAULT_HF_TASK,
-                model=self.model_name,
-                tokenizer=self.tokenizer_name,
-                aggregation_strategy=self.aggregation_strategy,
-                device=device,
-            )
+            with explain_rejected_options(self, "model_kwargs"):
+                self.ner_pipeline = hf_pipeline(
+                    self.DEFAULT_HF_TASK,
+                    model=self.model_name,
+                    tokenizer=self.tokenizer_name,
+                    aggregation_strategy=self.aggregation_strategy,
+                    device=device,
+                    **self.model_kwargs,
+                )
             logger.info(f"Successfully loaded {self.model_name}")
         except Exception:
             logger.exception(f"Failed to load model {self.model_name}")
@@ -337,8 +359,13 @@ class HuggingFaceNerRecognizer(LocalRecognizer):
         chunk_results = []
         # Run inference on the chunk
         try:
-            preds = self.ner_pipeline(chunk_text)
+            with explain_rejected_options(self, "predict_kwargs"):
+                preds = self.ner_pipeline(chunk_text, **self.predict_kwargs)
         except Exception as e:
+            if self.predict_kwargs and isinstance(e, (TypeError, ValueError)):
+                # Most likely an option that the pipeline can't use, which would
+                # otherwise skip every chunk.
+                raise
             logger.warning(f"NER prediction failed for chunk: {e}", exc_info=True)
             return []
 

@@ -75,6 +75,18 @@ results = analyzer_engine.analyze(
 print(results)
 ```
 
+## GLiNER options
+
+Options of the GLiNER library go in `model_kwargs` for `GLiNER.from_pretrained`, and in `predict_kwargs` for `predict_entities`:
+
+```python
+gliner_recognizer = GLiNERRecognizer(
+    model_name="urchade/gliner_multi_pii-v1",
+    entity_mapping=entity_mapping,
+    model_kwargs={"local_files_only": True},
+)
+```
+
 ## Text Chunking
 
 By default, GLiNERRecognizer splits long texts into character-based chunks (250 chars, 50 overlap). You can customize this via `text_chunker`:

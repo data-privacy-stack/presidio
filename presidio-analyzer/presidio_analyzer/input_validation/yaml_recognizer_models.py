@@ -4,6 +4,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Type, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from presidio_analyzer._model_options import check_option_blocks
 from presidio_analyzer.input_validation import validate_language_codes
 from presidio_analyzer.recognizer_registry.recognizers_loader_utils import (
     PredefinedRecognizerNotFoundError,
@@ -324,7 +325,30 @@ class PredefinedRecognizerConfig(BaseRecognizerConfig):
         return self
 
 
-class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
+class ModelOptionsConfig(PredefinedRecognizerConfig):
+    """Option blocks that a recognizer passes on to its model library."""
+
+    model_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options for loading the model"
+    )
+    predict_kwargs: Optional[Dict[str, Any]] = Field(
+        None, description="Options for each prediction"
+    )
+
+    @model_validator(mode="after")
+    def validate_option_blocks(self):
+        """Reject options that repeat a setting, before any model is loaded."""
+        check_option_blocks(
+            RecognizerListLoader.get_existing_recognizer_cls(
+                self.class_name or self.name
+            ),
+            model_kwargs=self.model_kwargs,
+            predict_kwargs=self.predict_kwargs,
+        )
+        return self
+
+
+class HuggingFaceRecognizerConfig(ModelOptionsConfig):
     """Configuration specifically for HuggingFace NER models."""
 
     model_config = ConfigDict(extra="allow")
@@ -373,7 +397,7 @@ class HuggingFaceRecognizerConfig(PredefinedRecognizerConfig):
         return result
 
 
-class GLiNERRecognizerConfig(PredefinedRecognizerConfig):
+class GLiNERRecognizerConfig(ModelOptionsConfig):
     """Configuration specifically for GLiNER models."""
 
     model_config = ConfigDict(extra="allow")

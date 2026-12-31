@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 from presidio_analyzer.predefined_recognizers import GLiNERRecognizer
 from presidio_analyzer.chunkers import CharacterBasedTextChunker
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture
@@ -296,6 +297,47 @@ def test_when_model_kwargs_then_passes_to_from_pretrained():
         call_kwargs = mock_gliner_class.from_pretrained.call_args[1]
         assert call_kwargs["custom_param1"] == "value1"
         assert call_kwargs["custom_param2"] == 42
+
+
+def test_option_blocks_reach_the_gliner_calls_they_are_named_for():
+    with patch(GLINER_MOCK_PATH) as gliner:
+        model = gliner.from_pretrained.return_value
+        model.predict_entities.return_value = [
+            {"label": "person", "start": 0, "end": 4, "score": 0.8}
+        ]
+        registry = RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "recognizers": [
+                    {
+                        "name": "GLiNERRecognizer",
+                        "entity_mapping": {"person": "PERSON"},
+                        "model_kwargs": {"revision": "abc"},
+                        "predict_kwargs": {"return_class_probs": True},
+                    }
+                ],
+            }
+        ).create_recognizer_registry()
+        results = registry.recognizers[0].analyze("John is here", ["PERSON"])
+
+    assert gliner.from_pretrained.call_args.kwargs["revision"] == "abc"
+    assert model.predict_entities.call_args.kwargs["return_class_probs"] is True
+    assert [(r.entity_type, r.start, r.end, r.score) for r in results] == [
+        ("PERSON", 0, 4, 0.8)
+    ]
+
+
+def test_option_outside_the_blocks_warns_and_still_reaches_gliner():
+    with patch(GLINER_MOCK_PATH) as gliner:
+        with pytest.warns(DeprecationWarning) as warnings:
+            GLiNERRecognizer(thresold=0.9)
+
+    assert gliner.from_pretrained.call_args.kwargs["thresold"] == 0.9
+    assert str(warnings[0].message) == (
+        "GLiNERRecognizer doesn't have these settings: 'thresold' (did you mean "
+        "'threshold'?). They are passed to GLiNER.from_pretrained; set them in "
+        "model_kwargs. A future version will reject them."
+    )
 
 
 def test_gliner_default_chunker():
