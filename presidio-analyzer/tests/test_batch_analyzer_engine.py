@@ -278,6 +278,38 @@ def test_analyze_dict_nested_with_skipping(
     assert num_results == results_length
 
 
+@pytest.mark.parametrize(
+    "value", ["212-121-1424", ["212-121-1424"], {0: "212-121-1424"}]
+)
+def test_analyze_dict_with_non_string_keys(batch_analyzer_engine_simple, value):
+    """Keys such as DataFrame row numbers are kept and their values analyzed."""
+    results = list(
+        batch_analyzer_engine_simple.analyze_dict(input_dict={1: value}, language="en")
+    )
+
+    assert [result.key for result in results] == [1]
+    assert list(results[0].recognizer_results)
+
+
+def test_analyze_dict_nested_non_string_keys_with_skipping(
+    batch_analyzer_engine_simple,
+):
+    """A non-string key above a nested dict works together with keys_to_skip."""
+    results = list(
+        batch_analyzer_engine_simple.analyze_dict(
+            input_dict={1: {"phone": "212-121-1424", "fax": "212-121-1424"}},
+            language="en",
+            keys_to_skip=["1.fax"],
+        )
+    )
+    nested = {
+        res.key: list(res.recognizer_results) for res in results[0].recognizer_results
+    }
+
+    assert len(nested["phone"]) == 1
+    assert nested["fax"] == []
+
+
 def test_analyze_list_non_primitive_type_raises_error(batch_analyzer_engine_simple):
     input_dict = {"key": ["1", "2", {"inner_key": "inner_value"}]}
 
