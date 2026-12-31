@@ -1,6 +1,6 @@
 """Entity mapping and filtering utilities for LLM recognizers."""
 import logging
-from typing import List, Set
+from typing import List, Optional, Set
 
 from presidio_analyzer import RecognizerResult
 
@@ -105,11 +105,14 @@ def filter_results_by_entities(
 
 
 def validate_result_positions(
-    results: List[RecognizerResult]
+    results: List[RecognizerResult],
+    text_length: Optional[int] = None
 ) -> List[RecognizerResult]:
     """Filter out results with invalid or missing start/end positions.
 
     :param results: List of recognizer results to validate.
+    :param text_length: Length of the analyzed text. When provided, results
+        reaching past the end of the text are filtered out.
     :return: Filtered list with only valid position ranges.
     """
     filtered = []
@@ -118,6 +121,22 @@ def validate_result_positions(
         if result.start is None or result.end is None:
             logger.warning(
                 "LLM returned result without start/end positions, skipping: %s", result
+            )
+            continue
+
+        if result.start < 0 or result.start >= result.end:
+            logger.debug(
+                "LLM returned entity %s with span [%s:%s], which is empty or "
+                "reversed, skipping",
+                result.entity_type, result.start, result.end
+            )
+            continue
+
+        if text_length is not None and result.end > text_length:
+            logger.debug(
+                "LLM returned entity %s with span [%s:%s], which ends past the "
+                "analyzed text of length %s, skipping",
+                result.entity_type, result.start, result.end, text_length
             )
             continue
 

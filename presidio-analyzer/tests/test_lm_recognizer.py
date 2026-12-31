@@ -75,6 +75,31 @@ class TestLMRecognizerAnalyze:
         assert results[0].end == 19
         assert results[0].score == 0.9
 
+    def test_when_entity_ends_past_the_text_then_filters_out(self):
+        """Test that spans the analyzed text cannot contain are filtered."""
+        recognizer = ConcreteLMRecognizer()
+        recognizer.mock_entities = [
+            RecognizerResult(entity_type="PERSON", start=11, end=19, score=0.9),
+            RecognizerResult(entity_type="PERSON", start=25, end=400, score=0.9),
+        ]
+
+        results = recognizer.analyze("My name is John Doe")
+
+        assert len(results) == 1
+        assert results[0].start == 11
+        assert results[0].end == 19
+
+    def test_when_entity_span_is_empty_then_filters_out(self):
+        """Test that zero length spans are filtered."""
+        recognizer = ConcreteLMRecognizer()
+        recognizer.mock_entities = [
+            RecognizerResult(entity_type="PERSON", start=11, end=11, score=0.9),
+        ]
+
+        results = recognizer.analyze("My name is John Doe")
+
+        assert results == []
+
     def test_when_entity_below_min_score_then_filters_out(self):
         """Test that entities below min_score are filtered."""
         recognizer = ConcreteLMRecognizer(min_score=0.8)
@@ -166,7 +191,7 @@ class TestLMRecognizerFiltering:
             RecognizerResult(entity_type="LOCATION", start=21, end=30, score=0.9),
         ]
         
-        results = recognizer.analyze("test text")
+        results = recognizer.analyze("test text with more content here")
         
         # Only EMAIL_ADDRESS should remain (PERSON and LOCATION ignored, case-insensitive)
         assert len(results) == 1
@@ -180,7 +205,7 @@ class TestLMRecognizerFiltering:
             RecognizerResult(entity_type="PERSON", start=11, end=15, score=0.9),
         ]
         
-        results = recognizer.analyze("test text")
+        results = recognizer.analyze("test text with more content here")
         
         assert len(results) == 2
         # Unknown type should be converted to GENERIC_PII_ENTITY
@@ -197,7 +222,7 @@ class TestLMRecognizerFiltering:
             RecognizerResult(entity_type="PERSON", start=11, end=15, score=0.9),
         ]
         
-        results = recognizer.analyze("test text")
+        results = recognizer.analyze("test text with more content here")
         
         # Only known entity should be returned
         assert len(results) == 1
@@ -216,7 +241,7 @@ class TestLMRecognizerFiltering:
             ),
         ]
         
-        results = recognizer.analyze("test text")
+        results = recognizer.analyze("test text with more content here")
         
         assert len(results) == 1
         assert results[0].entity_type == "GENERIC_PII_ENTITY"
