@@ -184,3 +184,12 @@ def test_redact_and_return_bbox_with_analyzer_kwargs(engine_builder: Callable):
     assert not compare_images(redacted_image_entities, redacted_image_score)
     
     assert len(bboxes_no_args) != len(bboxes_entities) or len(bboxes_no_args) != len(bboxes_score)
+
+
+def test_default_fill_on_grayscale_image():
+    image = get_resource_image("ocr_test.png").convert("L")
+    redacted, boxes = ImageRedactorEngine().redact_and_return_bbox(image)
+    assert boxes
+    assert redacted.mode == "L"
+    for box in boxes:
+        assert redacted.getpixel((box.left, box.top)) == 0
