@@ -1,4 +1,8 @@
-"""Recognizers for US healthcare administrative identifiers."""
+"""Recognizers for US healthcare administrative identifiers.
+
+The labelled patterns accept an optional ``is`` between the label and the value, so
+"claim number is 123456" is detected like "claim number: 123456".
+"""
 
 from typing import List, Optional
 
@@ -22,7 +26,7 @@ class UsPriorAuthorizationNumberRecognizer(PatternRecognizer):
         Pattern(
             "Prior authorization number (labelled)",
             r"(?<=\b(?:prior\s+authorization|prior\s+auth|preauthorization|"
-            r"pre-auth|authorization)(?:\s*(?:#|no\.?|number|id)\s*:?\s*|"
+            r"pre-auth|authorization)(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|"
             r"\s*:\s*|\s+))"
             r"(?:PA-?)?\d{6,12}\b",
             0.35,
@@ -77,7 +81,7 @@ class UsClaimNumberRecognizer(PatternRecognizer):
         Pattern(
             "Claim number (labelled)",
             r"(?<=\b(?:claim|medical\s+claim|healthcare\s+claim)"
-            r"(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+))"
+            r"(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|\s*:\s*|\s+))"
             r"(?:CLM-?)?\d{6,15}\b",
             0.35,
         ),
@@ -128,14 +132,14 @@ class UsPrescriptionNumberRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Prescription number (Rx labelled)",
-            r"(?<=\brx(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+))"
+            r"(?<=\brx(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|\s*:\s*|\s+))"
             r"(?:RX-?)?\d{6,12}\b",
             0.6,
         ),
         Pattern(
             "Prescription number (labelled)",
             r"(?<=\bprescription"
-            r"(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+))"
+            r"(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|\s*:\s*|\s+))"
             r"(?:RX-?)?\d{6,12}\b",
             0.35,
         ),
@@ -188,7 +192,7 @@ class UsReferralNumberRecognizer(PatternRecognizer):
         Pattern(
             "Referral number (labelled)",
             r"(?<=\b(?:referral|infusion\s+referral)"
-            r"(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+))"
+            r"(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|\s*:\s*|\s+))"
             r"(?:(?:REF|INF)-?)?\d{6,12}\b",
             0.35,
         ),
@@ -250,8 +254,8 @@ class UsProviderTaxIdRecognizer(PatternRecognizer):
             "Provider tax ID (labelled)",
             r"(?<=\b(?:(?:(?:billing|rendering|healthcare)\s+provider|"
             r"provider\s+organization|provider)\s+(?:tax\s*(?:id|number|"
-            r"identification\s+number)|tin|ein)|billing\s+provider)"
-            r"(?:\s*(?:#|no\.?|number|id)\s*:?\s*|\s*:\s*|\s+))"
+            r"identification\s+number)|tin|ein)(?:\s+is\b)?|billing\s+provider)"
+            r"(?:\s*(?:#|no\.?|number|id)(?:\s+is\b)?\s*:?\s*|\s*:\s*|\s+))"
             + VALID_EIN_PREFIX
             + r"-\d{7}\b",
             0.35,

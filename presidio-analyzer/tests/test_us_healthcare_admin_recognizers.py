@@ -7,6 +7,7 @@ from presidio_analyzer.predefined_recognizers import (
     UsProviderTaxIdRecognizer,
     UsReferralNumberRecognizer,
 )
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 from tests import assert_result
 
@@ -402,6 +403,177 @@ def test_when_admin_id_follows_label_then_identifier_only_is_detected(
 
 
 @pytest.mark.parametrize(
+    "recognizer, entity, text, expected_value, expected_score",
+    [
+        # fmt: off
+        (
+            UsPriorAuthorizationNumberRecognizer(),
+            "US_PRIOR_AUTHORIZATION_NUMBER",
+            "My prior authorization number is 987654321.",
+            "987654321",
+            0.7,
+        ),
+        (
+            UsClaimNumberRecognizer(),
+            "US_CLAIM_NUMBER",
+            "The claim number is 1234567890123.",
+            "1234567890123",
+            0.7,
+        ),
+        (
+            UsClaimNumberRecognizer(),
+            "US_CLAIM_NUMBER",
+            "Claim # is CLM123456",
+            "CLM123456",
+            0.7,
+        ),
+        (
+            UsPrescriptionNumberRecognizer(),
+            "US_PRESCRIPTION_NUMBER",
+            "Rx number is 1234567",
+            "1234567",
+            0.6,
+        ),
+        (
+            UsPrescriptionNumberRecognizer(),
+            "US_PRESCRIPTION_NUMBER",
+            "The prescription ID is: 7654321",
+            "7654321",
+            0.7,
+        ),
+        (
+            UsReferralNumberRecognizer(),
+            "US_REFERRAL_NUMBER",
+            "Your referral No. IS 2025001234",
+            "2025001234",
+            0.7,
+        ),
+        (
+            UsProviderTaxIdRecognizer(),
+            "US_PROVIDER_TAX_ID",
+            "The provider tax ID is 12-3456789",
+            "12-3456789",
+            0.7,
+        ),
+        (
+            UsProviderTaxIdRecognizer(),
+            "US_PROVIDER_TAX_ID",
+            "Billing provider EIN number is 20-1234567",
+            "20-1234567",
+            0.7,
+        ),
+        # fmt: on
+    ],
+)
+def test_when_label_is_followed_by_is_then_identifier_only_is_detected(
+    recognizer,
+    entity,
+    text,
+    expected_value,
+    expected_score,
+    analyze_with_recognizer,
+):
+    """Test a label written as a sentence scores like the same label with a colon."""
+    results = analyze_with_recognizer(text, entity, recognizer)
+    start = text.index(expected_value)
+    assert len(results) == 1
+    assert_result(
+        results[0], entity, start, start + len(expected_value), expected_score
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Claim number is pending 1234567",
+        "Claim number is 12345",
+        "Claim number isn 1234567",
+        "Claim number was 1234567",
+        "Our claim is 1234567",
+        "Order number is 1234567",
+    ],
+)
+def test_when_is_does_not_join_label_and_identifier_then_not_detected(
+    text, analyze_with_recognizer
+):
+    """Test only a single ``is`` directly between label and value is accepted."""
+    assert (
+        analyze_with_recognizer(
+            text, "US_CLAIM_NUMBER", UsClaimNumberRecognizer(), score_threshold=0
+        )
+        == []
+    )
+
+
+@pytest.mark.parametrize(
+    "recognizer_name, entity, text, expected_value",
+    [
+        # fmt: off
+        (
+            "UsPriorAuthorizationNumberRecognizer",
+            "US_PRIOR_AUTHORIZATION_NUMBER",
+            "My prior authorization number is 987654321.",
+            "987654321",
+        ),
+        (
+            "UsClaimNumberRecognizer",
+            "US_CLAIM_NUMBER",
+            "The claim number is 1234567890123.",
+            "1234567890123",
+        ),
+        (
+            "UsPrescriptionNumberRecognizer",
+            "US_PRESCRIPTION_NUMBER",
+            "The prescription number is 7654321.",
+            "7654321",
+        ),
+        (
+            "UsReferralNumberRecognizer",
+            "US_REFERRAL_NUMBER",
+            "My referral number is 2025001234.",
+            "2025001234",
+        ),
+        (
+            "UsProviderTaxIdRecognizer",
+            "US_PROVIDER_TAX_ID",
+            "The provider tax ID is 12-3456789.",
+            "12-3456789",
+        ),
+        # fmt: on
+    ],
+)
+def test_when_enabled_in_yaml_then_number_is_phrasing_is_detected(
+    recognizer_name, entity, text, expected_value, tmp_path, spacy_nlp_engine
+):
+    """Test detection through the configuration path users enable."""
+    conf_file = tmp_path / "recognizers.yaml"
+    conf_file.write_text(
+        f"""
+supported_languages:
+  - en
+recognizers:
+  - name: {recognizer_name}
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+    country_code: us
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=conf_file
+    ).create_recognizer_registry()
+    analyzer = AnalyzerEngine(registry=registry, nlp_engine=spacy_nlp_engine)
+
+    results = analyzer.analyze(text, language="en", entities=[entity])
+
+    start = text.index(expected_value)
+    assert len(results) == 1
+    assert_result(results[0], entity, start, start + len(expected_value), 0.7)
+
+
+@pytest.mark.parametrize(
     "text, expected_value",
     [
         ("Billing provider EIN: 12-3456789", "12-3456789"),
@@ -515,6 +687,8 @@ def test_when_us_healthcare_admin_id_has_unrelated_context_then_not_detected(
         "Provider phone extension 12-3456789",
         "provider 00-0000000 listed",
         "Employee tax ID 12-3456789",
+        "Employee tax ID is 12-3456789",
+        "The billing provider is 12-3456789",
     ],
 )
 def test_when_ein_lacks_provider_tax_label_then_not_detected(
