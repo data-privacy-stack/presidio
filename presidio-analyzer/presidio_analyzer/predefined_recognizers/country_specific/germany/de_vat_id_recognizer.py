@@ -25,8 +25,11 @@ class DeVatIdRecognizer(PatternRecognizer):
     Real-world formatting on invoices and Impressum pages varies:
       DE123456789, DE 123456789, DE-123-456-789, DE 123 456 789, de123456789,
       DE.123.456.789.  The recognizer matches all of these via a lenient
-      pattern and normalises them (uppercase, strip whitespace/dashes/dots)
-      before applying the structural check.
+      pattern and normalises them (uppercase, strip spaces/dashes/dots)
+      before applying the structural check. Separators are single-line
+      (space, non-breaking space, dot or dash); tabs and line breaks are
+      not stripped, so separate lines or table fields cannot be joined
+      into one number.
 
     Check-digit policy (IMPORTANT — heuristic, not normative):
         The BZSt does NOT publish the USt-IdNr. Prüfziffer algorithm in any
@@ -78,7 +81,7 @@ class DeVatIdRecognizer(PatternRecognizer):
         ),
         Pattern(
             "Umsatzsteuer-Identifikationsnummer USt-IdNr. (with separators)",
-            r"\bDE[\s.\-]?\d{3}[\s.\-]?\d{3}[\s.\-]?\d{3}\b",
+            r"\bDE[ .\-\u00a0]?\d{3}[ .\-\u00a0]?\d{3}[ .\-\u00a0]?\d{3}\b",
             0.4,
         ),
     ]
@@ -102,10 +105,10 @@ class DeVatIdRecognizer(PatternRecognizer):
         "rechnung",
     ]
 
-    # Characters stripped during normalisation. Covers the common real-world
-    # formatting variants: "DE 123 456 789", "DE-123-456-789",
-    # "DE.123.456.789", and any mixture thereof.
-    _NORMALIZATION_STRIP = re.compile(r"[\s.\-]")
+    # Separators stripped during normalisation: single-line characters only
+    # (space, non-breaking space, dot, dash) matching PATTERNS above. Tabs and
+    # line breaks are kept so cross-line or cross-column strings fail length.
+    _NORMALIZATION_STRIP = re.compile(r"[ .\-\u00a0]")
 
     def __init__(
         self,

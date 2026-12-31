@@ -22,10 +22,22 @@ Real-world formatting variants that must normalise to a valid ID:
   "DE 136 695 976", "DE-136-695-976", "DE.136.695.976", "DE 136695976",
   lowercase variants.
 """
+import re
+from typing import List
+
 import pytest
 
-from tests import assert_result
+from presidio_analyzer import (
+    AnalyzerEngine,
+    EntityRecognizer,
+    LemmaContextAwareEnhancer,
+)
+from presidio_analyzer.nlp_engine import NlpArtifacts
 from presidio_analyzer.predefined_recognizers import DeVatIdRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+
+from tests import assert_result
+from tests.mocks import NlpEngineMock
 
 
 @pytest.fixture(scope="module")
@@ -239,3 +251,147 @@ def test_when_de_vat_id_validated_in_strict_mode_then_checksum_is_enforced(
     checksum failures drop the match like structural failures do.
     """
     assert strict_recognizer.validate_result(number) == expected
+
+
+# ---------------------------------------------------------------------------
+# Separators must not join separate lines or tab-separated fields
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "text",
+    [
+        "DE\n136695976",  # country code on one line, digits on the next
+        "DE\r\n136695976",
+        "DE 136\n695 976",
+        "DE 136\n695\n976",
+        "DE\t136695976",  # TSV field boundary between DE and the digits
+        "DE 136\t695\t976",
+    ],
+)
+def test_when_de_and_digits_cross_line_or_tab_boundary_then_not_detected(
+    text, recognizer, entities
+):
+    """Line breaks and tabs must not be stitched into a 1.0-score VAT number."""
+    assert recognizer.analyze(text, entities) == []
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "DE\n136695976",
+        "DE 136\n695 976",
+        "DE\t136695976",
+        "DE\u2028136695976",  # Unicode line separator
+    ],
+)
+def test_when_validate_result_given_line_break_or_tab_then_false(number, recognizer):
+    """Direct validation agrees with regex matching on cross-line input."""
+    assert recognizer.validate_result(number) is False
+
+
+@pytest.mark.parametrize(
+    "text, expected_start, expected_end",
+    [
+        # Non-breaking space (U+00A0) is a same-line invoice separator
+        ("DE\u00a0136\u00a0695\u00a0976", 0, 14),
+        ("Nr. DE\u00a0136\u00a0695\u00a0976 GmbH", 4, 18),
+        ("DE 136\u00a0695 976", 0, 14),
+    ],
+)
+def test_when_non_breaking_space_separator_then_still_detected(
+    text, expected_start, expected_end, recognizer, entities
+):
+    """Non-breaking spaces are same-line separators and still match."""
+    results = recognizer.analyze(text, entities)
+    assert len(results) == 1
+    assert_result(
+        results[0],
+        entities[0],
+        expected_start,
+        expected_end,
+        EntityRecognizer.MAX_SCORE,
+    )
+
+
+def test_when_context_word_present_then_checksum_fail_score_is_boosted(
+    recognizer, entities
+):
+    """DE123456789 fails checksum (keeps base 0.5); 'vat' context boosts to 0.85."""
+    nlp_engine = _GermanTokenNlpEngine()
+    artifacts_plain = NlpArtifacts(
+        [], ["DE123456789"], [0], ["de123456789"], nlp_engine, "de"
+    )
+    artifacts_ctx = NlpArtifacts(
+        [],
+        ["vat", "DE123456789"],
+        [0, 4],
+        ["vat", "de123456789"],
+        nlp_engine,
+        "de",
+    )
+    plain = recognizer.analyze("DE123456789", entities, artifacts_plain)
+    contextual = recognizer.analyze("vat DE123456789", entities, artifacts_ctx)
+    enhancer = LemmaContextAwareEnhancer()
+    recognizers = [recognizer]
+    plain = enhancer.enhance_using_context(
+        "DE123456789", plain, artifacts_plain, recognizers
+    )
+    contextual = enhancer.enhance_using_context(
+        "vat DE123456789", contextual, artifacts_ctx, recognizers
+    )
+
+    assert len(plain) == 1
+    assert len(contextual) == 1
+    assert plain[0].score == pytest.approx(0.5)
+    assert contextual[0].score == pytest.approx(0.85)
+    assert contextual[0].analysis_explanation.supportive_context_word == "vat"
+
+
+class _GermanTokenNlpEngine(NlpEngineMock):
+    """Minimal whitespace tokenizer so German YAML tests need no spaCy model."""
+
+    def get_supported_languages(self) -> List[str]:
+        return ["de"]
+
+    def process_text(self, text: str, language: str) -> NlpArtifacts:
+        tokens, indices, lemmas = [], [], []
+        for m in re.finditer(r"\S+", text):
+            tokens.append(m.group())
+            indices.append(m.start())
+            lemmas.append(m.group().lower())
+        return NlpArtifacts([], tokens, indices, lemmas, self, language)
+
+
+def test_recognizer_loads_and_detects_when_enabled_in_yaml(tmp_path):
+    """Detection and separator behaviour through the user-configured path."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - de
+recognizers:
+  - name: DeVatIdRecognizer
+    supported_languages:
+      - de
+    type: predefined
+    enabled: true
+    country_code: de
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(
+        conf_file=str(conf)
+    ).create_recognizer_registry()
+    assert [type(r).__name__ for r in registry.recognizers] == ["DeVatIdRecognizer"]
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=_GermanTokenNlpEngine(),
+        supported_languages=["de"],
+    )
+
+    results = analyzer.analyze("Rechnung DE136695976", language="de")
+    assert [(r.entity_type, r.start, r.end) for r in results] == [("DE_VAT_ID", 9, 20)]
+    assert results[0].score == pytest.approx(EntityRecognizer.MAX_SCORE)
+
+    # Country code DE at the end of one line and a numeric ID on the next line
+    cross_line = analyzer.analyze("Land DE\n136695976", language="de")
+    assert cross_line == []
