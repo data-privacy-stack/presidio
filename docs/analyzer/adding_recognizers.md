@@ -234,6 +234,8 @@ Additional examples can be found in the [OpenAPI spec](../api-docs/api-docs.html
 Recognizers can be loaded from a YAML file, which allows users to add recognition logic without writing code.
 An example YAML file can be found [here](https://github.com/data-privacy-stack/presidio/blob/main/presidio-analyzer/presidio_analyzer/conf/default_recognizers.yaml).
 
+The file must be saved as UTF-8; Presidio raises an error naming the file if it is not valid UTF-8.
+
 Once the YAML file is created, it can be loaded into the `RecognizerRegistry` instance.
 
 This example creates a `RecognizerRegistry` holding only the recognizers in the YAML file:
