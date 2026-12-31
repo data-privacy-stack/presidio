@@ -17,7 +17,9 @@ Scoring contract (see DePassportRecognizer.PATTERNS):
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.predefined_recognizers import DePassportRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 _PATTERN_SCORE = 0.4  # printed number, validate_result=None
 
@@ -98,3 +100,31 @@ def test_when_de_passport_validated_then_checksum_result_is_correct(
     number, expected, recognizer
 ):
     assert recognizer.validate_result(number) == expected
+
+
+def test_when_de_passport_enabled_in_yaml_then_number_is_detected(tmp_path):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - de
+recognizers:
+  - name: DePassportRecognizer
+    supported_languages:
+      - de
+    type: predefined
+    enabled: true
+    country_code: de
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    (recognizer,) = registry.recognizers
+
+    results = recognizer.analyze(
+        "Reisepass C01X00T47, MRZ C01X00T478D<<", ["DE_PASSPORT"]
+    )
+
+    assert sorted((r.start, r.end, r.score) for r in results) == [
+        (10, 19, 0.4),
+        (25, 35, EntityRecognizer.MAX_SCORE),
+    ]

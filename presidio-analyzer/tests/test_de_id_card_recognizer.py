@@ -16,7 +16,9 @@ Scoring contract (see DeIdCardRecognizer.PATTERNS):
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import EntityRecognizer
 from presidio_analyzer.predefined_recognizers import DeIdCardRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 # Pattern scores as declared in DeIdCardRecognizer.PATTERNS.
 _NPA_VALIDATED_SCORE = 1.0  # MAX_SCORE via validate_result=True
@@ -108,3 +110,31 @@ def test_when_de_id_card_validated_then_checksum_result_is_correct(
     number, expected, recognizer
 ):
     assert recognizer.validate_result(number) == expected
+
+
+def test_when_de_id_card_enabled_in_yaml_then_number_is_detected(tmp_path):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - de
+recognizers:
+  - name: DeIdCardRecognizer
+    supported_languages:
+      - de
+    type: predefined
+    enabled: true
+    country_code: de
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    (recognizer,) = registry.recognizers
+
+    results = recognizer.analyze(
+        "Ausweis L01X00T47, MRZ IDD<<L01X00T471", ["DE_ID_CARD"]
+    )
+
+    assert sorted((r.start, r.end, r.score) for r in results) == [
+        (8, 17, 0.4),
+        (28, 38, EntityRecognizer.MAX_SCORE),
+    ]
