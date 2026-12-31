@@ -335,6 +335,13 @@ recognizers:
     enabled: false
     country_code: fi
 
+  - name: TwNationalIdRecognizer
+    supported_languages:
+    - zh
+    type: predefined
+    enabled: false
+    country_code: tw
+
   - name: KrBrnRecognizer
     supported_languages: 
     - ko
