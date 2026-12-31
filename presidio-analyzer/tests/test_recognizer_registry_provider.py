@@ -4,6 +4,7 @@ import pytest
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 from typing import TYPE_CHECKING, Iterable, List, Optional
 from inspect import signature
 from presidio_analyzer import LocalRecognizer, PatternRecognizer
@@ -958,3 +959,114 @@ def test_misspelled_recognizer_class_is_rejected():
     assert "Predefined recognizer 'PhoneRecogniser' not found" in str(
         error.value.__cause__
     )
+
+
+@pytest.mark.parametrize(
+    "entry, name",
+    [
+        ({"class_name": "CreditCardRecognizer"}, "CreditCardRecognizer"),
+        (
+            {"class_name": "GLiNERRecognizer", "model_name": "org/model"},
+            "GLiNERRecognizer:org/model",
+        ),
+        (
+            {"class_name": "GLiNERRecognizer"},
+            "GLiNERRecognizer:urchade/gliner_multi_pii-v1",
+        ),
+        ({"class_name": "GLiNERRecognizer", "name": "pii"}, "pii"),
+        (
+            {"class_name": "CreditCardRecognizer", "model_name": "org/model"},
+            "CreditCardRecognizer",
+        ),
+    ],
+    ids=["class", "class_and_model", "default_model", "own_name", "no_model"],
+)
+def test_entry_without_a_name_is_named_after_its_class_and_model(entry, name):
+    configuration = {"recognizers": [{**entry, "enabled": False}]}
+
+    provider = RecognizerRegistryProvider(registry_configuration=configuration)
+
+    assert provider.configuration["recognizers"][0]["name"] == name
+
+
+def test_two_models_of_one_class_share_a_registry():
+    models = ["org/first", "org/second"]
+    with patch(
+        "presidio_analyzer.predefined_recognizers.ner.gliner_recognizer.GLiNER"
+    ):
+        registry = RecognizerRegistryProvider(
+            registry_configuration={
+                "supported_languages": ["en"],
+                "strict": True,
+                "recognizers": [
+                    {"class_name": "GLiNERRecognizer", "model_name": model}
+                    for model in models
+                ],
+            }
+        ).create_recognizer_registry()
+
+    assert [(r.name, r.model_name) for r in registry.recognizers] == [
+        (f"GLiNERRecognizer:{model}", model) for model in models
+    ]
+
+
+def test_misspelled_class_of_an_entry_without_a_name_is_rejected():
+    with pytest.raises(ValueError) as error:
+        _load_recognizer({"class_name": "GLiNERRecogniser"})
+
+    assert "Predefined recognizer 'GLiNERRecogniser' not found" in str(
+        error.value.__cause__
+    )
+
+
+@pytest.mark.parametrize("name, loaded", [("other", True), ("ssn", False)])
+def test_disabled_entry_turns_off_only_its_own_name(name, loaded, mock_nlp_engine):
+    provider = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en"],
+            "recognizers": [
+                {"name": name, "class_name": "UsSsnRecognizer"},
+                {"name": "ssn", "class_name": "UsSsnRecognizer", "enabled": False},
+                {"name": "other", "class_name": "UrlRecognizer", "enabled": False},
+            ],
+        },
+        nlp_engine=mock_nlp_engine,
+    )
+
+    registry = provider.create_recognizer_registry()
+
+    assert (name in [recognizer.name for recognizer in registry.recognizers]) is loaded
+
+
+def test_repeated_name_warns_and_is_rejected_in_a_strict_configuration():
+    configuration = {
+        "supported_languages": ["en"],
+        "recognizers": [
+            {"name": "ids", "class_name": "CreditCardRecognizer"},
+            {"name": "ids", "class_name": "UsSsnRecognizer"},
+        ],
+    }
+    problem = r"Several recognizers of the same language are named \['ids'\]"
+
+    with pytest.warns(DeprecationWarning, match=problem):
+        registry = RecognizerRegistryProvider(
+            registry_configuration=configuration
+        ).create_recognizer_registry()
+    assert len(registry.recognizers) == 2
+
+    with pytest.raises(ValueError, match=problem):
+        RecognizerRegistryProvider(
+            registry_configuration={**configuration, "strict": True}
+        ).create_recognizer_registry()
+
+
+def test_one_name_in_several_languages_is_not_a_problem():
+    provider = RecognizerRegistryProvider(
+        registry_configuration={
+            "supported_languages": ["en", "es"],
+            "recognizers": [{"name": "CreditCardRecognizer"}],
+            "strict": True,
+        }
+    )
+
+    assert len(provider.create_recognizer_registry().recognizers) == 2
