@@ -107,35 +107,38 @@ class RecognizerListLoader:
 
         Creating a new recognizer for each supported language.
         If language wasn't specified, create a recognizer for each supported language.
+        A language without context words of its own uses the recognizer's context.
 
         :param recognizer_conf: The aforementioned recognizer.
         :return: The list of recognizers in the supported languages.
         """
+        context = RecognizerListLoader._get_recognizer_context(
+            recognizer=recognizer_conf
+        )
         if (
             isinstance(recognizer_conf, str)
             or "supported_languages" not in recognizer_conf
             or recognizer_conf["supported_languages"] is None
         ):
             return [
-                {
-                    "supported_language": language,
-                    "context": RecognizerListLoader._get_recognizer_context(
-                        recognizer=recognizer_conf
-                    ),
-                }
+                {"supported_language": language, "context": context}
                 for language in supported_languages
             ]
 
         if isinstance(recognizer_conf["supported_languages"][0], str):
             return [
-                {"supported_language": language, "context": None}
+                {"supported_language": language, "context": context}
                 for language in recognizer_conf["supported_languages"]
             ]
 
         return [
             {
                 "supported_language": language["language"],
-                "context": language.get("context", None),
+                "context": (
+                    language["context"]
+                    if language.get("context") is not None
+                    else context
+                ),
             }
             for language in recognizer_conf["supported_languages"]
         ]
