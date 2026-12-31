@@ -155,6 +155,16 @@ class PatternRecognizer(LocalRecognizer):
         """
         return None
 
+    def _get_match_score(self, pattern: Pattern, pattern_text: str) -> float:
+        """
+        Return the score of a match before validation and context.
+
+        :param pattern: The pattern that matched
+        :param pattern_text: Text detected as pattern by regex
+        :return: The score of the match
+        """
+        return pattern.score
+
     @staticmethod
     def build_regex_explanation(
         recognizer_name: str,
@@ -231,7 +241,7 @@ class PatternRecognizer(LocalRecognizer):
                     if current_match == "":
                         continue
 
-                    score = pattern.score
+                    score = self._get_match_score(pattern, current_match)
 
                     validation_result = self.validate_result(current_match)
                     description = self.build_regex_explanation(

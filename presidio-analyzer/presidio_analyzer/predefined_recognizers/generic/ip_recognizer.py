@@ -1,7 +1,11 @@
 import ipaddress
-from typing import List, Optional
+import re
+from typing import TYPE_CHECKING, List, Optional
 
-from presidio_analyzer import Pattern, PatternRecognizer
+from presidio_analyzer import Pattern, PatternRecognizer, RecognizerResult
+
+if TYPE_CHECKING:
+    from presidio_analyzer.nlp_engine import NlpArtifacts
 
 
 class IpRecognizer(PatternRecognizer):
@@ -44,6 +48,10 @@ class IpRecognizer(PatternRecognizer):
 
     CONTEXT = ["ip", "ipv4", "ipv6"]
 
+    # Logs can pad every octet to three digits, such as 192.168.001.010
+    PADDED_IPV4 = re.compile(r"\b(?=(?:\d{3}\.){0,3}0)\d{3}(?:\.\d{3}){3}\b")
+    PADDED_IPV4_SCORE = 0.3
+
     def __init__(
         self,
         patterns: Optional[List[Pattern]] = None,
@@ -62,6 +70,32 @@ class IpRecognizer(PatternRecognizer):
             name=name,
         )
 
+    def analyze(
+        self,
+        text: str,
+        entities: List[str],
+        nlp_artifacts: Optional["NlpArtifacts"] = None,
+        regex_flags: Optional[int] = None,
+    ) -> List[RecognizerResult]:
+        """
+        Analyze text and note in the explanation why a padded address scores low.
+
+        :param text: Text to be analyzed
+        :param entities: Entities this recognizer can detect
+        :param nlp_artifacts: Output values from the NLP engine
+        :param regex_flags: regex flags to be used in regex matching
+        :return: The IP addresses found
+        """
+        results = super().analyze(text, entities, nlp_artifacts, regex_flags)
+        for result in results:
+            if self.PADDED_IPV4.fullmatch(text[result.start : result.end]):
+                result.analysis_explanation.append_textual_explanation_line(
+                    "Pattern score is capped at "
+                    f"{self.PADDED_IPV4_SCORE} for zero-padded IPv4 addresses, "
+                    "which can look like dotted ID numbers."
+                )
+        return results
+
     def invalidate_result(self, pattern_text: str) -> bool:
         """
         Check if the pattern text cannot be validated as an IP address.
@@ -69,7 +103,27 @@ class IpRecognizer(PatternRecognizer):
         :param pattern_text: Text detected as pattern by regex
         :return: True if invalidated
         """
+        # ipaddress rejects leading zeros. Mixed widths stay rejected, such as the
+        # phone number 06.12.34.56.78.
+        unpadded_text = self.PADDED_IPV4.sub(
+            lambda match: ".".join(str(int(octet)) for octet in match[0].split(".")),
+            pattern_text,
+        )
         try:
-            ipaddress.ip_interface(pattern_text)
+            ipaddress.ip_interface(unpadded_text)
         except ValueError:
             return True
+
+    def _get_match_score(self, pattern: Pattern, pattern_text: str) -> float:
+        """
+        Lower the score of a padded IPv4 address on its own.
+
+        Dotted ID numbers can look the same.
+
+        :param pattern: The pattern that matched
+        :param pattern_text: Text detected as pattern by regex
+        :return: The score of the match
+        """
+        if self.PADDED_IPV4.fullmatch(pattern_text):
+            return min(pattern.score, self.PADDED_IPV4_SCORE)
+        return pattern.score
