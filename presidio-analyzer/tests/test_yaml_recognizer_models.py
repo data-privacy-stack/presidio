@@ -195,6 +195,25 @@ def test_custom_recognizer_config_with_patterns():
     assert config.patterns == patterns
 
 
+def test_predefined_recognizer_config_keeps_country_code_on_dump():
+    """The loader cross-checks this field, so the dump has to carry it."""
+    config = PredefinedRecognizerConfig(
+        name="UsSsnRecognizer",
+        supported_languages=["en"],
+        country_code=" US ",
+    )
+
+    assert config.country_code == "us"
+    assert config.model_dump()["country_code"] == "us"
+
+    # A bare ``country_code:`` line in YAML parses as None and must stay None.
+    untagged = PredefinedRecognizerConfig(
+        name="CreditCardRecognizer", country_code=None
+    )
+    assert untagged.country_code is None
+    assert "country_code" not in untagged.model_dump(exclude_none=True)
+
+
 def test_custom_recognizer_config_with_country_code():
     """Custom YAML model preserves normalized country_code for filtering."""
     config = CustomRecognizerConfig(

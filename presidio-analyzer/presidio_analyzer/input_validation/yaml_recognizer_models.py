@@ -49,6 +49,8 @@ class BaseRecognizerConfig(BaseModel):
     (either in supported_language or have a supported_languages with length 1).
     :param supported_entity: Supported entity for this recognizer (legacy)
     :param supported_entities: List of supported entities for this recognizer.
+    :param country_code: Optional ISO 3166-1 alpha-2 country tag.
+    :param score_thresholds: Default and entity-specific score thresholds.
     """
 
     name: str = Field(..., description="Instance name for the recognizer")
@@ -85,6 +87,21 @@ class BaseRecognizerConfig(BaseModel):
         default=None,
         description="Default and entity-specific score thresholds",
     )
+    country_code: Optional[str] = Field(
+        default=None,
+        description=("Optional ISO 3166-1 alpha-2 country tag for country filtering"),
+    )
+
+    @field_validator("country_code")
+    @classmethod
+    def validate_country_code(cls, value: Optional[str]) -> Optional[str]:
+        """Normalize the optional country tag and reject a blank one."""
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if not normalized:
+            raise ValueError("country_code must be a non-empty string")
+        return normalized
 
     @model_validator(mode="before")
     @classmethod
@@ -462,10 +479,6 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
     supported_entity: str = Field(
         ..., description="Entity type this recognizer detects"
     )
-    country_code: Optional[str] = Field(
-        default=None,
-        description=("Optional ISO 3166-1 alpha-2 country tag for country filtering"),
-    )
     patterns: Optional[List[Dict[str, Any]]] = Field(
         default=None, description="List of patterns"
     )
@@ -517,22 +530,6 @@ class CustomRecognizerConfig(BaseRecognizerConfig):
                 except PredefinedRecognizerNotFoundError:
                     pass
         return data
-
-    @field_validator("country_code")
-    @classmethod
-    def validate_country_code(cls, value: Optional[str]) -> Optional[str]:
-        """Validate and normalize the optional custom recognizer country tag."""
-        if value is None:
-            return None
-        if not isinstance(value, str):
-            raise ValueError(
-                "country_code must be a single non-empty string, "
-                f"got {type(value).__name__}: {value!r}"
-            )
-        normalized = value.strip().lower()
-        if not normalized:
-            raise ValueError("country_code must be a non-empty string")
-        return normalized
 
     @field_validator("patterns")
     @classmethod

@@ -562,3 +562,44 @@ def test_recognizer_registry_config_rejects_invalid_supported_countries():
             recognizers=COUNTRY_FILTER_RECOGNIZERS,
             supported_countries=["  "],
         )
+
+
+def test_yaml_country_code_mismatch_on_predefined_recognizer_is_rejected():
+    """A predefined recognizer tagged with the wrong country must not load.
+
+    default_recognizers.yaml documents ``country_code`` as mirroring the class
+    attribute and says mismatches raise at load time. Without the error the
+    recognizer is dropped by the country filter instead, leaving a config that
+    enables it detecting nothing at all.
+    """
+    names, error = load_registry_names(
+        supported_countries=["pl"],
+        recognizers=[
+            {
+                "name": "UsSsnRecognizer",
+                "type": "predefined",
+                "supported_languages": ["en"],
+                "country_code": "pl",
+            }
+        ],
+    )
+
+    assert names is None, "a country_code that disagrees with the class must raise"
+    assert "UsSsnRecognizer.COUNTRY_CODE = 'us'" in error
+
+
+def test_yaml_country_code_matching_predefined_class_loads():
+    """The shipped shape of the field, a matching code, keeps working."""
+    names, error = load_registry_names(
+        recognizers=[
+            {
+                "name": "UsSsnRecognizer",
+                "type": "predefined",
+                "supported_languages": ["en"],
+                "country_code": "US",
+            }
+        ],
+    )
+
+    assert error is None
+    assert names == ["UsSsnRecognizer"]
