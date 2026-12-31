@@ -1,6 +1,9 @@
 from typing import List, Optional, Tuple
 
 from presidio_analyzer import EntityRecognizer, Pattern, PatternRecognizer
+from presidio_analyzer.predefined_recognizers.generic.payment_card import (
+    luhn_checksum,
+)
 
 
 class CreditCardRecognizer(PatternRecognizer):
@@ -17,9 +20,26 @@ class CreditCardRecognizer(PatternRecognizer):
     """
 
     PATTERNS = [
+        # Issuer lengths beyond the weak pattern's 17-digit maximum,
+        # mirroring the table in payment_card.py: Visa and Discover at
+        # 19 digits, JCB and UnionPay at 18-19 digits. Kept separate so
+        # prefix and length stay exact; the Luhn checksum still applies.
+        Pattern(
+            "Long payment cards (18-19 digits)",
+            r"\b(?:(?:4\d{3}|6011|65\d{2}|64[4-9]\d)[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{3}|(?:35|62)\d{2}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{2,3})\b",  # noqa: E501
+            0.3,
+        ),
         Pattern(
             "All Credit Cards (weak)",
             r"\b(?!1\d{12}(?!\d))((4\d{3})|(5[0-5]\d{2})|(6\d{3})|(1\d{3})|(3\d{3}))[- ]?(\d{3,4})[- ]?(\d{3,4})[- ]?(\d{3,5})\b",  # noqa: E501
+            0.3,
+        ),
+        # Mastercard 2-series: IIN range 2221-2720, 16 digits.
+        # Kept as a separate pattern so the range and length stay exact;
+        # the Luhn checksum in validate_result still applies.
+        Pattern(
+            "Mastercard 2-series",
+            r"\b(?:222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b",  # noqa: E501
             0.3,
         ),
     ]
@@ -64,19 +84,4 @@ class CreditCardRecognizer(PatternRecognizer):
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
         )
-        checksum = self.__luhn_checksum(sanitized_value)
-
-        return checksum
-
-    @staticmethod
-    def __luhn_checksum(sanitized_value: str) -> bool:
-        def digits_of(n: str) -> List[int]:
-            return [int(dig) for dig in str(n)]
-
-        digits = digits_of(sanitized_value)
-        odd_digits = digits[-1::-2]
-        even_digits = digits[-2::-2]
-        checksum = sum(odd_digits)
-        for d in even_digits:
-            checksum += sum(digits_of(str(d * 2)))
-        return checksum % 10 == 0
+        return luhn_checksum(sanitized_value)
