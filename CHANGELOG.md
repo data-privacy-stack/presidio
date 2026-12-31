@@ -3,6 +3,9 @@
 All notable changes to this project will be documented in this file.
 
 ## [unreleased]
+### Analyzer
+#### Added
+- Added a Malaysian MyKad recognizer (`MY_NRIC`) for dashed, compact and spaced numbers, with birth-date and state-code checks, IC/KP context words, and E.164 phone numbers excluded (#2478) (Thanks @lonewarrior96)
 
 ## [2.2.366] - 2026-10-27
 ### General
