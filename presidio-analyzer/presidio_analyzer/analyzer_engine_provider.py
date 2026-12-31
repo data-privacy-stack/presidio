@@ -55,7 +55,12 @@ class AnalyzerEngineProvider:
     def get_configuration(
         self, conf_file: Optional[Union[Path, str]]
     ) -> Union[Dict[str, Any]]:
-        """Retrieve analyzer engine configuration from the provided file."""
+        """Retrieve analyzer engine configuration from the provided file.
+
+        :param conf_file: the path to the analyzer configuration file.
+        When None, the packaged default configuration is used.
+        :raises ValueError: when conf_file cannot be parsed.
+        """
 
         if not conf_file:
             default_conf_file = self._get_full_conf_path()
@@ -78,13 +83,10 @@ class AnalyzerEngineProvider:
                 configuration = yaml.safe_load(
                     read_utf8_file(self._get_full_conf_path())
                 )
-            except Exception:
-                logger.warning(
-                    f"Failed to parse file {conf_file}, resorting to default"
-                )
-                configuration = yaml.safe_load(
-                    read_utf8_file(self._get_full_conf_path())
-                )
+            except Exception as e:
+                raise ValueError(
+                    f"Failed to parse file {conf_file}. Error: {str(e)}"
+                ) from e
 
         ConfigurationValidator.validate_analyzer_configuration(configuration)
         logger.debug("Analyzer configuration validation passed")
