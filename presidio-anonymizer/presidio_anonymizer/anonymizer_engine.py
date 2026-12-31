@@ -96,14 +96,18 @@ class AnonymizerEngine(EngineBase):
             analyzer_results, conflict_resolution
         )
 
+        operators = self.__check_or_add_default_operator(operators)
+        if conflict_resolution != ConflictResolutionStrategy.REMOVE_INTERSECTIONS:
+            analyzer_results = self._trim_partial_intersections(
+                analyzer_results, operators=operators
+            )
+
         if merge_entities_with_spaces:
             merged_results = self._merge_entities_with_spaces_between(
                 text, analyzer_results
             )
         else:
             merged_results = analyzer_results
-
-        operators = self.__check_or_add_default_operator(operators)
 
         return self._operate(
             text=text,
@@ -155,32 +159,79 @@ class AnonymizerEngine(EngineBase):
         # it adjust the start and end positions of overlapping results and removes
         # All types of conflicts among entities as well as text.
         if conflict_resolution == ConflictResolutionStrategy.REMOVE_INTERSECTIONS:
-            # Sort by end as well, so after a trim the shorter of two results that
-            # now share a start is resolved against the longer one, not skipped.
-            unique_text_metadata_elements.sort(
-                key=lambda element: (element.start, element.end)
+            unique_text_metadata_elements = self._trim_partial_intersections(
+                unique_text_metadata_elements
             )
-            elements_length = len(unique_text_metadata_elements)
-            index = 0
-            while index < elements_length - 1:
-                current_entity = unique_text_metadata_elements[index]
-                next_entity = unique_text_metadata_elements[index + 1]
-                if current_entity.end <= next_entity.start:
-                    index += 1
-                else:
-                    if current_entity.score >= next_entity.score:
-                        next_entity.start = current_entity.end
-                    else:
-                        current_entity.end = next_entity.start
-                    unique_text_metadata_elements.sort(
-                        key=lambda element: (element.start, element.end)
-                    )
-            unique_text_metadata_elements = [
-                element
-                for element in unique_text_metadata_elements
-                if element.start < element.end
-            ]
         return unique_text_metadata_elements
+
+    def _trim_partial_intersections(
+        self,
+        analyzer_results: List[RecognizerResult],
+        operators: Optional[Dict[str, OperatorConfig]] = None,
+    ) -> List[RecognizerResult]:
+        """
+        Adjust partially overlapping entities so they no longer share characters.
+
+        Higher-scoring entities keep the intersection. On equal scores, the
+        entity that appears later in the sorted list yields the overlap.
+
+        When *operators* is given, only overlapping pairs whose entity types are
+        both configured to use ``encrypt`` are trimmed. This avoids changing
+        spans for unrelated operators (for example ``hash``) when ``encrypt`` is
+        configured for another entity type.
+        """
+        unique_text_metadata_elements = list(analyzer_results)
+        # Sort by end as well, so after a trim the shorter of two results that
+        # now share a start is resolved against the longer one, not skipped.
+        unique_text_metadata_elements.sort(
+            key=lambda element: (element.start, element.end)
+        )
+        elements_length = len(unique_text_metadata_elements)
+        index = 0
+        while index < elements_length - 1:
+            current_entity = unique_text_metadata_elements[index]
+            next_entity = unique_text_metadata_elements[index + 1]
+            if current_entity.end <= next_entity.start:
+                index += 1
+            else:
+                if operators is not None and not self._pair_both_use_encrypt(
+                    current_entity, next_entity, operators
+                ):
+                    index += 1
+                    continue
+                if current_entity.score >= next_entity.score:
+                    next_entity.start = current_entity.end
+                else:
+                    current_entity.end = next_entity.start
+                unique_text_metadata_elements.sort(
+                    key=lambda element: (element.start, element.end)
+                )
+        return [
+            element
+            for element in unique_text_metadata_elements
+            if element.start < element.end
+        ]
+
+    @staticmethod
+    def _entity_operator_name(
+        entity_type: str, operators: Dict[str, OperatorConfig]
+    ) -> str:
+        operator_config = operators.get(entity_type) or operators.get("DEFAULT")
+        return operator_config.operator_name if operator_config else DEFAULT
+
+    @staticmethod
+    def _pair_both_use_encrypt(
+        first: RecognizerResult,
+        second: RecognizerResult,
+        operators: Dict[str, OperatorConfig],
+    ) -> bool:
+        encrypt = "encrypt"
+        return (
+            AnonymizerEngine._entity_operator_name(first.entity_type, operators)
+            == encrypt
+            and AnonymizerEngine._entity_operator_name(second.entity_type, operators)
+            == encrypt
+        )
 
     def _merge_same_entity_type_intersections(
         self, analyzer_results: List[RecognizerResult]
@@ -282,7 +333,7 @@ class AnonymizerEngine(EngineBase):
         for result in sorted(analyzer_results, key=lambda x: (x.start, x.end)):
             if prev_result is not None:
                 if prev_result.entity_type == result.entity_type:
-                    if re.search(r"^( )+$", text[prev_result.end:result.start]):
+                    if re.search(r"^( )+$", text[prev_result.end : result.start]):
                         merged_results.remove(prev_result)
                         result.start = prev_result.start
             merged_results.append(result)
