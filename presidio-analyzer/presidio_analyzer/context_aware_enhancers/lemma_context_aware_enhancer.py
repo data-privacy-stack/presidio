@@ -158,7 +158,10 @@ class LemmaContextAwareEnhancer(ContextAwareEnhancer):
             surrounding_words.extend(context)
 
             supportive_context_word = self._find_supportive_word_in_context(
-                surrounding_words, recognizer.context, self.context_matching_mode
+                surrounding_words,
+                recognizer.context,
+                self.context_matching_mode,
+                recognizer.supported_language,
             )
             if supportive_context_word != "":
                 result.score += self.context_similarity_factor
@@ -175,10 +178,31 @@ class LemmaContextAwareEnhancer(ContextAwareEnhancer):
         return matched
 
     @staticmethod
+    def _normalize_case(word: str, language: Optional[str] = None) -> str:
+        """
+        Lowercase a word for a case-insensitive comparison.
+
+        In Turkish and Azerbaijani "I" is the uppercase of "ı" and "İ" of "i",
+        but `str.lower` maps "I" to "i" and "İ" to "i" plus a combining dot, so
+        "KAYIT" would not match "kayıt", nor "KİMLİK" "kimlik". For these
+        languages all forms of the letter are therefore compared as "i". Mapping
+        "I" to "ı" instead would break the non-Turkish context words of the
+        recognizers, e.g. "NATIONAL ID" and "national id".
+
+        :param word: the word to lowercase
+        :param language: the language of the recognizer
+        """
+        word = word.lower()
+        if language in ("tr", "az"):
+            word = word.replace("i\u0307", "i").replace("ı", "i")
+        return word
+
+    @staticmethod
     def _find_supportive_word_in_context(
         context_list: List[str],
         recognizer_context_list: List[str],
         matching_mode: str = "substring",
+        language: Optional[str] = None,
     ) -> str:
         """
         Find words in the text which are relevant for context evaluation.
@@ -195,34 +219,31 @@ class LemmaContextAwareEnhancer(ContextAwareEnhancer):
                 context keywords manually specified by the recognizer's author
         :param matching_mode: Matching mode ('whole_word' or 'substring').
                Defaults to 'substring'.
+        :param language: the language of the recognizer
         """
         word = ""
         # If the context list is empty, no need to continue
         if context_list is None or recognizer_context_list is None:
             return word
 
+        normalize = LemmaContextAwareEnhancer._normalize_case
+        context_list = [normalize(keyword, language) for keyword in context_list]
+
         for predefined_context_word in recognizer_context_list:
             result = False
+            normalized_word = normalize(predefined_context_word, language)
 
             if matching_mode == "substring":
                 # Substring match (case-insensitive) - default behavior
                 # for backward compatibility
                 result = next(
-                    (
-                        True
-                        for keyword in context_list
-                        if predefined_context_word.lower() in keyword.lower()
-                    ),
+                    (True for keyword in context_list if normalized_word in keyword),
                     False,
                 )
             elif matching_mode == "whole_word":
                 # Exact whole-word match (case-insensitive)
                 result = next(
-                    (
-                        True
-                        for keyword in context_list
-                        if predefined_context_word.lower() == keyword.lower()
-                    ),
+                    (True for keyword in context_list if normalized_word == keyword),
                     False,
                 )
 
