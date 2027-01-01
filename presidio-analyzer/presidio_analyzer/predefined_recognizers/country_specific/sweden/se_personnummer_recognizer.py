@@ -30,14 +30,17 @@ class SePersonnummerRecognizer(PatternRecognizer):
     #  Regular expressions – allow 6‑ or 8‑digit date parts.
     # ---------------------------------------------------------------------
     PATTERNS = [
+        # The date part is YYMMDD or YYYYMMDD, never 7 digits. The lookarounds
+        # of the weak pattern reject digits that are part of a longer number,
+        # while still matching a number glued to a letter ("pnr8112189876").
         Pattern(
             "Swedish Personnummer (Medium)",
-            r"\b(\d{6,8})([-+]?)\d{4}\b",
+            r"\b(\d{6}|\d{8})([-+]?)\d{4}\b",
             0.5,
         ),
         Pattern(
             "Swedish Personnummer (Very Weak)",
-            r"(\d{6,8})([-+]?)\d{4}",
+            r"(?<!\d)(\d{6}|\d{8})([-+]?)\d{4}(?!\d)",
             0.1,
         ),
     ]
