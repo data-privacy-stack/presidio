@@ -117,13 +117,22 @@ def test_repeated_dot_input_does_not_backtrack(recognizer, entities):
     assert elapsed < 15
 
 
-def test_url_credentials_do_not_swallow_a_following_email(recognizer, entities):
-    # "," is not part of the user info, so an address after a comma is not
-    # read as the user of the URL before it.
-    text = "https://example.com,bob@example.org"
+@pytest.mark.parametrize("url", ["https://example.com", "https://example.com:8080"])
+def test_url_credentials_do_not_swallow_a_following_email(recognizer, entities, url):
+    """A comma-separated address after a URL stays outside its span."""
+    text = f"{url},bob@example.org"
     results = recognizer.analyze(text, entities)
     assert any(r.start == 0 and r.end == 19 for r in results)
-    assert all(r.end <= 19 or r.start >= 20 for r in results)
+    assert all(r.end <= 19 or r.start >= len(url) + 1 for r in results)
+
+
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+def test_url_password_can_include_a_comma(recognizer, entities, quote):
+    """Credentials remain in the detected span, even in a quoted URL."""
+    url = f"{quote}https://user:part,rest@example.com/path{quote}"
+    results = recognizer.analyze(f"URL {url} end", entities)
+    assert len(results) == 1
+    assert_result(results[0], "URL", 4, 4 + len(url), 0.6)
 
 
 def test_quoted_url_with_credentials_includes_the_quotes(recognizer, entities):
@@ -163,7 +172,7 @@ def test_url_with_credentials_detected_when_loaded_from_default_yaml():
     ).create_recognizer_registry()
     assert [type(r).__name__ for r in registry.recognizers] == ["UrlRecognizer"]
 
-    text = "db: https://admin:hunter2@db.internal.example.org/console"
+    text = "db: https://user:part,rest@db.example.org/console"
     results = registry.recognizers[0].analyze(text, ["URL"])
     assert len(results) == 1
     assert_result(results[0], "URL", 4, len(text), 0.6)

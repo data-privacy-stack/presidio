@@ -48,9 +48,17 @@ class UrlRecognizer(PatternRecognizer):
     # Userinfo (https://user:pass@host) is part of the URL: consuming
     # it keeps the credentials inside the span instead of leaving
     # "https://user:pass@" behind in anonymized text. The character
-    # class is the RFC 3986 userinfo set (unreserved, sub-delims, ":",
-    # percent-encoding), so a "?" or "/" still ends the authority.
-    _USERINFO = r"(?:[A-Za-z0-9\-._~!$&'()*+;=:%]{1,256}@)?"
+    # class follows RFC 3986 section 3.2.1. In free text a comma may also
+    # separate a URL from an email address. Accept it only after a password
+    # colon, preferring the list interpretation after a host and numeric port.
+    # Bound the whole userinfo before matching either form.
+    _USERINFO_CHARS = r"A-Za-z0-9\-._~!$&'()*+;=:%"
+    _USERINFO = (
+        rf"(?:(?=[{_USERINFO_CHARS},]{{1,256}}@)"
+        rf"(?:[{_USERINFO_CHARS}]+|"
+        r"(?![a-z0-9-]+(?:\.[a-z0-9-]+)+:[0-9]{1,5},)"
+        rf"[{_USERINFO_CHARS}]*:[{_USERINFO_CHARS},]+)@)?"
+    )
 
     # A second domain-like segment after "@"
     # (http://example.com@evil.com) is also part of the URL: without
