@@ -79,9 +79,10 @@ class DataProcessorBase(ABC):
             operator = operators_factory.create_operator_class(
                 operator_config.operator_name, OperatorType.Anonymize
             )
-            operator_callable = self._create_operator_callable(
-                operator, operator_config.params
-            )
+            # Pass the entity type to the operator, as the text anonymizer does,
+            # so e.g. "replace" without a new_value renders "<ENTITY_TYPE>".
+            params = {**operator_config.params, "entity_type": entity}
+            operator_callable = self._create_operator_callable(operator, params)
             key_to_operator_mapping[key] = operator_callable
 
         return key_to_operator_mapping
