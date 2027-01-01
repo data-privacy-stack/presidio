@@ -107,6 +107,12 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | IN_PASSPORT | Indian Passport Number | Pattern match, Context |
 | IN_GSTIN | The Indian Goods and Services Tax Identification Number (GSTIN) is a 15-character identifier with state code (01-37), PAN, registration number, 'Z', and checksum. | Pattern match, context, and validation |
 
+### Pakistan
+
+| Entity Type | Description | Detection Method |
+| --- | --- | --- |
+| PK_CNIC | Pakistani Computerised National Identity Card number, in compact or 5-7-1 hyphenated form. Enable the recognizer and configure the desired `en` and/or `ur` supported languages. A format match does not verify issuance. | Pattern match and context |
+
 ### Finland
 | FieldType  | Description                                                                                             | Detection Method                         |
 |------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
