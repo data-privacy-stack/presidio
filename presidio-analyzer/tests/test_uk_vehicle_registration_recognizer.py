@@ -1,5 +1,6 @@
 import pytest
 from presidio_analyzer.predefined_recognizers import UkVehicleRegistrationRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 from tests.assertions import assert_result_within_score_range
 
@@ -26,35 +27,35 @@ def entities():
             "AB51 ABC",
             1,
             ((0, 8),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
         ),
         # Valid: no space
         (
             "BD62XYZ",
             1,
             ((0, 7),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
         ),
         # Valid: with hyphen
         (
             "LN14-HGT",
             1,
             ((0, 8),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
         ),
         # Valid: lowercase (PatternRecognizer uses re.IGNORECASE)
         (
             "aa02 aaa",
             1,
             ((0, 8),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
         ),
         # Valid: embedded in text
         (
             "My car reg is AB51 ABC and it expires",
             1,
             ((14, 22),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
         ),
         # Valid: multiple in text
         (
@@ -65,8 +66,8 @@ def entities():
                 (22, 29),
             ),
             (
-                (1.0, 1.0),
-                (1.0, 1.0),
+                (0.3, 0.3),
+                (0.3, 0.3),
             ),
         ),
         # Valid: September age id (51-79)
@@ -74,7 +75,15 @@ def entities():
             "AB70 DEF",
             1,
             ((0, 8),),
-            ((1.0, 1.0),),
+            ((0.3, 0.3),),
+        ),
+        # Lookalike: a username with the current-format shape keeps the
+        # weak pattern score instead of being reported at full confidence
+        (
+            "Logged in as my25cat",
+            1,
+            ((13, 20),),
+            ((0.3, 0.3),),
         ),
         # Invalid: I in first area code letter
         (
@@ -239,3 +248,50 @@ def test_when_vehicle_reg_in_text_then_all_uk_registrations_found(  # noqa: D103
         assert_result_within_score_range(
             res, entities[0], st_pos, fn_pos, st_score, fn_score
         )
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("AB51 ABC", None),
+        ("aa02 aaa", None),
+        ("AB79-XYZ", None),
+        ("AB01 ABC", False),
+        ("AB30 ABC", False),
+        ("AB50 ABC", False),
+        ("A123 BCD", None),
+        ("ABC 123D", None),
+    ],
+)
+def test_validate_result_does_not_promote_current_format(  # noqa: D103
+    recognizer, text, expected
+):
+    assert recognizer.validate_result(text) is expected
+
+
+def test_recognizer_loaded_from_yaml_keeps_pattern_score(tmp_path):
+    """The recognizer users enable in YAML reports plates at the pattern score."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: UkVehicleRegistrationRecognizer
+    supported_languages:
+      - en
+    type: predefined
+    enabled: true
+    country_code: uk
+""",
+        encoding="utf-8",
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    [recognizer] = registry.get_recognizers(language="en", all_fields=True)
+    entities = ["UK_VEHICLE_REGISTRATION"]
+
+    results = recognizer.analyze("My car reg is AB51 ABC", entities)
+    assert len(results) == 1
+    assert_result_within_score_range(results[0], entities[0], 14, 22, 0.3, 0.3)
+
+    assert recognizer.analyze("AB35 ABC", entities) == []

@@ -77,11 +77,15 @@ class TrLicensePlateRecognizer(PatternRecognizer):
 
     def validate_result(self, pattern_text: str) -> Union[bool, None]:
         """
-        Validate the matched pattern by checking province code is 01-81.
+        Reject a match whose province code is not 01-81.
+
+        A valid province code only says the text has the shape of a plate, so
+        it does not raise the score: the pattern score stands and context
+        words decide the confidence.
 
         :param pattern_text: The matched text to validated.
         Only the part in text that was detected by the regex engine
-        :return: True if province code valid, False if invalid, None if not a plate
+        :return: False if the province code is invalid, None otherwise
         """
         sanitized_value = EntityRecognizer.sanitize_value(
             pattern_text, self.replacement_pairs
@@ -91,6 +95,7 @@ class TrLicensePlateRecognizer(PatternRecognizer):
             province_code = sanitized_value[:2]
             if province_code.isdigit():
                 code = int(province_code)
-                return 1 <= code <= 81
+                if not 1 <= code <= 81:
+                    return False
 
         return None
