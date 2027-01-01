@@ -1,3 +1,4 @@
+from datetime import date
 from typing import List, Optional
 
 from presidio_analyzer import Pattern, PatternRecognizer
@@ -5,7 +6,12 @@ from presidio_analyzer import Pattern, PatternRecognizer
 
 class PlPeselRecognizer(PatternRecognizer):
     """
-    Recognize PESEL number using regex and checksum.
+    Recognize PESEL number using regex, birth date and checksum.
+
+    The first six digits are the date of birth as YYMMDD, with the century
+    encoded in the month: 81-92 for the 1800s, 01-12 for the 1900s, 21-32 for
+    the 2000s, 41-52 for the 2100s and 61-72 for the 2200s. The last digit is
+    a check digit over the first ten.
 
     For more information about PESEL: https://en.wikipedia.org/wiki/PESEL
 
@@ -26,6 +32,9 @@ class PlPeselRecognizer(PatternRecognizer):
     ]
 
     CONTEXT = ["PESEL"]
+
+    # Month offset -> first year of the century it encodes.
+    CENTURY_BY_MONTH_OFFSET = {80: 1800, 0: 1900, 20: 2000, 40: 2100, 60: 2200}
 
     def __init__(
         self,
@@ -49,6 +58,9 @@ class PlPeselRecognizer(PatternRecognizer):
         if len(pattern_text) != 11 or not pattern_text.isdigit():
             return False
 
+        if not self._has_valid_birth_date(pattern_text):
+            return False
+
         digits = [int(digit) for digit in pattern_text]
         weights = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3]
 
@@ -58,3 +70,14 @@ class PlPeselRecognizer(PatternRecognizer):
         check_digit = (10 - weighted_sum % 10) % 10
 
         return check_digit == digits[10]
+
+    def _has_valid_birth_date(self, pesel: str) -> bool:
+        """Check that the encoded date of birth exists, e.g. not 31 April."""
+        month = int(pesel[2:4])
+        offset = month // 20 * 20
+        century = self.CENTURY_BY_MONTH_OFFSET[offset]
+        try:
+            date(century + int(pesel[0:2]), month - offset, int(pesel[4:6]))
+        except ValueError:
+            return False
+        return True
