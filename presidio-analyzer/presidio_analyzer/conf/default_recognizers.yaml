@@ -335,6 +335,15 @@ recognizers:
     enabled: false
     country_code: fi
 
+  - name: CyTicRecognizer
+    supported_languages:
+    - el
+    - en
+    - tr
+    type: predefined
+    enabled: false
+    country_code: cy
+
   - name: KrBrnRecognizer
     supported_languages: 
     - ko

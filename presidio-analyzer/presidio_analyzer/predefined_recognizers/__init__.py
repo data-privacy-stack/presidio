@@ -14,6 +14,9 @@ from .country_specific.australia.au_tfn_recognizer import AuTfnRecognizer
 from .country_specific.canada.ca_postal_code_recognizer import CaPostalCodeRecognizer
 from .country_specific.canada.ca_sin_recognizer import CaSinRecognizer
 
+# Cyprus recognizers
+from .country_specific.cyprus.cy_tic_recognizer import CyTicRecognizer
+
 # Finland recognizers
 from .country_specific.finland.fi_personal_identity_code_recognizer import (
     FiPersonalIdentityCodeRecognizer,
@@ -330,4 +333,6 @@ __all__ = [
     "DeBsnrRecognizer",
     "DeVatIdRecognizer",
     "DeFuehrerscheinRecognizer",
+    # Cyprus recognizers
+    "CyTicRecognizer",
 ]
