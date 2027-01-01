@@ -49,9 +49,10 @@ class IbanRecognizer(PatternRecognizer):
     # - (?![A-Z0-9]): Negative lookahead - ensures we don't end mid-IBAN
     #
     # The text after an IBAN can look like more groups of it. The __analyze_patterns
-    # method therefore validates the match up to the end of every captured group,
-    # longest first. Example: for "BE68 5390 0754 7034 PAID", tries the whole match
-    # (fails validation), then "BE68 5390 0754 7034" (passes).
+    # method therefore validates the match up to the end of every captured group.
+    # Candidates with the exact format of their country come first, then the others,
+    # longest first in both cases. Example: for "BE68 5390 0754 7034 PAID", tries
+    # "BE68 5390 0754 7034" (passes) before the whole match.
     PATTERNS = [
         Pattern(
             "IBAN Generic",
@@ -172,7 +173,16 @@ class IbanRecognizer(PatternRecognizer):
                         for grp_num in range(1, len(match.groups()) + 1)
                         for end in match.ends(grp_num)
                     }
-                    for end in sorted(group_ends, reverse=True):
+                    # A longer candidate can pass the checksum by chance, so the
+                    # ones with the exact country format are tried first.
+                    for end in sorted(
+                        group_ends,
+                        key=lambda end: (
+                            self.__has_exact_format(text[start:end]),
+                            end,
+                        ),
+                        reverse=True,
+                    ):
                         current_match = text[start:end]
 
                         # Skip empty results
@@ -221,6 +231,10 @@ class IbanRecognizer(PatternRecognizer):
                 )
 
         return results
+
+    def __has_exact_format(self, candidate: str) -> bool:
+        iban = EntityRecognizer.sanitize_value(candidate, self.replacement_pairs)
+        return bool(self.__is_valid_format(iban.upper(), (BOS, EOS)))
 
     @staticmethod
     def __number_iban(iban: str, letters: Dict[int, str]) -> str:

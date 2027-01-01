@@ -117,7 +117,7 @@ regex_per_country = {
     # Mauritania    (23n) MRkk bbbb bsss sscc cccc cccc cxx
     "MR": "(MR)" + CK + N4 + N4 + N4 + N4 + N4 + N3,
     # Mauritius (4a,19n,3a)   MUkk bbbb bbss cccc cccc cccc 000m mm
-    "MU": "(MU)" + CK + A4 + N4 + N4 + N4 + N4 + N3 + A,
+    "MU": "(MU)" + CK + A4 + N4 + N4 + N4 + N4 + N3 + A3,
     # Moldova   (2c,18c)  MDkk bbcc cccc cccc cccc cccc
     "MD": "(MD)" + CK + C4 + C4 + C4 + C4 + C4,
     # Monaco    (10n,11c,2n)  MCkk bbbb bsss sscc cccc cccc cxx

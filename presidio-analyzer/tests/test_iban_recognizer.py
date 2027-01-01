@@ -400,6 +400,9 @@ def update_iban_checksum(iban):
             ((0, 29), (30, 59),),
         ),
         ("RF18 5390 0754 7034 BE68 5390 0754 7034", 1, ((20, 39),),),
+        # A longer candidate that passes the checksum by chance.
+        ("BE35 5617 4833 8014 BE85 1269 0604 4319", 2, ((0, 19), (20, 39),),),
+        ("LT12 1000 0111 0100 1000 BIC", 1, ((0, 24),),),
         # fmt: on
     ],
 )
