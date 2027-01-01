@@ -5,7 +5,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from tests import assert_result
+from presidio_analyzer import AnalyzerEngine
+from presidio_analyzer.nlp_engine import NoOpNlpEngine
 from presidio_analyzer.predefined_recognizers.generic.iban_recognizer import IbanRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -385,6 +388,21 @@ def update_iban_checksum(iban):
         ("Dalla's Pizza | 3843 Peartree Road, Bamblee, SD 20241 440-600-5124", 0, ()),
         ("AL47212110090000000235698741 ALL CAPS", 1, ((0, 28),),),
         ("CY17 0020 0128 0000 0012 0052 7601 failed", 0, (),),
+        # Text after the IBAN that looks like more groups of it.
+        ("BE68 5390 0754 7034 PAID", 1, ((0, 19),),),
+        ("BE68539007547034 1500 EUR", 1, ((0, 16),),),
+        ("ES91 2100 0418 4502 0005 1332 2026-01-15", 1, ((0, 29),),),
+        ("ES91 2100 0418 4502 0005 1333 2026-01-15", 0, ()),
+        # Two IBANs in a row, and a reference number before an IBAN.
+        (
+            "ES91 2100 0418 4502 0005 1332 ES79 2100 0813 6101 2345 6789",
+            2,
+            ((0, 29), (30, 59),),
+        ),
+        ("RF18 5390 0754 7034 BE68 5390 0754 7034", 1, ((20, 39),),),
+        # A longer candidate that passes the checksum by chance.
+        ("BE35 5617 4833 8014 BE85 1269 0604 4319", 2, ((0, 19), (20, 39),),),
+        ("LT12 1000 0111 0100 1000 BIC", 1, ((0, 24),),),
         # fmt: on
     ],
 )
@@ -425,6 +443,7 @@ def test_when_iban_match_group_is_empty_string_then_skips(recognizer, entities):
     mock_match = MagicMock()
     mock_match.groups.return_value = ("",)
     mock_match.span.return_value = (0, 0)
+    mock_match.ends.return_value = [0]
 
     with patch(
         "presidio_analyzer.predefined_recognizers.generic.iban_recognizer.re.finditer",
@@ -443,3 +462,27 @@ def test_when_validation_raises_then_iban_candidate_not_logged(recognizer, caplo
     assert result is False
     assert any("Failed to validate" in rec.getMessage() for rec in caplog.records)
     assert "370400440532013000" not in caplog.text
+
+
+def test_when_text_follows_iban_then_detected_through_yaml_registry(tmp_path):
+    """Both IBANs of a line are found by a recognizer loaded from YAML."""
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - en
+recognizers:
+  - name: IbanRecognizer
+    supported_languages:
+      - en
+    type: predefined
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    nlp_engine = NoOpNlpEngine(models=[{"lang_code": "en", "model_name": "no_op"}])
+    analyzer = AnalyzerEngine(registry=registry, nlp_engine=nlp_engine)
+    text = "From ES91 2100 0418 4502 0005 1332 to BE68 5390 0754 7034 2026-01-15"
+
+    results = analyzer.analyze(text, language="en", entities=["IBAN_CODE"])
+
+    assert [(r.start, r.end, r.score) for r in results] == [(5, 34, 1.0), (38, 57, 1.0)]

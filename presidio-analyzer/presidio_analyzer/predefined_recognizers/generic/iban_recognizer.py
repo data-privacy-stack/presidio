@@ -41,21 +41,23 @@ class IbanRecognizer(PatternRecognizer):
 
     # Pattern explanation:
     # - (?<![A-Z0-9]): Negative lookbehind - ensures we don't start mid-IBAN
-    # - ([A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,6}): First capture group with
-    #   country code, check digits, and 2-6 groups of 4 alphanumerics
-    # - ((?:[ -]?[A-Z0-9]{4})?): Second optional capture group for 1 more group of 4
-    # - ((?:[ -]?[A-Z0-9]{1,3})?): Third optional capture group for trailing 1-3 chars
+    # - ([A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2}): First capture group with
+    #   country code, check digits, and the first 2 groups of 4 alphanumerics
+    # - ([ -]?[A-Z0-9]{4}){0,5}: Second capture group, repeated for each further
+    #   group of 4
+    # - ([ -]?[A-Z0-9]{1,3})?: Third optional capture group for trailing 1-3 chars
     # - (?![A-Z0-9]): Negative lookahead - ensures we don't end mid-IBAN
     #
-    # Multiple capture groups enable validation fallback: the __analyze_patterns method
-    # iterates through groups in reverse order (3→2→1), trying progressively shorter
-    # matches. Example: for "IBAN123456 X", tries "IBAN123456 X" (fails validation),
-    # then "IBAN123456" (passes), avoiding false positives from trailing characters.
+    # The text after an IBAN can look like more groups of it. The __analyze_patterns
+    # method therefore validates the match up to the end of every captured group.
+    # Candidates with the exact format of their country come first, then the others,
+    # longest first in both cases. Example: for "BE68 5390 0754 7034 PAID", tries
+    # "BE68 5390 0754 7034" (passes) before the whole match.
     PATTERNS = [
         Pattern(
             "IBAN Generic",
-            r"(?<![A-Z0-9])([A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2,6})"
-            r"((?:[ -]?[A-Z0-9]{4})?)((?:[ -]?[A-Z0-9]{1,3})?)(?![A-Z0-9])",
+            r"(?<![A-Z0-9])([A-Z]{2}[0-9]{2}(?:[ -]?[A-Z0-9]{4}){2})"
+            r"([ -]?[A-Z0-9]{4}){0,5}([ -]?[A-Z0-9]{1,3})?(?![A-Z0-9])",
             0.5,
         ),
     ]
@@ -150,19 +152,37 @@ class IbanRecognizer(PatternRecognizer):
         flags = flags if flags else self.global_regex_flags
         results = []
         for pattern in self.patterns:
+            last_iban_end = 0
             try:
+                # Overlapped, since a match can run into the IBAN after it.
                 matches = re.finditer(
-                    pattern.regex, text, flags=flags, timeout=REGEX_TIMEOUT_SECONDS
+                    pattern.regex,
+                    text,
+                    flags=flags,
+                    overlapped=True,
+                    timeout=REGEX_TIMEOUT_SECONDS,
                 )
 
                 for match in matches:
-                    for grp_num in reversed(range(1, len(match.groups()) + 1)):
-                        start = match.span(0)[0]
-                        end = (
-                            match.span(grp_num)[1]
-                            if match.span(grp_num)[1] > 0
-                            else match.span(0)[1]
-                        )
+                    start = match.span(0)[0]
+                    if start < last_iban_end:
+                        continue
+
+                    group_ends = {
+                        end
+                        for grp_num in range(1, len(match.groups()) + 1)
+                        for end in match.ends(grp_num)
+                    }
+                    # A longer candidate can pass the checksum by chance, so the
+                    # ones with the exact country format are tried first.
+                    for end in sorted(
+                        group_ends,
+                        key=lambda end: (
+                            self.__has_exact_format(text[start:end]),
+                            end,
+                        ),
+                        reverse=True,
+                    ):
                         current_match = text[start:end]
 
                         # Skip empty results
@@ -200,6 +220,7 @@ class IbanRecognizer(PatternRecognizer):
 
                         if pattern_result.score > EntityRecognizer.MIN_SCORE:
                             results.append(pattern_result)
+                            last_iban_end = end
                             break
             except TimeoutError:
                 logger.warning(
@@ -210,6 +231,10 @@ class IbanRecognizer(PatternRecognizer):
                 )
 
         return results
+
+    def __has_exact_format(self, candidate: str) -> bool:
+        iban = EntityRecognizer.sanitize_value(candidate, self.replacement_pairs)
+        return bool(self.__is_valid_format(iban.upper(), (BOS, EOS)))
 
     @staticmethod
     def __number_iban(iban: str, letters: Dict[int, str]) -> str:
