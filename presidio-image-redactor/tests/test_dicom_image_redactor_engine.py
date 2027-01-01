@@ -1,16 +1,19 @@
 """Test suite for dicom_image_redactor_engine.py"""
 
-from pathlib import Path
-import tempfile
-import os
 import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple, TypeVar, Union
+
 import numpy as np
-from PIL import Image
 import pydicom
-from presidio_image_redactor.dicom_image_redactor_engine import DicomImageRedactorEngine
-from presidio_analyzer import PatternRecognizer
-from typing import Union, List, Tuple, Dict, TypeVar, Optional
 import pytest
+from PIL import Image
+from presidio_analyzer import PatternRecognizer
+from presidio_image_redactor import ImageAnalyzerEngine
+from presidio_image_redactor.dicom_image_redactor_engine import DicomImageRedactorEngine
+from presidio_image_redactor.entities import ImageRecognizerResult
 
 T = TypeVar("T")
 
@@ -1398,6 +1401,27 @@ def test_DicomImageRedactorEngine_redact_and_return_bbox_exceptions(
 
     # Assert
     assert exc_info.typename in expected_error_type
+
+
+@pytest.mark.parametrize(
+    "dcm_path",
+    [
+        Path(TEST_DICOM_PARENT_DIR, "0_ORIGINAL.dcm"),
+        Path(TEST_DICOM_PARENT_DIR, "RGB_ORIGINAL.dcm"),
+    ],
+)
+@pytest.mark.parametrize("fill", ["typo", "black", "0", ""])
+def test_redact_and_return_bbox_invalid_fill(mocker, dcm_path: Path, fill: str):
+    """Both greyscale and RGB images reject unsupported fills through the public API."""
+    test_image = pydicom.dcmread(dcm_path)
+    analyzer = mocker.Mock(spec=ImageAnalyzerEngine)
+    analyzer.analyze.return_value = [
+        ImageRecognizerResult("PERSON", 0, 4, 0.85, 0, 0, 10, 10)
+    ]
+    engine = DicomImageRedactorEngine(image_analyzer_engine=analyzer)
+
+    with pytest.raises(ValueError, match="fill must be 'contrast' or 'background'"):
+        engine.redact_and_return_bbox(test_image, fill=fill)
 
 
 # ------------------------------------------------------
