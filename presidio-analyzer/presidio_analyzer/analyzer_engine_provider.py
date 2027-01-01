@@ -11,9 +11,14 @@ from presidio_analyzer.context_aware_enhancers import (
     LemmaContextAwareEnhancer,
     PhraseContextAwareEnhancer,
 )
+from presidio_analyzer.file_utils import ConfigFileEncodingError, read_utf8_file
 from presidio_analyzer.input_validation import ConfigurationValidator
 from presidio_analyzer.nlp_engine import NlpEngine, NlpEngineProvider
 from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
+from presidio_analyzer.text_normalizers import (
+    FullWidthAndInvisibleCharsNormalizer,
+    TextNormalizer,
+)
 
 logger = logging.getLogger("presidio-analyzer")
 
@@ -54,8 +59,7 @@ class AnalyzerEngineProvider:
 
         if not conf_file:
             default_conf_file = self._get_full_conf_path()
-            with open(default_conf_file) as file:
-                configuration = yaml.safe_load(file)
+            configuration = yaml.safe_load(read_utf8_file(default_conf_file))
             logger.info(
                 f"Analyzer Engine configuration file "
                 f"not provided. Using {default_conf_file}."
@@ -63,21 +67,24 @@ class AnalyzerEngineProvider:
         else:
             try:
                 logger.info(f"Reading analyzer configuration from {conf_file}")
-                with open(conf_file) as file:
-                    configuration = yaml.safe_load(file)
+                configuration = yaml.safe_load(read_utf8_file(conf_file))
+            except ConfigFileEncodingError:
+                raise
             except OSError:
                 logger.warning(
                     f"configuration file {conf_file} not found.  "
                     f"Using default config."
                 )
-                with open(self._get_full_conf_path()) as file:
-                    configuration = yaml.safe_load(file)
+                configuration = yaml.safe_load(
+                    read_utf8_file(self._get_full_conf_path())
+                )
             except Exception:
                 logger.warning(
                     f"Failed to parse file {conf_file}, resorting to default"
                 )
-                with open(self._get_full_conf_path()) as file:
-                    configuration = yaml.safe_load(file)
+                configuration = yaml.safe_load(
+                    read_utf8_file(self._get_full_conf_path())
+                )
 
         ConfigurationValidator.validate_analyzer_configuration(configuration)
         logger.debug("Analyzer configuration validation passed")
@@ -100,6 +107,7 @@ class AnalyzerEngineProvider:
         )
 
         context_aware_enhancer = self._load_context_aware_enhancer()
+        text_normalizer = self._load_text_normalizer()
 
         analyzer = AnalyzerEngine(
             nlp_engine=nlp_engine,
@@ -107,6 +115,7 @@ class AnalyzerEngineProvider:
             supported_languages=supported_languages,
             default_score_threshold=default_score_threshold,
             context_aware_enhancer=context_aware_enhancer,
+            text_normalizer=text_normalizer,
         )
 
         return analyzer
@@ -146,6 +155,24 @@ class AnalyzerEngineProvider:
                 else enhancer_class
             )
         return CompositeContextAwareEnhancer(enhancers, **enhancer_configuration)
+
+    def _load_text_normalizer(self) -> Optional[TextNormalizer]:
+        """Load the text normalizer from the ``text_normalizer`` section.
+
+        Returns None when the section is absent, so the text is not normalized.
+        """
+        if "text_normalizer" not in self.configuration:
+            return None
+
+        normalizer_configuration = (
+            ConfigurationValidator.validate_text_normalizer_configuration(
+                self.configuration["text_normalizer"]
+            )
+        )
+        normalizer_classes = {
+            "full_width_and_invisible_chars": FullWidthAndInvisibleCharsNormalizer,
+        }
+        return normalizer_classes[normalizer_configuration["type"]]()
 
     def _load_recognizer_registry(
         self,

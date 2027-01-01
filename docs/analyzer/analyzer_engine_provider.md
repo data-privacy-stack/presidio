@@ -3,6 +3,8 @@
 Presidio uses `AnalyzerEngineProvider` to load `AnalyzerEngine` configuration from file. 
 Configuration can be loaded in three different ways:
 
+Configuration files, and the prompt files used by LLM-based recognizers, must be saved as UTF-8; Presidio raises an error naming the file if it is not valid UTF-8.
+
 ## Using a single file
 
 Create an `AnalyzerEngineProvider` using a single configuration file and set its path to `analyzer_engine_conf_file`, then create `AnalyzerEngine` based on it:
@@ -93,6 +95,8 @@ context_aware_enhancer:
     - type: phrase
       context_matching_mode: whole_word
 ```
+
+- `text_normalizer` (optional): Normalizes the text before it is analyzed, so entities written with full-width or invisible characters are found. `type` is `full_width_and_invisible_chars`, the default. Without this section the text is not normalized. See [Full-width and invisible characters](text_normalization.md).
 
 !!! note "Defining confidence thresholds"
     Presidio supports multiple types of score thresholds: default ones (for the analyzer and each recognizer), per-request thresholds, and per-entity thresholds. Supplying `analyzer.analyze(score_threshold=...)` bypasses recognizer-level thresholds for that request and applies the supplied threshold to every result. The order of importance is: `analyzer.analyze(score_threshold=...)` > an entity specific threshold > a recognizer default threshold (`default`) > the Presidio Analyzer `default_score_threshold`.
