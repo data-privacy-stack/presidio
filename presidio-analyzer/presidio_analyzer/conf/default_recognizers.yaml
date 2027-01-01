@@ -335,6 +335,22 @@ recognizers:
     enabled: false
     country_code: fi
 
+  - name: GrAfmRecognizer
+    supported_languages:
+    - el
+    - en
+    type: predefined
+    enabled: false
+    country_code: gr
+
+  - name: GrAmkaRecognizer
+    supported_languages:
+    - el
+    - en
+    type: predefined
+    enabled: false
+    country_code: gr
+
   - name: KrBrnRecognizer
     supported_languages: 
     - ko
