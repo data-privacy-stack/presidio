@@ -16,17 +16,21 @@ class DeTaxNumberRecognizer(PatternRecognizer):
 
     Formats:
         - ELSTER unified (bundeseinheitlich, 13 digits):
-            BB FFF UUUUU P  →  2-digit Bundesland code (01–16) + 11 digits
-            Example: 2181508150X → normalised as 02181508150X
+            FFFF 0 BBB UUUU P (NW: FFFF 0 BBBB UUU P), where FFFF is the
+            4-digit Bundesfinanzamtsnummer of the tax office, followed by a
+            fixed 0, the district number, the serial number and a check digit.
+            Example: 2893081508152 (Baden-Württemberg)
         - State-specific human-readable (with slashes/spaces):
             NW:  123/4567/8901  (3/4/4 digits)
             BY:  123/456/78901  (3/3/5 digits)
             BE:  12/345/67890   (2/3/5 digits)
             HH:  12/345/67890   (2/3/5 digits)
 
-    Bundesland codes (ELSTER):
-        01=SH, 02=HH, 03=NI, 04=HB, 05=NW, 06=HE, 07=RP,
-        08=BW, 09=BY, 10=SL, 11=BE, 12=BB, 13=MV, 14=SN, 15=ST, 16=TH
+    The Bundesfinanzamtsnummer starts with a state prefix:
+        10=SL, 11=BE, 21=SH, 22=HH, 23=NI, 24=HB, 26=HE, 27=RP, 28=BW,
+        30=BB, 31=ST, 32=SN, 40=MV, 41=TH, 5=NW, 9=BY
+
+    Reference: https://de.wikipedia.org/wiki/Steuernummer
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -39,7 +43,7 @@ class DeTaxNumberRecognizer(PatternRecognizer):
     PATTERNS = [
         Pattern(
             "Steuernummer ELSTER (bundeseinheitlich, 13-stellig)",
-            r"\b(0[1-9]|1[0-6])\d{11}\b",
+            r"\b(?:1[01]|2[1-46-8]|3[0-2]|4[01]|[59]\d)\d{2}0\d{8}\b",
             0.5,
         ),
         Pattern(
