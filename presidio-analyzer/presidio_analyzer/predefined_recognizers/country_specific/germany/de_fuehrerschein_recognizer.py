@@ -4,50 +4,40 @@ from presidio_analyzer import Pattern, PatternRecognizer
 
 
 class DeFuehrerscheinRecognizer(PatternRecognizer):
-    r"""
-    Recognizes German Führerscheinnummern (driving license numbers).
+    """
+    Recognizes German Führerscheinnummern (driving licence numbers).
 
     The Führerscheinnummer is the document number printed in Field 5 of the
-    German driving license card.  Since the EU-harmonized credit-card format
-    was introduced on 19 January 2013 (EU Directive 2006/126/EC, implemented
-    via FeV reform), the number follows a fixed 11-character structure:
+    German card-format driving licence. It has 11 characters:
 
-        Pos 1–2:   Behördenkürzel – 2 uppercase letters identifying the issuing
-                   Fahrerlaubnisbehörde (derived from the Kfz-Zulassungskürzel
-                   of the issuing Kreis/Stadt, e.g. "MU" München, "HH" Hamburg,
-                   "KO" Koblenz, "BO" Bochum).  Single-letter Kfz codes such
-                   as "B" (Berlin) or "K" (Köln) are used in combination as
-                   2-letter authority codes here (e.g. "BO", "KN"); pure
-                   single-letter + digit forms like "B0" are out of scope for
-                   this strict pattern (see tests/test_de_fuehrerschein_recognizer.py).
-        Pos 3–5:   Behördennummer – 3-digit authority code within the Bundesland
-                   (assigned by the Kraftfahrt-Bundesamt, KBA)
-        Pos 6–10:  Laufende Nummer – 5-digit sequential issue number
-        Pos 11:    Prüfzeichen – 1 check character (uppercase letter A–Z or
-                   digit 0–9); the derivation algorithm is not published by KBA
+        Pos 1–4:   Fahrerlaubnisbehördenschlüssel – key of the issuing
+                   authority, assigned by the Kraftfahrt-Bundesamt (KBA): a
+                   state letter in alphabetical order of the Länder (A =
+                   Baden-Württemberg ... P = Thüringen, X for federal
+                   authorities), two digits for the Kreis or kreisfreie Stadt,
+                   and 0 (main office) or 1–9 / A–Z (branch office),
+                   e.g. "B072", "A130", "M071"
+        Pos 5–9:   laufende Nummer – serial number, digits and capital
+                   letters ("00001" to "ZZZZZ")
+        Pos 10:    Prüfziffer – check digit 0–9, or X for 10
+        Pos 11:    Ausfertigungskennziffer – issue number, 1–9 then A–Z
 
-    Legal basis: FeV Anlage 8 (Fahrerlaubnis-Verordnung, Anlage 8 – Muster des
-    Führerscheins), KBA Schlüsselverzeichnis der Fahrerlaubnisbehörden.
-    EU standard: Annex I to Directive 2006/126/EC (Field 5).
+    Check digit: the first 9 characters are converted to numbers (0–9 as
+    they are, A = 10 ... Z = 35), multiplied by the weights 9, 8, ..., 1 and
+    summed. The check digit is the sum modulo 11, written as X when it is 10.
+
+    Example: B072RRE2I55 (the specimen licence printed by the Bundesdruckerei).
+
+    Sources:
+        KBA, Anschriftenverzeichnis der Fahrerlaubnisbehörden (AV 2),
+        "Fahrerlaubnisbehördenschlüssel".
+        Bundesdruckerei, Ausfüllanleitung für die Vorlage zur Herstellung
+        eines Kartenführerscheins (VHK), sections 4.3.2–4.3.5 and Anlage 2.
+        https://de.wikipedia.org/wiki/F%C3%BChrerscheinnummer
     Data protection: DSGVO Art. 4 Nr. 1 (personenbezogene Daten), BDSG.
 
-    Examples (fictitious): BO12345678A, MU12345678B, HH98765432C
-
-    Scope note: Pre-2013 German driving licenses (pink folded card, laminated
-    card) used locally defined, non-standardized number formats and remain
-    legally valid until 2033 under EU grandfathering rules.  Their numbers do
-    not reliably fit the 11-character pattern and are therefore out of scope
-    for this recognizer.  Context words (e.g. "Führerschein", "Fahrerlaubnis")
-    remain the primary means of distinguishing true license numbers from
-    other 11-character alphanumeric codes.
-
-    No checksum validation is implemented because the Prüfzeichen derivation
-    formula is not published in FeV Anlage 8 or KBA administrative documents.
-
-    Accuracy note: The pattern ``[A-Z]{2}\\d{8}[A-Z0-9]`` (11 characters) is
-    fairly specific, but context words are required for high-confidence matches
-    because no computable checksum is available.  The base confidence is set to
-    0.35.  Formal accuracy evaluation has not been performed on a labelled dataset.
+    Scope note: paper driving licences issued before the card format used
+    locally defined number formats and are out of scope for this recognizer.
 
     :param patterns: List of patterns to be used by this recognizer
     :param context: List of context words to increase confidence in detection
@@ -59,8 +49,8 @@ class DeFuehrerscheinRecognizer(PatternRecognizer):
 
     PATTERNS = [
         Pattern(
-            "Führerscheinnummer (Post-2013 EU-Format, 11 Zeichen)",
-            r"\b[A-Z]{2}\d{8}[A-Z0-9]\b",
+            "Führerscheinnummer (Kartenführerschein, 11 Zeichen)",
+            r"\b[A-Z]\d{2}[A-Z0-9]{6}[0-9X][1-9A-Z]\b",
             0.35,
         ),
     ]
@@ -102,3 +92,22 @@ class DeFuehrerscheinRecognizer(PatternRecognizer):
             supported_language=supported_language,
             name=name,
         )
+
+    def validate_result(self, pattern_text: str) -> bool:
+        """
+        Validate the check digit of the Führerscheinnummer.
+
+        :param pattern_text: the text detected by the regex engine
+        :return: True if the check digit is correct, False otherwise
+        """
+        number = pattern_text.upper()
+        if len(number) != 11 or not number.isascii() or not number.isalnum():
+            return False
+
+        weighted_sum = sum(
+            int(char, 36) * weight
+            for char, weight in zip(number[:9], range(9, 0, -1))
+        )
+        remainder = weighted_sum % 11
+        expected = "X" if remainder == 10 else str(remainder)
+        return number[9] == expected

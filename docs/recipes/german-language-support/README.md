@@ -36,7 +36,7 @@ Steuer-IdNr.: 86095742719
 Arztnummer (LANR): 123456601
 Betriebsstättennummer (BSNR): 021234568
 USt-IdNr.: DE136695976
-Führerscheinnummer: BO12345678A
+Führerscheinnummer: B072RRE2I55
 Reisepassnummer: C01234565
 """
 ```
@@ -73,7 +73,7 @@ base confidence between 0.2 and 0.5, and relies on:
 
 1. **Context words** (German terminology near the match) to boost confidence
 2. **Check digit validation** where the official specification defines one
-   (KVNR, Rentenversicherungsnummer, Steuer-IdNr., LANR)
+   (KVNR, Rentenversicherungsnummer, Steuer-IdNr., LANR, Führerscheinnummer)
 
 The spaCy `de_core_news_md` model adds named-entity recognition for PERSON,
 LOCATION, and ORGANIZATION on top of the pattern recognizers.
@@ -94,7 +94,7 @@ LOCATION, and ORGANIZATION on top of the pattern recognizers.
 | `DE_LANR` | Lebenslange Arztnummer | ✅ KBV weights algorithm |
 | `DE_BSNR` | Betriebsstättennummer | – |
 | `DE_VAT_ID` | Umsatzsteuer-Identifikationsnummer | – |
-| `DE_FUEHRERSCHEIN` | Führerscheinnummer (post-2013) | – |
+| `DE_FUEHRERSCHEIN` | Führerscheinnummer (card licence) | ✅ KBA modulo 11 |
 
 ## Results
 
@@ -126,8 +126,9 @@ To benchmark this recipe follow the [Presidio Research evaluation workflow](http
   pattern-only matches from context-free digit strings.
 - **Use the `entities` parameter** to limit detection to the entity types relevant to
   your domain (e.g. only healthcare identifiers in clinical notes).
-- **Pre-2013 Führerschein** numbers use locally defined, non-standardized formats that
-  are not covered by `DE_FUEHRERSCHEIN`; handle them with a custom recognizer if needed.
+- **Paper Führerschein** numbers (issued before the card format) use locally defined,
+  non-standardized formats that are not covered by `DE_FUEHRERSCHEIN`; handle them with a
+  custom recognizer if needed.
 - **DE_TELEMATIK_ID** was evaluated and rejected as a generic recognizer: the format
   (`\d{1,2}-<up to 128 chars>`) is too ambiguous for reliable free-text detection.
 
