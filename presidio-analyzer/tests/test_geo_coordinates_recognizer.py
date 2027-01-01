@@ -136,6 +136,7 @@ def test_when_lookalike_pair_has_valid_shape_then_scores_weak(recognizer, entiti
         "1.11 N" + " " * 100_000,
         "40°26'N" + " " * 100_000,
     ],
+    ids=["number-then-text", "decimal-with-direction", "dms-with-direction"],
 )
 def test_when_long_run_of_whitespace_then_fast(text, recognizer, entities):
     start = time.perf_counter()

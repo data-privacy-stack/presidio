@@ -291,4 +291,4 @@ class TestResolveConfigPath:
         """Test that nonexistent conf paths fall back to repo root resolution."""
         resolved = resolve_config_path("nonexistent/some_file.yaml")
         assert not resolved.exists()
-        assert str(resolved).endswith("nonexistent/some_file.yaml")
+        assert resolved.as_posix().endswith("nonexistent/some_file.yaml")
