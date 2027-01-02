@@ -173,6 +173,13 @@ For more information, refer to the [adding new recognizers documentation](analyz
 | TR_NATIONAL_ID    | The Turkish National Identification Number (TCKN) is a unique 11-digit number issued to all Turkish citizens. | Pattern match, context and checksum. |
 | TR_LICENSE_PLATE  | Turkish vehicle license plate (plaka): 2-digit province code (01–81), 1–3 letters (A–Z, excluding Q, W, X), and 2–4 digits. Standard civilian format only. Legal basis: KTK Madde 23. | Pattern match, context and province code validation. |
 
+### Iran
+
+| FieldType  | Description                                                                                             | Detection Method                         |
+|------------|---------------------------------------------------------------------------------------------------------|------------------------------------------|
+| IR_NATIONAL_ID | Iranian National Identification Number (Kode Melli / کد ملی): 10-digit identifier in ASCII or Persian/Arabic-Indic digits. Disabled by default. | Pattern match, context and mod-11 checksum. |
+| IR_SHEBA | Iranian Sheba bank account number (IR IBAN / شماره شبا): 26-character `IR` prefix plus 24 ASCII or Persian/Arabic-Indic digits (supports `fa` and `en`; `IbanRecognizer` does not currently include `IR`). Disabled by default. | Pattern match, context and ISO 7064 Mod-97-10 checksum. |
+
 ### Philippines
 
 | FieldType  | Description                                                                                             | Detection Method                         |

@@ -477,6 +477,22 @@ recognizers:
     enabled: false
     country_code: tr
 
+  - name: IrNationalIdRecognizer
+    supported_languages:
+    - fa
+    - en
+    type: predefined
+    enabled: false
+    country_code: ir
+
+  - name: IrShebaRecognizer
+    supported_languages:
+    - fa
+    - en
+    type: predefined
+    enabled: false
+    country_code: ir
+
   - name: PhUmidRecognizer
     supported_languages:
       - en
