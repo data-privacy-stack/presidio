@@ -52,6 +52,10 @@ from .country_specific.india.in_pan_recognizer import InPanRecognizer
 from .country_specific.india.in_passport_recognizer import InPassportRecognizer
 from .country_specific.india.in_voter_recognizer import InVoterRecognizer
 
+# Iran recognizers
+from .country_specific.iran.ir_national_id_recognizer import IrNationalIdRecognizer
+from .country_specific.iran.ir_sheba_recognizer import IrShebaRecognizer
+
 # Italy recognizers
 from .country_specific.italy.it_driver_license_recognizer import (
     ItDriverLicenseRecognizer,
@@ -280,6 +284,8 @@ __all__ = [
     "SgUenRecognizer",
     "InVoterRecognizer",
     "InPassportRecognizer",
+    "IrNationalIdRecognizer",
+    "IrShebaRecognizer",
     "FiPersonalIdentityCodeRecognizer",
     "EsNieRecognizer",
     "EsPassportRecognizer",
