@@ -8,7 +8,10 @@ as specified by the Bundeszentralamt für Steuern (§§ 139a–139e AO).
 import pytest
 
 from tests import assert_result
+from tests.mocks import NlpEngineMock
+from presidio_analyzer import AnalyzerEngine
 from presidio_analyzer.predefined_recognizers import DeTaxIdRecognizer
+from presidio_analyzer.recognizer_registry import RecognizerRegistryProvider
 
 
 @pytest.fixture(scope="module")
@@ -30,6 +33,21 @@ def entities():
         ("98765432106", 1, ((0, 11),)),
         ("Meine Steuer-ID: 12345678903.", 1, ((17, 28),)),
         ("IdNr. 98765432106 liegt vor.", 1, ((6, 17),)),
+        # Valid, grouped 2-3-3-3 as printed on letters and payslips
+        ("36 574 261 809", 1, ((0, 14),)),
+        ("36\u00a0574\u00a0261\u00a0809", 1, ((0, 14),)),
+        ("36\u202f574\u202f261\u202f809", 1, ((0, 14),)),
+        ("Steuer-ID: 86 095 742 719, Steuerklasse 1", 1, ((11, 25),)),
+        ("IdNr. 36 574 261 809 1 Kind", 1, ((6, 20),)),
+        # Grouped, but wrong check digit
+        ("36 574 261 808", 0, ()),
+        # Other digits in groups: a phone number and a longer grouped number
+        ("Tel. +49 36 574 261 809", 0, ()),
+        ("Tel. 0049 36 574 261 809", 0, ()),
+        ("36 574 261 809 000 Euro", 0, ()),
+        # Grouped in a different way, or split over two lines
+        ("365 742 618 09", 0, ()),
+        ("36 574\n261 809", 0, ()),
         # Invalid: wrong check digit
         ("12345678901", 0, ()),
         ("98765432100", 0, ()),
@@ -80,3 +98,31 @@ def test_when_all_de_tax_ids_then_succeed(
 )
 def test_when_de_tax_id_validated_then_checksum_result_is_correct(number, expected, recognizer):
     assert recognizer.validate_result(number) == expected
+
+
+def test_when_enabled_in_yaml_then_grouped_de_tax_id_is_detected(tmp_path, max_score):
+    conf = tmp_path / "recognizers.yaml"
+    conf.write_text(
+        """
+supported_languages:
+  - de
+recognizers:
+  - name: DeTaxIdRecognizer
+    supported_languages:
+      - de
+    type: predefined
+    enabled: true
+    country_code: de
+"""
+    )
+    registry = RecognizerRegistryProvider(conf_file=conf).create_recognizer_registry()
+    analyzer = AnalyzerEngine(
+        registry=registry,
+        nlp_engine=NlpEngineMock(stopwords=[], punct_words=[]),
+        supported_languages=["de"],
+    )
+
+    results = analyzer.analyze("Steuer-ID: 36 574 261 809", language="de")
+
+    assert len(results) == 1
+    assert_result(results[0], "DE_TAX_ID", 11, 25, max_score)
