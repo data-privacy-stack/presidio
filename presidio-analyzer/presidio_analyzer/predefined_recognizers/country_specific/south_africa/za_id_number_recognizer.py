@@ -1,3 +1,4 @@
+import re
 from datetime import date
 from typing import List, Optional
 
@@ -19,6 +20,9 @@ class ZaIdNumberRecognizer(PatternRecognizer):
       2 = refugee
     - ``A``: obsolete race-classification digit (typically 8 or 9)
     - ``Z``: check digit using the Luhn algorithm
+
+    The number is also written in groups, as ``YYMMDD SSSS CAZ`` or
+    ``YYMMDD SSSS CA Z``.
 
     Reference:
     https://en.wikipedia.org/wiki/South_African_identity_card#Identity_Number
@@ -43,6 +47,12 @@ class ZaIdNumberRecognizer(PatternRecognizer):
         Pattern(
             "South African ID Number",
             r"\b\d{10}[0-2][89]\d\b",
+            0.2,
+        ),
+        # Text extracted from PDFs often has no-break spaces between the groups.
+        Pattern(
+            "South African ID Number (grouped)",
+            r"\b\d{6}[ \u00A0\u202F]\d{4}[ \u00A0\u202F][0-2][89][ \u00A0\u202F]?\d\b",
             0.2,
         ),
     ]
@@ -77,6 +87,7 @@ class ZaIdNumberRecognizer(PatternRecognizer):
         )
 
     def validate_result(self, pattern_text: str) -> bool:  # noqa: D102
+        pattern_text = re.sub(r"[ \u00A0\u202F]", "", pattern_text)
         if len(pattern_text) != self.ID_LENGTH or not pattern_text.isdigit():
             return False
 
