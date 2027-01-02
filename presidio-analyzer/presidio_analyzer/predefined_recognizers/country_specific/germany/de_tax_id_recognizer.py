@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from typing import List, Optional
 
@@ -23,6 +24,9 @@ class DeTaxIdRecognizer(PatternRecognizer):
           digit repeated twice or three times and all others appeared
           exactly once).
         - Digit 11: check digit (ISO 7064 Mod 11, 10 variant)
+        - Printed either as one run of digits or, as is common on letters and
+          payslips, in groups of 2-3-3-3 separated by spaces
+          (36 574 261 809).
 
     Examples (fictitious): 86095742719, 12345678903
 
@@ -38,6 +42,15 @@ class DeTaxIdRecognizer(PatternRecognizer):
         Pattern(
             "Steueridentifikationsnummer (High)",
             r"\b[1-9]\d{10}\b",
+            0.5,
+        ),
+        # The lookarounds skip a German phone number in international format
+        # (+49 30 123 456 789) and a longer number grouped by thousands. Text
+        # extracted from PDFs often has no-break spaces between the groups.
+        Pattern(
+            "Steueridentifikationsnummer grouped (High)",
+            r"(?<!\+49[ \u00A0\u202F])(?<!\b0049[ \u00A0\u202F])"
+            r"\b[1-9]\d(?:[ \u00A0\u202F]\d{3}){3}\b(?![ \u00A0\u202F]\d{3}\b)",
             0.5,
         ),
     ]
@@ -81,9 +94,11 @@ class DeTaxIdRecognizer(PatternRecognizer):
         Algorithm: ISO 7064 Mod 11, 10 variant as specified by the
         Bundeszentralamt für Steuern.
 
-        :param pattern_text: the text to validate (11 digits)
+        :param pattern_text: the text to validate (11 digits, optionally grouped
+            with spaces)
         :return: True if valid, False if invalid
         """
+        pattern_text = re.sub(r"[ \u00A0\u202F]", "", pattern_text)
         if len(pattern_text) != 11 or not pattern_text.isdigit():
             return False
         if pattern_text[0] == "0":
